@@ -30,7 +30,13 @@ import {
   Camera,
   Pencil,
   Globe,
+  Key,
 } from 'lucide-react'
+import {
+  getUserGeminiApiKeyStatusServerFn,
+  saveUserGeminiApiKeyServerFn,
+  removeUserGeminiApiKeyServerFn,
+} from '../server/storyPdfImport'
 import { useApp } from '../context/AppContext'
 import { UnisexAvatar } from '../components/UnisexAvatar'
 import { notifyClientLoggedOut } from '../lib/authSession'
@@ -232,6 +238,7 @@ function SettingsPageRoute() {
 // -----------------------------------------------------------------------------
 type SectionId =
   | 'account'
+  | 'ai-tools'
   | 'reading-preferences'
   | 'recommendations'
   | 'reading-experience'
@@ -251,6 +258,12 @@ const SECTIONS: SectionMeta[] = [
     title: 'Account & Profile',
     description: 'Personal details, pen name, handle, bio, and login methods',
     icon: User,
+  },
+  {
+    id: 'ai-tools',
+    title: 'AI & Studio Tools',
+    description: 'Configure your Google Gemini API key for manuscript digitization and studio tools',
+    icon: Key,
   },
   {
     id: 'reading-preferences',
@@ -513,6 +526,79 @@ function SettingsView({ isPreview = false }: { isPreview?: boolean }) {
   })
   const [deleteConfirmationText, setDeleteConfirmationText] = useState('')
   const [isDeleting, setIsDeleting] = useState(false)
+
+  // Gemini API Key state (backed by Supabase profiles table)
+  const [geminiApiKeyInput, setGeminiApiKeyInput] = useState('')
+  const [geminiKeyConfigured, setGeminiKeyConfigured] = useState(false)
+  const [maskedGeminiKey, setMaskedGeminiKey] = useState<string | null>(null)
+  const [isLoadingGeminiKey, setIsLoadingGeminiKey] = useState(false)
+  const [isSavingGeminiKey, setIsSavingGeminiKey] = useState(false)
+  const [geminiKeyError, setGeminiKeyError] = useState<string | null>(null)
+  const [showGeminiKeyPlain, setShowGeminiKeyPlain] = useState(false)
+
+  const loadGeminiKeyStatus = useCallback(async () => {
+    if (!user?.id) return
+    try {
+      setIsLoadingGeminiKey(true)
+      const res = await getUserGeminiApiKeyStatusServerFn({
+        data: { clerkUserId: user.id },
+      })
+      setGeminiKeyConfigured(res.isConfigured)
+      setMaskedGeminiKey(res.maskedKey)
+    } catch (err: any) {
+      console.warn('[Settings] Failed to check Gemini key status:', err)
+    } finally {
+      setIsLoadingGeminiKey(false)
+    }
+  }, [user?.id])
+
+  useEffect(() => {
+    if (user?.id) {
+      loadGeminiKeyStatus()
+    }
+  }, [user?.id, loadGeminiKeyStatus])
+
+  const handleSaveGeminiKey = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault()
+    if (!user?.id) return
+    const trimmed = geminiApiKeyInput.trim()
+    if (!trimmed) {
+      setGeminiKeyError('Please enter a valid Gemini API key.')
+      return
+    }
+    try {
+      setIsSavingGeminiKey(true)
+      setGeminiKeyError(null)
+      await saveUserGeminiApiKeyServerFn({
+        data: { clerkUserId: user.id, apiKey: trimmed },
+      })
+      showToast('Google Gemini API key saved to your database profile', 'success')
+      setGeminiApiKeyInput('')
+      await loadGeminiKeyStatus()
+    } catch (err: any) {
+      setGeminiKeyError(err?.message || 'Failed to save Gemini API key.')
+    } finally {
+      setIsSavingGeminiKey(false)
+    }
+  }
+
+  const handleRemoveGeminiKey = async () => {
+    if (!user?.id) return
+    try {
+      setIsSavingGeminiKey(true)
+      setGeminiKeyError(null)
+      await removeUserGeminiApiKeyServerFn({
+        data: { clerkUserId: user.id },
+      })
+      showToast('Google Gemini API key removed from your database profile', 'info')
+      setGeminiApiKeyInput('')
+      await loadGeminiKeyStatus()
+    } catch (err: any) {
+      setGeminiKeyError(err?.message || 'Failed to disconnect API key.')
+    } finally {
+      setIsSavingGeminiKey(false)
+    }
+  }
 
   // Avatar upload state & ref
   const avatarInputRef = useRef<HTMLInputElement>(null)
@@ -1668,6 +1754,25 @@ function SettingsView({ isPreview = false }: { isPreview?: boolean }) {
                       <div className="w-10 h-5 bg-neutral-200 peer-focus:outline-none rounded-full peer dark:bg-neutral-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-neutral-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all dark:border-neutral-600 peer-checked:bg-neutral-900 dark:peer-checked:bg-neutral-100 dark:peer-checked:after:bg-neutral-900"></div>
                     </label>
                   </div>
+                  <div className="flex items-center justify-between p-3.5 rounded-xl bg-neutral-50 dark:bg-neutral-900/60 border border-neutral-200/60 dark:border-neutral-800/60">
+                    <div className="pr-4">
+                      <p className="text-xs font-medium text-neutral-900 dark:text-neutral-100">
+                        Google Gemini API Key
+                      </p>
+                      <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-0.5 leading-relaxed">
+                        {geminiKeyConfigured
+                          ? `Configured in database (${maskedGeminiKey}) • PDF manuscript import enabled.`
+                          : 'Not configured • Add your key to enable PDF manuscript digitization.'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveSection('ai-tools')}
+                      className="text-xs font-semibold text-neutral-900 dark:text-neutral-100 underline shrink-0 cursor-pointer"
+                    >
+                      {geminiKeyConfigured ? 'Manage' : 'Configure'}
+                    </button>
+                  </div>
                 </div>
 
                 {/* Action Bar */}
@@ -1682,6 +1787,152 @@ function SettingsView({ isPreview = false }: { isPreview?: boolean }) {
                   </button>
                 </div>
               </form>
+            )}
+
+            {/* ---------------------------------------------------------------
+                SECTION: AI & STUDIO TOOLS
+            --------------------------------------------------------------- */}
+            {activeSection === 'ai-tools' && (
+              <div className="space-y-5 sm:space-y-6">
+                <div>
+                  <h2 className="text-lg sm:text-xl font-serif font-bold text-neutral-900 dark:text-neutral-100">
+                    AI & Studio Tools
+                  </h2>
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
+                    Connect your personal Google Gemini API key to digitize manuscripts, auto-split chapters, and power Studio features.
+                  </p>
+                </div>
+
+                {geminiKeyError && (
+                  <div className="p-3.5 rounded-xl bg-neutral-100 dark:bg-neutral-800/80 border border-neutral-200 dark:border-neutral-700 text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2.5">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-neutral-700 dark:text-neutral-300" />
+                    <span>{geminiKeyError}</span>
+                  </div>
+                )}
+
+                {/* API Key Card */}
+                <div className="p-4 sm:p-5 rounded-2xl border border-neutral-200/80 dark:border-neutral-800/80 bg-white dark:bg-[#0B0C0E] space-y-4">
+                  <div className="flex items-center justify-between pb-1">
+                    <div>
+                      <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                        Google Gemini API Key (BYOK)
+                      </h3>
+                      <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-0.5 leading-relaxed">
+                        Saved securely in your database user profile and utilized purely for in-memory manuscript extraction.
+                      </p>
+                    </div>
+
+                    {geminiKeyConfigured ? (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono bg-neutral-100 dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 shrink-0">
+                        <Check className="w-3.5 h-3.5 text-neutral-900 dark:text-neutral-100" />
+                        <span>Connected</span>
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-mono bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400 border border-neutral-200 dark:border-neutral-700 shrink-0">
+                        Not Configured
+                      </span>
+                    )}
+                  </div>
+
+                  {geminiKeyConfigured && maskedGeminiKey && (
+                    <div className="p-3 rounded-xl bg-neutral-50 dark:bg-neutral-900/60 border border-neutral-200/60 dark:border-neutral-800/60 flex items-center justify-between text-xs">
+                      <div className="space-y-0.5">
+                        <div className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
+                          Active Database Key
+                        </div>
+                        <div className="font-mono text-xs text-neutral-900 dark:text-neutral-100">
+                          {maskedGeminiKey}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleRemoveGeminiKey}
+                        disabled={isSavingGeminiKey}
+                        className="text-xs text-neutral-600 dark:text-neutral-400 hover:text-red-600 dark:hover:text-red-400 transition-colors cursor-pointer"
+                      >
+                        Disconnect Key
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="space-y-3 pt-1">
+                    <div className="flex items-center justify-between">
+                      <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300">
+                        {geminiKeyConfigured ? 'Replace API Key' : 'Enter Gemini API Key'}
+                      </label>
+                      <a
+                        href="https://aistudio.google.com/app/apikey"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 underline"
+                      >
+                        <span>Get Free Key at Google AI Studio</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <div className="relative flex-1">
+                        <input
+                          type={showGeminiKeyPlain ? 'text' : 'password'}
+                          value={geminiApiKeyInput}
+                          onChange={(e) => setGeminiApiKeyInput(e.target.value)}
+                          placeholder="AIzaSy..."
+                          className="w-full text-xs font-mono px-3.5 py-2.5 pr-9 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50/60 dark:bg-neutral-900/60 text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 focus:outline-none focus:ring-1 focus:ring-neutral-900 dark:focus:ring-neutral-100"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowGeminiKeyPlain(!showGeminiKeyPlain)}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200"
+                        >
+                          {showGeminiKeyPlain ? <Eye className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleSaveGeminiKey}
+                        disabled={isSavingGeminiKey || !geminiApiKeyInput.trim()}
+                        className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-neutral-900 hover:bg-neutral-800 dark:bg-neutral-100 dark:hover:bg-neutral-200 text-white dark:text-neutral-950 text-xs font-medium transition-all shadow-xs disabled:opacity-40 min-h-[40px] cursor-pointer shrink-0"
+                      >
+                        {isSavingGeminiKey && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                        <span>Save to DB</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Quota & Transparency Card */}
+                <div className="p-4 sm:p-5 rounded-2xl border border-neutral-200/80 dark:border-neutral-800/80 bg-white dark:bg-[#0B0C0E] space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                      Google Free Tier Quota & Speed
+                    </h3>
+                    <span className="text-[10px] font-mono text-neutral-600 dark:text-neutral-400 bg-neutral-100 dark:bg-neutral-800 px-2 py-0.5 rounded-full border border-neutral-200 dark:border-neutral-700">
+                      100% Free
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2.5 text-center text-xs">
+                    <div className="p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-900/60 border border-neutral-200/60 dark:border-neutral-800/60">
+                      <div className="font-mono font-bold text-neutral-900 dark:text-neutral-100">15 RPM</div>
+                      <div className="text-[10px] text-neutral-500 dark:text-neutral-400 mt-0.5">Requests / minute</div>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-900/60 border border-neutral-200/60 dark:border-neutral-800/60">
+                      <div className="font-mono font-bold text-neutral-900 dark:text-neutral-100">1,000,000 TPM</div>
+                      <div className="text-[10px] text-neutral-500 dark:text-neutral-400 mt-0.5">Tokens / minute</div>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-900/60 border border-neutral-200/60 dark:border-neutral-800/60">
+                      <div className="font-mono font-bold text-neutral-900 dark:text-neutral-100">3 – 6s</div>
+                      <div className="text-[10px] text-neutral-500 dark:text-neutral-400 mt-0.5">Typical extraction</div>
+                    </div>
+                  </div>
+
+                  <p className="text-[11px] text-neutral-500 dark:text-neutral-400 leading-relaxed">
+                    Google AI Studio provides 1,500 requests per day at zero cost. When configured, PDF Story Import in Writer Studio is enabled automatically.
+                  </p>
+                </div>
+              </div>
             )}
 
             {/* ---------------------------------------------------------------

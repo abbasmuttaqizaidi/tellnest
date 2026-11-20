@@ -8,13 +8,15 @@ describe('In-Memory PDF Story Import & BYOK Architecture', () => {
   const modalPath = path.resolve(process.cwd(), 'src/components/studio/PdfStoryImportModal.tsx')
   const writeIndexPath = path.resolve(process.cwd(), 'src/routes/write.index.tsx')
   const writeNewPath = path.resolve(process.cwd(), 'src/routes/write.new.tsx')
+  const settingsPath = path.resolve(process.cwd(), 'src/routes/settings.tsx')
 
-  test('storyPdfImport.ts enforces BYOK API key and in-memory payload validation', () => {
+  test('storyPdfImport.ts enforces BYOK API key in DB preferences and in-memory payload validation', () => {
     const content = fs.readFileSync(serverFnPath, 'utf8')
 
     // Validation checks
-    assert.match(content, /if\s*\(!params\.apiKey/, 'Must require non-empty Gemini API key')
-    assert.match(content, /if\s*\(!params\.pdfBase64/, 'Must require PDF data')
+    assert.match(content, /export const getUserGeminiApiKeyStatusServerFn/, 'Must export getUserGeminiApiKeyStatusServerFn')
+    assert.match(content, /export const saveUserGeminiApiKeyServerFn/, 'Must export saveUserGeminiApiKeyServerFn')
+    assert.match(content, /export const removeUserGeminiApiKeyServerFn/, 'Must export removeUserGeminiApiKeyServerFn')
     assert.match(content, /params\.pdfBase64\.length > 35 \* 1024 \* 1024/, 'Must enforce max payload size limit')
     assert.match(content, /replace\(\/\^data:application\\\/pdf;base64,\/,\s*''\)/, 'Must clean base64 data URI prefix')
 
@@ -40,14 +42,12 @@ describe('In-Memory PDF Story Import & BYOK Architecture', () => {
     assert.match(content, /admin\s*\.from\(['"]categories['"]\)/, 'Must query categories table for active verification')
   })
 
-  test('PdfStoryImportModal.tsx implements client-side BYOK key persistence, session caching, and quota transparency', () => {
+  test('PdfStoryImportModal.tsx adheres strictly to theme styling, removes colorful icons and Zap, and uses DB key', () => {
     const content = fs.readFileSync(modalPath, 'utf8')
 
-    // Storage key check
-    assert.match(content, /const STORAGE_KEY = ['"]hatchpen_gemini_api_key['"]/, 'Must store key in browser localStorage')
-    assert.match(content, /localStorage\.getItem\(STORAGE_KEY\)/, 'Must read key from localStorage on mount')
-    assert.match(content, /localStorage\.setItem\(STORAGE_KEY/, 'Must save key to localStorage')
-    assert.match(content, /https:\/\/aistudio\.google\.com\/app\/apikey/, 'Must provide direct link to Google AI Studio')
+    // Must check DB key status
+    assert.match(content, /getUserGeminiApiKeyStatusServerFn/, 'Must check DB key status')
+    assert.match(content, /disabled=\{isExtracting \|\| !file \|\| !isKeyConfigured/, 'Must disable extract when key not configured')
 
     // In-memory reading
     assert.match(content, /new FileReader\(\)/, 'Must read PDF using browser FileReader')
@@ -59,21 +59,31 @@ describe('In-Memory PDF Story Import & BYOK Architecture', () => {
     assert.match(content, /Duplicate Manuscript Detected/, 'Must render duplicate manuscript detected warning')
     assert.match(content, /Use Cached Story \(0 Tokens\)/, 'Must provide zero token cache recovery button')
 
-    // Quota and speed transparency
-    assert.match(content, /Google Free Tier Quota & Speed/, 'Must display quota card')
+    // Quota and speed transparency with NO icon near title
+    assert.match(content, /Google Free Tier Quota & Speed/, 'Must display quota title')
+    assert.doesNotMatch(content, /<Zap[^>]*>\s*<span>Google Free Tier Quota & Speed/, 'Must NOT have Zap icon near quota title')
     assert.match(content, /15 RPM/, 'Must display 15 RPM limit')
     assert.match(content, /1,000,000 TPM/, 'Must display 1M TPM limit')
   })
 
-  test('write.index.tsx and write.new.tsx expose PDF Import triggers', () => {
+  test('settings.tsx provides AI & Studio Tools section to configure Gemini API Key in DB', () => {
+    const settingsContent = fs.readFileSync(settingsPath, 'utf8')
+
+    assert.match(settingsContent, /'ai-tools'/, 'Settings must include ai-tools section')
+    assert.match(settingsContent, /saveUserGeminiApiKeyServerFn/, 'Settings must save key via server function')
+    assert.match(settingsContent, /removeUserGeminiApiKeyServerFn/, 'Settings must remove key via server function')
+    assert.match(settingsContent, /Google Gemini API Key \(BYOK\)/, 'Settings must render Gemini API key card')
+  })
+
+  test('write.index.tsx and write.new.tsx conditionally enable PDF Import when key is configured', () => {
     const indexContent = fs.readFileSync(writeIndexPath, 'utf8')
-    assert.match(indexContent, /setIsPdfImportOpen\(true\)/, 'write.index.tsx must have trigger for PDF import')
-    assert.match(indexContent, /Import PDF/, 'write.index.tsx must show Import PDF button')
+    assert.match(indexContent, /isGeminiConfigured/, 'write.index.tsx must track isGeminiConfigured state')
+    assert.match(indexContent, /disabled=\{!isGeminiConfigured\}/, 'write.index.tsx must disable import button when key not configured')
     assert.match(indexContent, /<PdfStoryImportModal/, 'write.index.tsx must mount PdfStoryImportModal')
 
     const newContent = fs.readFileSync(writeNewPath, 'utf8')
-    assert.match(newContent, /setIsPdfImportOpen\(true\)/, 'write.new.tsx must have trigger for PDF import')
-    assert.match(newContent, /Import from PDF/, 'write.new.tsx must show Import from PDF button')
+    assert.match(newContent, /isGeminiConfigured/, 'write.new.tsx must track isGeminiConfigured state')
+    assert.match(newContent, /disabled=\{!isGeminiConfigured\}/, 'write.new.tsx must disable import button when key not configured')
     assert.match(newContent, /<PdfStoryImportModal/, 'write.new.tsx must mount PdfStoryImportModal')
   })
 })

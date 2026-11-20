@@ -20,6 +20,7 @@ import {
 } from 'lucide-react'
 import { deleteWriterWorkServerFn } from '../server/writer'
 import { getWriterContestStatusServerFn } from '../server/contests'
+import { getUserGeminiApiKeyStatusServerFn } from '../server/storyPdfImport'
 import { ContestEntryModal } from '../components/ContestEntryModal'
 import { PdfStoryImportModal } from '../components/studio'
 
@@ -52,6 +53,7 @@ function WriterStudioPage() {
   const [contestStatus, setContestStatus] = useState<any | null>(null)
   const [isContestModalOpen, setIsContestModalOpen] = useState(false)
   const [isPdfImportOpen, setIsPdfImportOpen] = useState(false)
+  const [isGeminiConfigured, setIsGeminiConfigured] = useState<boolean>(false)
 
   const loadContestStatus = async () => {
     if (!isLoaded || !isSignedIn || !user?.id) return
@@ -63,9 +65,20 @@ function WriterStudioPage() {
     }
   }
 
+  const checkGeminiKeyStatus = async () => {
+    if (!isLoaded || !isSignedIn || !user?.id) return
+    try {
+      const res = await getUserGeminiApiKeyStatusServerFn({ data: { clerkUserId: user.id } })
+      setIsGeminiConfigured(res.isConfigured)
+    } catch {
+      setIsGeminiConfigured(false)
+    }
+  }
+
   useEffect(() => {
     if (isLoaded && isSignedIn && user?.id) {
       loadContestStatus()
+      checkGeminiKeyStatus()
     }
   }, [isLoaded, isSignedIn, user?.id])
 
@@ -141,8 +154,22 @@ function WriterStudioPage() {
           <div className="flex items-center gap-2 sm:gap-2.5">
             <button
               type="button"
-              onClick={() => setIsPdfImportOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[var(--ink-primary)] px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+              disabled={!isGeminiConfigured}
+              onClick={() => {
+                if (isGeminiConfigured) {
+                  setIsPdfImportOpen(true)
+                }
+              }}
+              title={
+                isGeminiConfigured
+                  ? 'Import manuscript from PDF'
+                  : 'Configure Google Gemini API key in Settings > AI & Studio Tools to enable PDF import'
+              }
+              className={`inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs font-semibold shadow-2xs transition-colors ${
+                isGeminiConfigured
+                  ? 'hover:bg-[var(--bg-subtle)] cursor-pointer'
+                  : 'opacity-40 cursor-not-allowed'
+              }`}
             >
               <FileUp className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
               <span>Import PDF</span>

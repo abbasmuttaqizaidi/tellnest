@@ -5,7 +5,13 @@ import { getCleanChapterSnippet } from '../lib/lore/loreParser'
 
 export interface ParseStoryPdfPayload {
   pdfBase64: string
-  apiKey: string
+  apiKey?: string
+  clerkUserId?: string
+}
+
+export interface UserGeminiKeyStatusResult {
+  isConfigured: boolean
+  maskedKey: string | null
 }
 
 export interface ExtractedChapter {
@@ -109,14 +115,116 @@ async function discoverSupportedGeminiTargets(apiKey: string): Promise<GeminiEnd
 }
 
 /**
- * Server Function: Parses an in-memory PDF using the user's provided Gemini API Key (BYOK).
+ * Server Function: Checks if the authenticated user has configured their Gemini API Key in the database.
+ */
+export const getUserGeminiApiKeyStatusServerFn = createServerFn({ method: 'POST' })
+  .validator((params: { clerkUserId: string }) => {
+    if (!params.clerkUserId?.trim()) {
+      throw new Error('Valid Clerk user ID is required.')
+    }
+    return { clerkUserId: params.clerkUserId.trim() }
+  })
+  .handler(async ({ data }): Promise<UserGeminiKeyStatusResult> => {
+    const admin = createAdminClient()
+    const { data: profile } = await admin
+      .from('profiles')
+      .select('preferences')
+      .eq('clerk_user_id', data.clerkUserId)
+      .maybeSingle()
+
+    const pJson = (profile?.preferences && typeof profile.preferences === 'object') ? (profile.preferences as any) : {}
+    const rawKey = pJson.geminiApiKey || pJson.gemini_api_key
+    if (typeof rawKey === 'string' && rawKey.trim().length > 0) {
+      const trimmed = rawKey.trim()
+      const masked = trimmed.length > 8
+        ? `${trimmed.slice(0, 6)}••••••••${trimmed.slice(-4)}`
+        : '••••••••••••'
+      return { isConfigured: true, maskedKey: masked }
+    }
+    return { isConfigured: false, maskedKey: null }
+  })
+
+/**
+ * Server Function: Saves the user's Gemini API Key securely in database user preferences.
+ */
+export const saveUserGeminiApiKeyServerFn = createServerFn({ method: 'POST' })
+  .validator((params: { clerkUserId: string; apiKey: string }) => {
+    if (!params.clerkUserId?.trim()) {
+      throw new Error('Valid Clerk user ID is required.')
+    }
+    const cleanKey = params.apiKey?.trim()
+    if (!cleanKey || cleanKey.length < 8) {
+      throw new Error('Please enter a valid Gemini API key.')
+    }
+    return { clerkUserId: params.clerkUserId.trim(), apiKey: cleanKey }
+  })
+  .handler(async ({ data }) => {
+    const admin = createAdminClient()
+    const { data: profile } = await admin
+      .from('profiles')
+      .select('id, preferences')
+      .eq('clerk_user_id', data.clerkUserId)
+      .maybeSingle()
+
+    const currentPrefs = (profile?.preferences && typeof profile.preferences === 'object') ? (profile.preferences as any) : {}
+    const updatedPrefs = { ...currentPrefs, geminiApiKey: data.apiKey }
+
+    const { error } = await admin
+      .from('profiles')
+      .update({
+        preferences: updatedPrefs,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('clerk_user_id', data.clerkUserId)
+
+    if (error) {
+      throw new Error(`Failed to save Gemini API key: ${error.message}`)
+    }
+    return { success: true }
+  })
+
+/**
+ * Server Function: Disconnects / removes the user's Gemini API Key from the database.
+ */
+export const removeUserGeminiApiKeyServerFn = createServerFn({ method: 'POST' })
+  .validator((params: { clerkUserId: string }) => {
+    if (!params.clerkUserId?.trim()) {
+      throw new Error('Valid Clerk user ID is required.')
+    }
+    return { clerkUserId: params.clerkUserId.trim() }
+  })
+  .handler(async ({ data }) => {
+    const admin = createAdminClient()
+    const { data: profile } = await admin
+      .from('profiles')
+      .select('id, preferences')
+      .eq('clerk_user_id', data.clerkUserId)
+      .maybeSingle()
+
+    const currentPrefs = (profile?.preferences && typeof profile.preferences === 'object') ? (profile.preferences as any) : {}
+    delete currentPrefs.geminiApiKey
+    delete currentPrefs.gemini_api_key
+
+    const { error } = await admin
+      .from('profiles')
+      .update({
+        preferences: currentPrefs,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('clerk_user_id', data.clerkUserId)
+
+    if (error) {
+      throw new Error(`Failed to remove Gemini API key: ${error.message}`)
+    }
+    return { success: true }
+  })
+
+/**
+ * Server Function: Parses an in-memory PDF using the user's Gemini API Key stored in DB or provided directly.
  * Zero files are written to disk or storage buckets. The buffer is processed purely in RAM.
  */
 export const parseStoryPdfServerFn = createServerFn({ method: 'POST' })
   .validator((params: ParseStoryPdfPayload) => {
-    if (!params.apiKey || typeof params.apiKey !== 'string' || !params.apiKey.trim()) {
-      throw new Error('A valid Gemini API key is required.')
-    }
     if (!params.pdfBase64 || typeof params.pdfBase64 !== 'string') {
       throw new Error('PDF file data is required.')
     }
@@ -126,13 +234,38 @@ export const parseStoryPdfServerFn = createServerFn({ method: 'POST' })
       throw new Error('PDF file exceeds the 25MB maximum size limit.')
     }
 
+    if ((!params.apiKey || !params.apiKey.trim()) && (!params.clerkUserId || !params.clerkUserId.trim())) {
+      throw new Error('A valid Gemini API key or authenticated user ID is required.')
+    }
+
     return {
-      apiKey: params.apiKey.trim(),
+      apiKey: params.apiKey?.trim() || '',
+      clerkUserId: params.clerkUserId?.trim() || '',
       pdfBase64: params.pdfBase64.replace(/^data:application\/pdf;base64,/, '').trim(),
     }
   })
   .handler(async ({ data }): Promise<ParseStoryPdfResult> => {
-    const { apiKey, pdfBase64 } = data
+    const { apiKey, clerkUserId, pdfBase64 } = data
+
+    // Resolve API key: either provided directly or retrieved from database profile preferences
+    let resolvedApiKey = apiKey
+    if (!resolvedApiKey && clerkUserId) {
+      const admin = createAdminClient()
+      const { data: profile } = await admin
+        .from('profiles')
+        .select('preferences')
+        .eq('clerk_user_id', clerkUserId)
+        .maybeSingle()
+
+      const pJson = (profile?.preferences && typeof profile.preferences === 'object') ? (profile.preferences as any) : {}
+      resolvedApiKey = pJson.geminiApiKey || pJson.gemini_api_key || ''
+    }
+
+    if (!resolvedApiKey) {
+      throw new Error(
+        'Google Gemini API key is not configured. Please add your free key in Settings > AI & Studio Tools.'
+      )
+    }
 
     const promptText = `You are an expert literary editor, archivist, and manuscript digitization engine.
 The attached PDF is a literary manuscript, novel, short story collection, or scanned book.
@@ -182,7 +315,7 @@ Respond strictly in valid JSON matching this exact schema:
       },
     }
 
-    const targets = await discoverSupportedGeminiTargets(apiKey)
+    const targets = await discoverSupportedGeminiTargets(resolvedApiKey)
 
     // Strictly prioritize Flash models: on Google AI Studio Free Tier, Flash models have
     // 1,000,000 TPM and 15 RPM, whereas Pro models have only 32,000 TPM and 2 RPM (easily hitting 429 on PDFs).
@@ -196,7 +329,7 @@ Respond strictly in valid JSON matching this exact schema:
     for (const target of candidateTargets) {
       const endpoint = `https://generativelanguage.googleapis.com/${target.apiVersion}/models/${encodeURIComponent(
         target.model
-      )}:generateContent?key=${encodeURIComponent(apiKey)}`
+      )}:generateContent?key=${encodeURIComponent(resolvedApiKey)}`
 
       // Try up to 2 attempts per model with a 2.5s backoff if 429 occurs
       for (let attemptCount = 0; attemptCount < 2; attemptCount++) {

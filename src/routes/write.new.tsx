@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate, Link } from '@tanstack/react-router'
-import React, { useState, useMemo } from 'react'
+import React, { useState, useMemo, useEffect } from 'react'
 import { useApp } from '../context/AppContext'
 import { useUser } from '@clerk/react'
 import { ALL_SUGGESTED_TAGS } from '../lib/taxonomy'
@@ -10,6 +10,7 @@ import { CloudinaryImageUpload } from '../components/CloudinaryImageUpload'
 import defaultBookCover from '../assets/default-book-cover.webp'
 import { MobileScreenSuggestionBanner, PdfStoryImportModal } from '../components/studio'
 import { createWriterWorkServerFn } from '../server/writer'
+import { getUserGeminiApiKeyStatusServerFn } from '../server/storyPdfImport'
 import {
   Button,
   DropdownSelect,
@@ -89,6 +90,15 @@ function CreateWorkPage() {
   const [isMature, setIsMature] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isPdfImportOpen, setIsPdfImportOpen] = useState(false)
+  const [isGeminiConfigured, setIsGeminiConfigured] = useState<boolean>(false)
+
+  useEffect(() => {
+    if (user?.id) {
+      getUserGeminiApiKeyStatusServerFn({ data: { clerkUserId: user.id } })
+        .then((res) => setIsGeminiConfigured(res.isConfigured))
+        .catch(() => setIsGeminiConfigured(false))
+    }
+  }, [user?.id])
 
   // Map categories to Combobox options (sorted alphabetically)
   const categoryOptions: ComboboxOption[] = useMemo(() => {
@@ -236,13 +246,24 @@ function CreateWorkPage() {
             <FileUp className="h-4 w-4 text-[var(--ink-muted)]" />
             <span className="text-xs font-medium text-[var(--ink-primary)]">Have a story in PDF?</span>
           </div>
-          <button
-            type="button"
-            onClick={() => setIsPdfImportOpen(true)}
-            className="text-xs font-semibold text-[var(--ink-primary)] underline cursor-pointer"
-          >
-            Import PDF
-          </button>
+          {isGeminiConfigured ? (
+            <button
+              type="button"
+              onClick={() => setIsPdfImportOpen(true)}
+              className="text-xs font-semibold text-[var(--ink-primary)] underline cursor-pointer"
+            >
+              Import PDF
+            </button>
+          ) : (
+            <Link
+              to="/settings"
+              search={{ section: 'ai-tools' }}
+              className="text-xs font-medium text-[var(--ink-muted)] underline cursor-pointer"
+              title="Configure Gemini API key in Settings"
+            >
+              Setup Key in Settings
+            </Link>
+          )}
         </div>
 
         {/* Desktop Breadcrumbs & Header */}
@@ -266,8 +287,22 @@ function CreateWorkPage() {
 
           <button
             type="button"
-            onClick={() => setIsPdfImportOpen(true)}
-            className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[var(--ink-primary)] px-4 py-2 text-xs font-semibold shadow-2xs transition-colors cursor-pointer shrink-0"
+            disabled={!isGeminiConfigured}
+            onClick={() => {
+              if (isGeminiConfigured) {
+                setIsPdfImportOpen(true)
+              }
+            }}
+            title={
+              isGeminiConfigured
+                ? 'Import from PDF'
+                : 'Configure Google Gemini API key in Settings > AI & Studio Tools to enable PDF import'
+            }
+            className={`inline-flex items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] px-4 py-2 text-xs font-semibold shadow-2xs transition-colors shrink-0 ${
+              isGeminiConfigured
+                ? 'hover:bg-[var(--bg-subtle)] cursor-pointer'
+                : 'opacity-40 cursor-not-allowed'
+            }`}
           >
             <FileUp className="h-4 w-4 text-[var(--ink-muted)]" />
             <span>Import from PDF</span>

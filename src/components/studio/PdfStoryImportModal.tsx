@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react'
-import { useNavigate } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { useUser } from '@clerk/react'
 import { useApp } from '../../context/AppContext'
 import {
@@ -12,20 +12,18 @@ import {
   CheckCircle2,
   AlertCircle,
   AlertTriangle,
-  Eye,
-  EyeOff,
   BookOpen,
   ChevronDown,
   ChevronUp,
   FileText,
   ShieldCheck,
-  Zap,
   Clock,
   RotateCcw,
 } from 'lucide-react'
 import {
   parseStoryPdfServerFn,
   importParsedStoryServerFn,
+  getUserGeminiApiKeyStatusServerFn,
   type ParseStoryPdfResult,
   type ExtractedChapter,
 } from '../../server/storyPdfImport'
@@ -36,7 +34,6 @@ export interface PdfStoryImportModalProps {
   onSuccess?: (workId: string, slug: string) => void
 }
 
-const STORAGE_KEY = 'hatchpen_gemini_api_key'
 const CACHE_STORAGE_KEY = 'hatchpen_cached_pdf_imports'
 
 export interface CachedPdfStory {
@@ -84,11 +81,10 @@ export function PdfStoryImportModal({
   const navigate = useNavigate()
   const { showToast, categories, genres, reloadWriterWorksFromDb } = useApp()
 
-  // API Key State (BYOK)
-  const [apiKey, setApiKey] = useState('')
-  const [savedKey, setSavedKey] = useState<string | null>(null)
-  const [showKeyInput, setShowKeyInput] = useState(false)
-  const [showKeyPlainText, setShowKeyPlainText] = useState(false)
+  // Database-backed Gemini Key Status
+  const [isKeyConfigured, setIsKeyConfigured] = useState<boolean>(false)
+  const [maskedKey, setMaskedKey] = useState<string | null>(null)
+  const [isCheckingKey, setIsCheckingKey] = useState(false)
 
   // File & Extraction State
   const [file, setFile] = useState<File | null>(null)
@@ -113,6 +109,23 @@ export function PdfStoryImportModal({
 
   const fileInputRef = useRef<HTMLInputElement>(null)
 
+  // Check key configuration in DB on modal open
+  useEffect(() => {
+    if (isOpen && user?.id) {
+      setIsCheckingKey(true)
+      getUserGeminiApiKeyStatusServerFn({ data: { clerkUserId: user.id } })
+        .then((res) => {
+          setIsKeyConfigured(res.isConfigured)
+          setMaskedKey(res.maskedKey)
+        })
+        .catch(() => {
+          setIsKeyConfigured(false)
+          setMaskedKey(null)
+        })
+        .finally(() => setIsCheckingKey(false))
+    }
+  }, [isOpen, user?.id])
+
   // Timer during active extraction
   useEffect(() => {
     let timer: NodeJS.Timeout | null = null
@@ -127,22 +140,6 @@ export function PdfStoryImportModal({
     }
   }, [isExtracting])
 
-  // Load saved key from localStorage on mount
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const stored = localStorage.getItem(STORAGE_KEY)
-        if (stored?.trim()) {
-          setSavedKey(stored.trim())
-          setApiKey(stored.trim())
-          setShowKeyInput(false)
-        } else {
-          setShowKeyInput(true)
-        }
-      } catch {}
-    }
-  }, [isOpen])
-
   // Reset state on close
   const handleClose = useCallback(() => {
     if (isExtracting || isImporting) return
@@ -154,35 +151,6 @@ export function PdfStoryImportModal({
     setIsImporting(false)
     onClose()
   }, [isExtracting, isImporting, onClose])
-
-  // Save API Key to localStorage
-  const handleSaveKey = () => {
-    const trimmed = apiKey.trim()
-    if (!trimmed) {
-      setError('Please enter a valid Gemini API key.')
-      return
-    }
-    try {
-      localStorage.setItem(STORAGE_KEY, trimmed)
-      setSavedKey(trimmed)
-      setShowKeyInput(false)
-      setError(null)
-      showToast('Gemini API key saved in browser', 'success')
-    } catch {
-      setError('Failed to save API key in browser storage.')
-    }
-  }
-
-  // Remove API Key
-  const handleRemoveKey = () => {
-    try {
-      localStorage.removeItem(STORAGE_KEY)
-      setSavedKey(null)
-      setApiKey('')
-      setShowKeyInput(true)
-      showToast('API key removed from browser', 'info')
-    } catch {}
-  }
 
   // Check and apply cached duplicate if available
   const inspectFileForCache = (selectedFile: File) => {
@@ -239,13 +207,11 @@ export function PdfStoryImportModal({
   // Apply parsed story result into review state while sanitizing genre & category
   const applyStoryResult = useCallback(
     (parseResult: ParseStoryPdfResult) => {
-      // Find matching genre in active genres taxonomy
       const matchedGenre = genres.find(
         (g) => g.name.toLowerCase() === (parseResult.suggestedGenre || '').toLowerCase()
       )
       const initialGenre = matchedGenre?.name || (genres.length > 0 ? genres[0].name : 'Literary Fiction')
 
-      // Find matching category in active categories taxonomy
       const matchedCategory = categories.find(
         (c) => c.name.toLowerCase() === (parseResult.suggestedCategory || '').toLowerCase()
       )
@@ -269,16 +235,18 @@ export function PdfStoryImportModal({
     showToast('Loaded extracted story from local session cache (0 tokens used)', 'info')
   }
 
-  // Execute in-memory PDF extraction with Gemini BYOK
+  // Execute in-memory PDF extraction using user's DB key
   const handleExtractPdf = async () => {
     if (!file) {
       setError('Please select a PDF file first.')
       return
     }
-    const activeKey = (savedKey || apiKey).trim()
-    if (!activeKey) {
-      setShowKeyInput(true)
-      setError('Please provide your Gemini API key to proceed.')
+    if (!user?.id) {
+      setError('You must be signed in to extract stories.')
+      return
+    }
+    if (!isKeyConfigured) {
+      setError('Google Gemini API key is not configured. Please configure your key in User Settings.')
       return
     }
 
@@ -300,11 +268,11 @@ export function PdfStoryImportModal({
 
       setExtractionStepText('Analyzing manuscript layout & dividing chapters...')
 
-      // 2. Call serverless parser function with ephemeral buffer
+      // 2. Call serverless parser function with ephemeral buffer and user ID (resolves key from DB)
       const parseResult = await parseStoryPdfServerFn({
         data: {
           pdfBase64: base64Data,
-          apiKey: activeKey,
+          clerkUserId: user.id,
         },
       })
 
@@ -393,10 +361,10 @@ export function PdfStoryImportModal({
         className="w-full max-w-2xl rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] shadow-2xl overflow-hidden my-auto flex flex-col max-h-[92vh]"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
+        {/* Header - Strictly theme compliant */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--border-subtle)] shrink-0">
           <div className="flex items-center gap-2.5">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-purple-500/10 text-purple-600 dark:text-purple-400">
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--bg-subtle)] text-[var(--ink-primary)] border border-[var(--border-subtle)]">
               <Sparkles className="h-4 w-4" />
             </span>
             <div>
@@ -424,112 +392,75 @@ export function PdfStoryImportModal({
         {/* Modal Body */}
         <div className="p-5 overflow-y-auto space-y-4 flex-1">
           {error && (
-            <div className="flex items-start gap-2.5 p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-700 dark:text-rose-400 text-xs">
-              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+            <div className="flex items-start gap-2.5 p-3 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-strong)] text-[var(--ink-primary)] text-xs">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-[var(--ink-primary)]" />
               <div className="flex-1">{error}</div>
             </div>
           )}
 
-          {/* STEP 1: PDF Selection & API Key Configuration (When story not yet extracted) */}
+          {/* STEP 1: PDF Selection & DB Key Status (When story not yet extracted) */}
           {!extractedStory && (
             <>
-              {/* BYOK: API Key Section */}
+              {/* Database-Backed API Key Status Card */}
               <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <Key className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                    <Key className="h-4 w-4 text-[var(--ink-secondary)]" />
                     <span className="text-xs font-semibold text-[var(--ink-primary)]">
-                      Google Gemini API Key (BYOK)
+                      Google Gemini API Key (DB Saved)
                     </span>
                   </div>
 
-                  {savedKey && !showKeyInput && (
+                  {isKeyConfigured ? (
                     <div className="flex items-center gap-2">
-                      <span className="inline-flex items-center gap-1 text-[11px] font-mono text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full">
-                        <CheckCircle2 className="h-3 w-3" />
-                        Connected
+                      <span className="inline-flex items-center gap-1 text-[11px] font-mono text-[var(--ink-primary)] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] px-2 py-0.5 rounded-full">
+                        <CheckCircle2 className="h-3 w-3 text-[var(--ink-primary)]" />
+                        Configured
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => setShowKeyInput(true)}
+                      <Link
+                        to="/settings"
+                        search={{ section: 'ai-tools' }}
                         className="text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] underline cursor-pointer"
                       >
-                        Change
-                      </button>
+                        Settings
+                      </Link>
                     </div>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-mono text-[var(--ink-muted)] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] px-2 py-0.5 rounded-full">
+                      Not Configured
+                    </span>
                   )}
                 </div>
 
-                {(!savedKey || showKeyInput) ? (
-                  <div className="space-y-3 pt-1">
-                    <p className="text-xs text-[var(--ink-muted)] leading-relaxed">
-                      Google provides <strong>1,500 requests/day 100% free</strong> with any personal Google account. Your key is stored securely in your browser and used purely to process your PDF in-memory.
-                    </p>
-
-                    <div className="flex items-center gap-2">
-                      <a
-                        href="https://aistudio.google.com/app/apikey"
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] border border-[var(--border-strong)] text-xs font-medium text-[var(--ink-primary)] transition-colors no-underline"
-                      >
-                        <span>Get Free Key at Google AI Studio</span>
-                        <ExternalLink className="h-3 w-3 text-[var(--ink-muted)]" />
-                      </a>
-                    </div>
-
-                    <div className="flex items-center gap-2 pt-1">
-                      <div className="relative flex-1">
-                        <input
-                          type={showKeyPlainText ? 'text' : 'password'}
-                          value={apiKey}
-                          onChange={(e) => setApiKey(e.target.value)}
-                          placeholder="AIzaSy..."
-                          className="w-full text-xs font-mono px-3 py-2 pr-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:outline-none focus:ring-1 focus:ring-[var(--ink-primary)]"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowKeyPlainText(!showKeyPlainText)}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
-                        >
-                          {showKeyPlainText ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                        </button>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={handleSaveKey}
-                        className="px-3.5 py-2 rounded-lg bg-[var(--ink-primary)] text-[var(--accent-contrast)] text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer"
-                      >
-                        Save Key
-                      </button>
-                      {savedKey && (
-                        <button
-                          type="button"
-                          onClick={() => setShowKeyInput(false)}
-                          className="px-2 py-2 text-xs text-[var(--ink-muted)] hover:text-[var(--ink-primary)] cursor-pointer"
-                        >
-                          Cancel
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ) : (
+                {isKeyConfigured ? (
                   <div className="flex items-center justify-between text-xs text-[var(--ink-muted)] pt-0.5">
                     <span className="font-mono text-[11px]">
-                      ••••••••••••••••{savedKey.slice(-6)}
+                      {maskedKey || '••••••••••••••••'}
                     </span>
-                    <button
-                      type="button"
-                      onClick={handleRemoveKey}
-                      className="text-rose-600 hover:text-rose-700 text-[11px] cursor-pointer"
-                    >
-                      Disconnect Key
-                    </button>
+                    <span className="text-[11px] text-[var(--ink-muted)]">
+                      Loaded securely from your database settings
+                    </span>
+                  </div>
+                ) : (
+                  <div className="space-y-2 pt-1">
+                    <p className="text-xs text-[var(--ink-muted)] leading-relaxed">
+                      To enable manuscript digitization, please configure your free Google Gemini API key in User Settings. Google provides <strong>1,500 requests/day 100% free</strong>.
+                    </p>
+                    <div className="pt-1">
+                      <Link
+                        to="/settings"
+                        search={{ section: 'ai-tools' }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--ink-primary)] text-[var(--accent-contrast)] text-xs font-semibold hover:opacity-90 transition-opacity no-underline cursor-pointer"
+                      >
+                        <span>Configure Key in Settings</span>
+                        <ExternalLink className="h-3 w-3" />
+                      </Link>
+                    </div>
                   </div>
                 )}
               </div>
 
-              {/* Drag and Drop Zone */}
+              {/* Drag and Drop Zone - Theme Compliant */}
               <div
                 onDragOver={handleDragOver}
                 onDragLeave={handleDragLeave}
@@ -539,7 +470,7 @@ export function PdfStoryImportModal({
                   isDragOver
                     ? 'border-[var(--ink-primary)] bg-[var(--bg-subtle)]'
                     : file
-                    ? 'border-emerald-500/50 bg-emerald-500/5'
+                    ? 'border-[var(--ink-primary)] bg-[var(--bg-subtle)]/40'
                     : 'border-[var(--border-strong)] hover:border-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]/50'
                 }`}
               >
@@ -553,7 +484,7 @@ export function PdfStoryImportModal({
 
                 {file ? (
                   <div className="flex flex-col items-center text-center space-y-2">
-                    <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                    <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--bg-subtle)] text-[var(--ink-primary)] border border-[var(--border-subtle)]">
                       <FileText className="h-5 w-5" />
                     </span>
                     <div>
@@ -570,7 +501,7 @@ export function PdfStoryImportModal({
                   </div>
                 ) : (
                   <div className="flex flex-col items-center text-center space-y-2">
-                    <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--bg-subtle)] text-[var(--ink-muted)]">
+                    <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--bg-subtle)] text-[var(--ink-muted)] border border-[var(--border-subtle)]">
                       <FileUp className="h-5 w-5" />
                     </span>
                     <div>
@@ -585,27 +516,27 @@ export function PdfStoryImportModal({
                 )}
               </div>
 
-              {/* COMPACT DUPLICATE CACHE ADVISORY BANNER */}
+              {/* COMPACT DUPLICATE CACHE ADVISORY BANNER - Theme Compliant */}
               {cachedDuplicate && (
-                <div className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-900 dark:text-amber-200 text-xs animate-in fade-in duration-150">
-                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                <div className="flex items-start gap-2.5 p-3 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-strong)] text-[var(--ink-primary)] text-xs animate-in fade-in duration-150">
+                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-[var(--ink-primary)]" />
                   <div className="flex-1 space-y-1.5">
                     <div className="flex items-center justify-between">
                       <span className="font-semibold text-xs">
                         Duplicate Manuscript Detected: "{file?.name}"
                       </span>
-                      <span className="text-[10px] font-mono text-amber-700 dark:text-amber-400 bg-amber-500/15 px-1.5 py-0.5 rounded">
+                      <span className="text-[10px] font-mono text-[var(--ink-muted)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] px-1.5 py-0.5 rounded">
                         Extracted {Math.round((Date.now() - cachedDuplicate.extractedAt) / 1000 / 60)}m ago
                       </span>
                     </div>
-                    <p className="text-[11px] leading-relaxed text-amber-800/90 dark:text-amber-300/90">
+                    <p className="text-[11px] leading-relaxed text-[var(--ink-muted)]">
                       This file was already parsed in your session. To optimize your Google API tokens and avoid duplicate costs, you can load the cached manuscript instantly. If you modified the file, please rename it (e.g. <em>manuscript-v2.pdf</em>).
                     </p>
                     <div className="flex items-center gap-2 pt-0.5">
                       <button
                         type="button"
                         onClick={handleLoadFromCache}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-medium text-[11px] shadow-xs cursor-pointer transition-colors"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--ink-primary)] text-[var(--accent-contrast)] hover:opacity-90 font-medium text-[11px] shadow-xs cursor-pointer transition-colors"
                       >
                         <RotateCcw className="h-3 w-3" />
                         <span>Use Cached Story (0 Tokens)</span>
@@ -613,7 +544,7 @@ export function PdfStoryImportModal({
                       <button
                         type="button"
                         onClick={() => fileInputRef.current?.click()}
-                        className="px-2.5 py-1.5 rounded-lg border border-amber-600/30 text-amber-800 dark:text-amber-200 hover:bg-amber-500/10 text-[11px] font-medium cursor-pointer transition-colors"
+                        className="px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] text-[var(--ink-primary)] hover:bg-[var(--bg-surface)] text-[11px] font-medium cursor-pointer transition-colors"
                       >
                         Change / Rename File
                       </button>
@@ -622,14 +553,13 @@ export function PdfStoryImportModal({
                 </div>
               )}
 
-              {/* TOKEN LIMITS, QUOTAS & TIMING TRANSPARENCY CARD */}
+              {/* TOKEN LIMITS, QUOTAS & TIMING TRANSPARENCY CARD - No icon next to title */}
               <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 p-3.5 space-y-2.5 text-xs">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 font-semibold text-[var(--ink-primary)]">
-                    <Zap className="h-4 w-4 text-amber-500 shrink-0" />
-                    <span>Google Free Tier Quota & Speed</span>
+                  <div className="font-semibold text-[var(--ink-primary)]">
+                    Google Free Tier Quota & Speed
                   </div>
-                  <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full font-medium">
+                  <span className="text-[10px] font-mono text-[var(--ink-muted)] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] px-2 py-0.5 rounded-full font-medium">
                     100% Free
                   </span>
                 </div>
@@ -659,7 +589,7 @@ export function PdfStoryImportModal({
 
               {/* Zero Storage Privacy Notice */}
               <div className="flex items-center gap-2 text-[11px] text-[var(--ink-muted)] px-1">
-                <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <ShieldCheck className="h-3.5 w-3.5 text-[var(--ink-secondary)] shrink-0" />
                 <span>
                   <strong>Zero-Storage Guarantee:</strong> Your PDF is parsed purely in server memory and is never saved to any storage bucket or disk.
                 </span>
@@ -859,7 +789,12 @@ export function PdfStoryImportModal({
               <button
                 type="button"
                 onClick={handleExtractPdf}
-                disabled={isExtracting || !file || (!savedKey && !apiKey.trim())}
+                disabled={isExtracting || !file || !isKeyConfigured || isCheckingKey}
+                title={
+                  !isKeyConfigured
+                    ? 'Configure your Gemini API key in Settings > AI & Studio Tools'
+                    : undefined
+                }
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-black hover:bg-stone-800 text-white dark:bg-white dark:text-black dark:hover:bg-neutral-200 text-xs font-semibold shadow-xs transition-colors cursor-pointer disabled:opacity-50"
               >
                 {isExtracting ? (
