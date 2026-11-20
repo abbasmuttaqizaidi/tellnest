@@ -184,52 +184,74 @@ Respond strictly in valid JSON matching this exact schema:
 
     const targets = await discoverSupportedGeminiTargets(apiKey)
 
+    // Strictly prioritize Flash models: on Google AI Studio Free Tier, Flash models have
+    // 1,000,000 TPM and 15 RPM, whereas Pro models have only 32,000 TPM and 2 RPM (easily hitting 429 on PDFs).
+    const flashTargets = targets.filter((t) => t.model.toLowerCase().includes('flash'))
+    const candidateTargets = flashTargets.length > 0 ? flashTargets : targets
+
     let response: Response | null = null
     let lastErrorDetails = ''
     let lastStatus = 0
 
-    for (const target of targets) {
+    for (const target of candidateTargets) {
       const endpoint = `https://generativelanguage.googleapis.com/${target.apiVersion}/models/${encodeURIComponent(
         target.model
       )}:generateContent?key=${encodeURIComponent(apiKey)}`
 
-      try {
-        const attempt = await fetch(endpoint, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(requestBody),
-        })
-
-        if (attempt.ok) {
-          response = attempt
-          break
-        }
-
-        lastStatus = attempt.status
+      // Try up to 2 attempts per model with a 2.5s backoff if 429 occurs
+      for (let attemptCount = 0; attemptCount < 2; attemptCount++) {
         try {
-          const errJson = await attempt.json()
-          lastErrorDetails = errJson?.error?.message || attempt.statusText
-        } catch {
-          lastErrorDetails = attempt.statusText
-        }
+          const attempt = await fetch(endpoint, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(requestBody),
+          })
 
-        // If 404 (model or version not found/supported), try next candidate target
-        if (attempt.status === 404) {
-          console.warn(`[storyPdfImport] Target ${target.apiVersion}/${target.model} returned 404, attempting next...`)
-          continue
-        }
+          if (attempt.ok) {
+            response = attempt
+            break
+          }
 
-        // If error is invalid API key or rate limit, break immediately
-        if (attempt.status === 400 || attempt.status === 429) {
-          response = attempt
-          break
+          lastStatus = attempt.status
+          try {
+            const errJson = await attempt.json()
+            lastErrorDetails = errJson?.error?.message || attempt.statusText
+          } catch {
+            lastErrorDetails = attempt.statusText
+          }
+
+          // If 404 (model or version not found), don't retry this model, move to next
+          if (attempt.status === 404) {
+            console.warn(`[storyPdfImport] Target ${target.apiVersion}/${target.model} returned 404, attempting next...`)
+            break
+          }
+
+          // If 429 (rate limit), wait 2.5s and retry once, then try next model
+          if (attempt.status === 429) {
+            console.warn(`[storyPdfImport] Target ${target.apiVersion}/${target.model} hit 429 rate limit (attempt ${attemptCount + 1}).`)
+            if (attemptCount === 0) {
+              await new Promise((resolve) => setTimeout(resolve, 2500))
+              continue
+            }
+            break
+          }
+
+          // If 400 (bad key), stop immediately
+          if (attempt.status === 400) {
+            response = attempt
+            break
+          }
+        } catch (networkErr: any) {
+          throw new Error(
+            `Failed to communicate with Google Gemini API: ${networkErr?.message || 'Network error'}`
+          )
         }
-      } catch (networkErr: any) {
-        throw new Error(
-          `Failed to communicate with Google Gemini API: ${networkErr?.message || 'Network error'}`
-        )
+      }
+
+      if (response && response.ok) {
+        break
       }
     }
 
@@ -238,7 +260,9 @@ Respond strictly in valid JSON matching this exact schema:
         throw new Error('Invalid Gemini API Key. Please verify your key at aistudio.google.com.')
       }
       if (lastStatus === 429) {
-        throw new Error('Gemini API rate limit reached. Please wait a moment and try again.')
+        throw new Error(
+          'Gemini Free Tier rate limit reached. Google AI Studio allows 15 requests/minute on the free tier. Please wait ~30 seconds and click "Extract Story" again.'
+        )
       }
       throw new Error(`Gemini API error (${lastStatus || 500}): ${lastErrorDetails || 'Failed to generate story content'}`)
     }
