@@ -41,60 +41,71 @@ export interface ImportParsedStoryResult {
   chaptersCount: number
 }
 
+interface GeminiEndpointTarget {
+  apiVersion: 'v1' | 'v1beta'
+  model: string
+}
+
 /**
- * Dynamically resolves the best active Gemini model enabled for this API key.
- * Queries Google's ModelService.ListModels as recommended by Google's API to eliminate 404 errors.
+ * Dynamically discovers the active Gemini models enabled for this API key across both v1 (GA) and v1beta (Preview).
+ * Automatically queries ModelService.ListModels on both versions to eliminate 404 errors.
  */
-async function resolveActiveGeminiModel(apiKey: string): Promise<string> {
-  try {
-    const listUrl = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
-    const res = await fetch(listUrl)
-    if (res.ok) {
-      const data = await res.json()
-      const models: Array<{ name: string; supportedGenerationMethods?: string[] }> = data?.models || []
+async function discoverSupportedGeminiTargets(apiKey: string): Promise<GeminiEndpointTarget[]> {
+  const discovered: GeminiEndpointTarget[] = []
 
-      const generationModels = models.filter((m) =>
-        Array.isArray(m.supportedGenerationMethods) &&
-        m.supportedGenerationMethods.includes('generateContent')
-      )
+  // Check both v1 (stable GA) and v1beta (preview)
+  for (const apiVer of ['v1', 'v1beta'] as const) {
+    try {
+      const listUrl = `https://generativelanguage.googleapis.com/${apiVer}/models?key=${encodeURIComponent(apiKey)}`
+      const res = await fetch(listUrl)
+      if (res.ok) {
+        const data = await res.json()
+        const models: Array<{ name: string; supportedGenerationMethods?: string[] }> = data?.models || []
 
-      // Preferred order of high-performance multimodal models
-      const preferred = [
-        'gemini-2.0-flash',
-        'gemini-2.5-flash',
-        'gemini-1.5-flash-latest',
-        'gemini-1.5-flash',
-        'gemini-2.0-flash-exp',
-        'gemini-1.5-pro',
-        'gemini-pro',
-      ]
+        const genModels = models
+          .filter(
+            (m) =>
+              Array.isArray(m.supportedGenerationMethods) &&
+              m.supportedGenerationMethods.includes('generateContent')
+          )
+          .map((m) => m.name.replace(/^models\//, ''))
 
-      for (const pref of preferred) {
-        const match = generationModels.find(
-          (m) => m.name === `models/${pref}` || m.name === pref || m.name.endsWith(`/${pref}`)
-        )
-        if (match) {
-          return match.name.replace(/^models\//, '')
+        for (const m of genModels) {
+          discovered.push({ apiVersion: apiVer, model: m })
         }
       }
-
-      // Priority 2: Any model with 'flash' in its name
-      const anyFlash = generationModels.find((m) => m.name.toLowerCase().includes('flash'))
-      if (anyFlash) {
-        return anyFlash.name.replace(/^models\//, '')
-      }
-
-      // Priority 3: First available model that supports generateContent
-      if (generationModels.length > 0) {
-        return generationModels[0].name.replace(/^models\//, '')
-      }
+    } catch (err) {
+      console.warn(`[storyPdfImport] Failed to list models for ${apiVer}:`, err)
     }
-  } catch (err) {
-    console.warn('[storyPdfImport] Failed to query ModelService.ListModels:', err)
   }
 
-  // Sensible default
-  return 'gemini-2.0-flash'
+  // If models were discovered directly from Google API for this key, prioritize them
+  if (discovered.length > 0) {
+    return discovered.sort((a, b) => {
+      const score = (t: GeminiEndpointTarget) => {
+        const m = t.model.toLowerCase()
+        if (m.includes('2.5-flash')) return 100
+        if (m.includes('2.0-flash')) return 90
+        if (m.includes('1.5-flash')) return 80
+        if (m.includes('flash')) return 70
+        if (m.includes('pro')) return 60
+        return 50
+      }
+      return score(b) - score(a)
+    })
+  }
+
+  // Resilient fallback defaults across both v1 and v1beta
+  return [
+    { apiVersion: 'v1', model: 'gemini-1.5-flash' },
+    { apiVersion: 'v1', model: 'gemini-1.5-pro' },
+    { apiVersion: 'v1', model: 'gemini-2.0-flash' },
+    { apiVersion: 'v1beta', model: 'gemini-2.0-flash' },
+    { apiVersion: 'v1beta', model: 'gemini-1.5-flash-latest' },
+    { apiVersion: 'v1beta', model: 'gemini-2.5-flash' },
+    { apiVersion: 'v1beta', model: 'gemini-1.5-flash' },
+    { apiVersion: 'v1beta', model: 'gemini-1.5-pro' },
+  ]
 }
 
 /**
@@ -171,23 +182,15 @@ Respond strictly in valid JSON matching this exact schema:
       },
     }
 
-    const resolvedModel = await resolveActiveGeminiModel(apiKey)
-    const candidateModels = [
-      resolvedModel,
-      'gemini-2.0-flash',
-      'gemini-1.5-flash-latest',
-      'gemini-2.5-flash',
-      'gemini-1.5-flash',
-      'gemini-1.5-pro',
-    ].filter((m, idx, arr) => arr.indexOf(m) === idx)
+    const targets = await discoverSupportedGeminiTargets(apiKey)
 
     let response: Response | null = null
     let lastErrorDetails = ''
     let lastStatus = 0
 
-    for (const model of candidateModels) {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-        model
+    for (const target of targets) {
+      const endpoint = `https://generativelanguage.googleapis.com/${target.apiVersion}/models/${encodeURIComponent(
+        target.model
       )}:generateContent?key=${encodeURIComponent(apiKey)}`
 
       try {
@@ -212,9 +215,9 @@ Respond strictly in valid JSON matching this exact schema:
           lastErrorDetails = attempt.statusText
         }
 
-        // If 404 (model not found/supported), try next candidate model
+        // If 404 (model or version not found/supported), try next candidate target
         if (attempt.status === 404) {
-          console.warn(`[storyPdfImport] Model ${model} returned 404, attempting next candidate...`)
+          console.warn(`[storyPdfImport] Target ${target.apiVersion}/${target.model} returned 404, attempting next...`)
           continue
         }
 
