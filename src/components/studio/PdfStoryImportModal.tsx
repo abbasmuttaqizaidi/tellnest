@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useCallback } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useUser } from '@clerk/react'
 import { useApp } from '../../context/AppContext'
+import { useScrollLock } from '../../lib/scrollLock'
 import {
   X,
   FileUp,
@@ -91,6 +92,9 @@ export function PdfStoryImportModal({
     cancelExtractedManuscript,
     clearExtractedManuscript,
   } = useApp()
+
+  // Lock background scrolling while modal is open, modal itself remains scrollable
+  useScrollLock(isOpen)
 
   // Database-backed Gemini Key Status
   const [isKeyConfigured, setIsKeyConfigured] = useState<boolean>(false)
@@ -354,7 +358,7 @@ export function PdfStoryImportModal({
         if (isReviewMode || isExtractingManuscript || isImporting) return
         handleClose()
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs overflow-y-auto animate-in fade-in duration-150"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs overflow-y-auto animate-in fade-in duration-150"
     >
       <div
         className="w-full max-w-2xl rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] shadow-2xl overflow-hidden my-auto flex flex-col max-h-[92vh]"
@@ -572,6 +576,7 @@ export function PdfStoryImportModal({
                       <Link
                         to="/settings"
                         search={{ section: 'ai-tools' }}
+                        onClick={() => onClose()}
                         className="text-[11px] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] underline cursor-pointer"
                       >
                         Settings
@@ -602,6 +607,7 @@ export function PdfStoryImportModal({
                       <Link
                         to="/settings"
                         search={{ section: 'ai-tools' }}
+                        onClick={() => onClose()}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--ink-primary)] text-[var(--accent-contrast)] text-xs font-semibold hover:opacity-90 transition-opacity no-underline cursor-pointer"
                       >
                         <span>Configure Key in Settings</span>

@@ -68,14 +68,21 @@ describe('In-Memory PDF Manuscript Import & BYOK Architecture', () => {
     assert.match(content, /Duplicate Manuscript Detected/, 'Must render duplicate manuscript detected warning')
     assert.match(content, /Google Free Tier Quota & Speed/, 'Must display quota title')
     assert.match(content, /Zero-Storage Guarantee/, 'Must display zero-storage guarantee notice')
+
+    // Background scroll lock & Z-index isolation
+    assert.match(content, /useScrollLock\(isOpen\)/, 'Must lock background scrolling when modal is open')
+    assert.match(content, /z-\[100\]/, 'Must use z-[100] to sit above all search page elements')
+    assert.match(content, /onClick=\{\(\) => onClose\(\)\}/, 'Must close modal upon clicking configure key in settings')
   })
 
-  test('ManuscriptExtractedAlertModal.tsx satisfies instruction 6 (minimum text, no icon, non-closable backdrop)', () => {
+  test('ManuscriptExtractedAlertModal.tsx satisfies instruction 6 (minimum text, no icon, non-closable backdrop, scroll lock, z-[100])', () => {
     const content = fs.readFileSync(alertModalPath, 'utf8')
 
     assert.match(content, /Manuscript Extracted/, 'Must display heading')
     assert.match(content, /Your manuscript data has been extracted\./, 'Must display minimal body text')
     assert.match(content, /View Story/, 'Must provide View Story button')
+    assert.match(content, /useScrollLock\(showExtractionCompletionModal\)/, 'Must lock background scrolling')
+    assert.match(content, /z-\[100\]/, 'Must use z-[100] for stacking isolation')
     assert.doesNotMatch(content, /import\s*\{[^}]*\}\s*from\s*['"]lucide-react['"]/, 'Must strictly contain NO icons')
     assert.doesNotMatch(content, /<svg|<img/, 'Must strictly contain NO svg or img tags')
   })

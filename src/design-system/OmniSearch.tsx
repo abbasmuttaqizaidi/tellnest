@@ -376,7 +376,7 @@ export const OmniSearch: FC<OmniSearchProps> = ({
             
             {/* OPTIONAL LEFT ATTACHED SLOT (e.g. Mode Dropdown with Submenu) */}
             {leftSlot ? (
-              <div className="relative flex items-center flex-shrink-0 z-50">
+              <div className="relative flex items-center flex-shrink-0 z-20">
                 {leftSlot}
                 <div className="h-4 w-px bg-[var(--border-subtle)] mx-1" />
               </div>
