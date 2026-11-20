@@ -523,7 +523,11 @@ export const importParsedStoryServerFn = createServerFn({ method: 'POST' })
 
     const workUuid = createdWork.id
 
-    // 2. Insert all extracted chapters sequentially into PostgreSQL
+    // 2. Remove initial placeholder chapter created by executeCreateWriterWork so only extracted chapters exist
+    await admin.from('chapters').delete().eq('work_id', workUuid)
+
+    // 3. Insert all extracted chapters sequentially into PostgreSQL
+    let totalWordCount = 0
     for (let i = 0; i < data.chapters.length; i++) {
       const ch = data.chapters[i]
       const chapterNumber = i + 1
@@ -531,12 +535,13 @@ export const importParsedStoryServerFn = createServerFn({ method: 'POST' })
       const slug = `ch-${chapterNumber}-${uniqueSuffix}`
       const cleanContent = (ch.content || '').replace(/\\+[ \t]*(?=\r?\n|$)/g, '')
       const wordCount = cleanContent.trim().split(/\s+/).filter(Boolean).length
+      totalWordCount += wordCount
       const readingTime = Math.max(1, Math.ceil(wordCount / 220))
 
       const { error: chErr } = await admin.from('chapters').insert({
         work_id: workUuid,
         chapter_number: chapterNumber,
-        title: ch.title.trim() || `Chapter ${chapterNumber}`,
+        title: ch.title?.trim() || `Chapter ${chapterNumber}`,
         slug,
         content: cleanContent,
         excerpt: getCleanChapterSnippet(cleanContent, 250),
@@ -551,11 +556,13 @@ export const importParsedStoryServerFn = createServerFn({ method: 'POST' })
       }
     }
 
-    // 3. Update work chapter counts
+    // 4. Update work table with true chapter_count (singular) and total word count
     await admin
       .from('works')
       .update({
-        chapters_count: data.chapters.length,
+        chapter_count: data.chapters.length,
+        word_count: totalWordCount,
+        reading_time_minutes: Math.max(1, Math.ceil(totalWordCount / 220)),
         updated_at: new Date().toISOString(),
       })
       .eq('id', workUuid)

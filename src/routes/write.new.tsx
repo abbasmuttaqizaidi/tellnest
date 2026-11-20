@@ -72,7 +72,7 @@ const POPULAR_SUGGESTIONS = [
 ]
 
 function CreateWorkPage() {
-  const { categories, genres, reloadWriterWorksFromDb, showToast } = useApp()
+  const { categories, genres, reloadWriterWorksFromDb, showToast, openImportModal } = useApp()
   const { user } = useUser()
   const navigate = useNavigate()
 
@@ -252,11 +252,11 @@ function CreateWorkPage() {
               if (!isGeminiConfigured) {
                 showToast('Google Gemini API key not saved in settings. You can configure it anytime.', 'info')
               }
-              setIsPdfImportOpen(true)
+              openImportModal()
             }}
             className="text-xs font-semibold text-[var(--ink-primary)] underline cursor-pointer"
           >
-            Import PDF
+            Import manuscript
           </button>
         </div>
 
@@ -285,13 +285,13 @@ function CreateWorkPage() {
               if (!isGeminiConfigured) {
                 showToast('Google Gemini API key not saved in settings. You can configure it anytime.', 'info')
               }
-              setIsPdfImportOpen(true)
+              openImportModal()
             }}
-            title="Import from PDF"
+            title="Import manuscript"
             className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[var(--ink-primary)] px-4 py-2 text-xs font-semibold shadow-2xs transition-colors cursor-pointer shrink-0"
           >
             <FileUp className="h-4 w-4 text-[var(--ink-muted)]" />
-            <span>Import from PDF</span>
+            <span>Import manuscript</span>
           </button>
         </div>
 
@@ -614,11 +614,7 @@ function CreateWorkPage() {
           </div>
         </form>
 
-        {/* PDF Story Import Modal (In-Memory BYOK) */}
-        <PdfStoryImportModal
-          isOpen={isPdfImportOpen}
-          onClose={() => setIsPdfImportOpen(false)}
-        />
+        {/* Global Manuscript Import & Review Modals are mounted in __root.tsx */}
       </div>
     </div>
   )

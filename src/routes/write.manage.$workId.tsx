@@ -192,7 +192,49 @@ function WorkManagementPage() {
   const [isOpeningEditor, setIsOpeningEditor] = useState(false)
 
   const contextWork = getWorkById(workId)
-  const work = loaderData?.work || contextWork || allWorks[0]
+  const work = loaderData?.work || contextWork
+  const isOwner =
+    !user?.id ||
+    !(work as any)?.author?.clerk_user_id ||
+    (work as any).author.clerk_user_id === user.id
+
+  if (!work) {
+    return (
+      <div className="min-h-[70vh] flex flex-col items-center justify-center p-6 text-center space-y-4">
+        <h2 className="text-lg font-serif font-bold text-[var(--ink-primary)]">
+          Manuscript Not Found
+        </h2>
+        <p className="text-xs text-[var(--ink-muted)] max-w-sm">
+          The requested manuscript could not be found or is still synchronizing.
+        </p>
+        <Link
+          to="/write"
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-black hover:bg-stone-800 text-white dark:bg-white dark:text-black text-xs font-semibold no-underline cursor-pointer"
+        >
+          Return to Studio
+        </Link>
+      </div>
+    )
+  }
+
+  if (!isOwner) {
+    return (
+      <div className="min-h-[70vh] flex flex-col items-center justify-center p-6 text-center space-y-4">
+        <h2 className="text-lg font-serif font-bold text-[var(--ink-primary)]">
+          Access Denied
+        </h2>
+        <p className="text-xs text-[var(--ink-muted)] max-w-sm">
+          You do not have author permissions to manage this manuscript.
+        </p>
+        <Link
+          to="/write"
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-black hover:bg-stone-800 text-white dark:bg-white dark:text-black text-xs font-semibold no-underline cursor-pointer"
+        >
+          Return to Studio
+        </Link>
+      </div>
+    )
+  }
   const isContestLocked = Boolean((work as any)?.isContestLocked)
   const contestTitle = ((work as any)?.contestTitle as string) || 'Writing Contest'
 

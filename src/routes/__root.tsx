@@ -7,7 +7,7 @@ import Toast from '../components/Toast'
 import { ClerkSync } from '../components/ClerkSync'
 import { ReaderGateWarningBanner } from '../components/ReaderGateWarningBanner'
 import { InspectletTracker } from '../components/InspectletTracker'
-import { AppProvider } from '../context/AppContext'
+import { AppProvider, useApp } from '../context/AppContext'
 import { getAuthUserServerFn } from '../server/auth'
 import { hasActiveClientSession } from '../lib/authSession'
 
@@ -15,6 +15,25 @@ import { hasActiveClientSession } from '../lib/authSession'
 const AuthModal = React.lazy(() => import('../components/AuthModal').then((m) => ({ default: m.AuthModal })))
 const PublicWriteModal = React.lazy(() => import('../components/PublicWriteModal').then((m) => ({ default: m.PublicWriteModal })))
 const MobileContestAnnouncementModal = React.lazy(() => import('../components/MobileContestAnnouncementModal').then((m) => ({ default: m.MobileContestAnnouncementModal })))
+const ManuscriptExtractedAlertModal = React.lazy(() =>
+  import('../components/studio/ManuscriptExtractedAlertModal').then((m) => ({ default: m.ManuscriptExtractedAlertModal }))
+)
+const PdfStoryImportModal = React.lazy(() =>
+  import('../components/studio/PdfStoryImportModal').then((m) => ({ default: m.PdfStoryImportModal }))
+)
+
+function GlobalManuscriptModals() {
+  const { isImportModalOpen, closeImportModal } = useApp()
+  return (
+    <>
+      <ManuscriptExtractedAlertModal />
+      <PdfStoryImportModal
+        isOpen={isImportModalOpen}
+        onClose={closeImportModal}
+      />
+    </>
+  )
+}
 
 import appCss from '../styles.css?url'
 
@@ -469,6 +488,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
         <AuthModal />
         <PublicWriteModal />
         <MobileContestAnnouncementModal />
+        <GlobalManuscriptModals />
       </Suspense>
       <Header
         serverAuthenticated={Boolean(rootData?.isAuthenticated)}

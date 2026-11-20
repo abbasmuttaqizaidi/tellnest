@@ -52,9 +52,28 @@ export const Route = createFileRoute('/write/analytics/$workId')({
 function WorkAnalyticsPage() {
   const { workId } = Route.useParams()
   const loaderData = Route.useLoaderData()
-  const { getWorkById, allWorks } = useApp()
+  const { getWorkById } = useApp()
 
-  const work = loaderData?.work || getWorkById(workId) || allWorks[0]
+  const work = loaderData?.work || getWorkById(workId)
+
+  if (!work) {
+    return (
+      <div className="min-h-[70vh] flex flex-col items-center justify-center p-6 text-center space-y-4">
+        <h2 className="text-lg font-serif font-bold text-[var(--ink-primary)]">
+          Manuscript Not Found
+        </h2>
+        <p className="text-xs text-[var(--ink-muted)] max-w-sm">
+          The requested manuscript could not be found or is still synchronizing.
+        </p>
+        <Link
+          to="/write"
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-black hover:bg-stone-800 text-white dark:bg-white dark:text-black text-xs font-semibold no-underline cursor-pointer"
+        >
+          Return to Studio
+        </Link>
+      </div>
+    )
+  }
 
   // Chapter drop-off / completion statistics
   const chapterPerformance = [

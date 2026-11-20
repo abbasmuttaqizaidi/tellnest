@@ -43,7 +43,7 @@ export const Route = createFileRoute('/write/')({
 })
 
 function WriterStudioPage() {
-  const { writerWorks, isWriterWorksLoading, allWorks, showToast, reloadWriterWorksFromDb } = useApp()
+  const { writerWorks, isWriterWorksLoading, allWorks, showToast, reloadWriterWorksFromDb, openImportModal } = useApp()
   const { user, isLoaded, isSignedIn } = useUser()
 
   const [filterTab, setFilterTab] = useState<'all' | 'published' | 'draft'>('all')
@@ -158,13 +158,13 @@ function WriterStudioPage() {
                 if (!isGeminiConfigured) {
                   showToast('Google Gemini API key not saved in settings. You can configure it anytime.', 'info')
                 }
-                setIsPdfImportOpen(true)
+                openImportModal()
               }}
               title="Import manuscript from PDF"
               className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[var(--ink-primary)] px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
             >
               <FileUp className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
-              <span>Import PDF</span>
+              <span>Import manuscript</span>
             </button>
 
             <Link
@@ -642,11 +642,7 @@ function WriterStudioPage() {
         />
       )}
 
-      {/* PDF Story Import Modal (In-Memory BYOK) */}
-      <PdfStoryImportModal
-        isOpen={isPdfImportOpen}
-        onClose={() => setIsPdfImportOpen(false)}
-      />
+      {/* Global Manuscript Import & Review Modals are mounted in __root.tsx */}
     </div>
   )
 }

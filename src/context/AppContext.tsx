@@ -37,6 +37,7 @@ import { isDefaultOrInitialAvatar } from '../components/UnisexAvatar'
 import {
   getAllUserReadingProgressServerFn,
 } from '../server/reader'
+import { parseStoryPdfServerFn, type ParseStoryPdfResult } from '../server/storyPdfImport'
 import { supabase } from '../lib/supabase/client'
 import { useUser } from '@clerk/react'
 import type { ServerAuthState } from '../server/auth'
@@ -167,6 +168,21 @@ interface AppContextType {
   addAdminPostedWork: (work: Work) => void
   addAdminPostedChapter: (workId: string, chapter: Chapter) => void
   reloadWorksFromDb: (opts?: { force?: boolean }) => Promise<void>
+
+  // Global Background Manuscript Extraction & Modals
+  isExtractingManuscript: boolean
+  extractionElapsedSeconds: number
+  extractionError: string | null
+  extractedManuscriptResult: any | null
+  showExtractionCompletionModal: boolean
+  isImportModalOpen: boolean
+  setIsImportModalOpen: (open: boolean) => void
+  openImportModal: () => void
+  closeImportModal: () => void
+  startBackgroundExtraction: (file: File, clerkUserId: string) => Promise<void>
+  dismissCompletionAndOpenReview: () => void
+  cancelExtractedManuscript: () => void
+  clearExtractedManuscript: () => void
 }
 
 const defaultReaderSettings: ReaderSettings = {
@@ -978,6 +994,103 @@ export function AppProvider({ children, initialAuthUser }: AppProviderProps) {
   const [isPublicWriteModalOpen, setIsPublicWriteModalOpen] = useState(false)
   const openPublicWriteModal = () => setIsPublicWriteModalOpen(true)
   const closePublicWriteModal = () => setIsPublicWriteModalOpen(false)
+
+  // Global Manuscript Extraction & Modals
+  const [isExtractingManuscript, setIsExtractingManuscript] = useState(false)
+  const [extractionElapsedSeconds, setExtractionElapsedSeconds] = useState(0)
+  const [extractionError, setExtractionError] = useState<string | null>(null)
+  const [extractedManuscriptResult, setExtractedManuscriptResult] = useState<ParseStoryPdfResult | null>(null)
+  const [showExtractionCompletionModal, setShowExtractionCompletionModal] = useState(false)
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false)
+
+  // Timer during active manuscript background extraction
+  useEffect(() => {
+    let timer: any = null
+    if (isExtractingManuscript) {
+      setExtractionElapsedSeconds(0)
+      timer = setInterval(() => {
+        setExtractionElapsedSeconds((prev) => prev + 1)
+      }, 1000)
+    }
+    return () => {
+      if (timer) clearInterval(timer)
+    }
+  }, [isExtractingManuscript])
+
+  const openImportModal = useCallback(() => {
+    setIsImportModalOpen(true)
+  }, [])
+
+  const closeImportModal = useCallback(() => {
+    // Per live instruction 6: When extracted manuscript is present, neither modal can be closed by clicking outside/Escape
+    if (extractedManuscriptResult) {
+      return
+    }
+    setIsImportModalOpen(false)
+  }, [extractedManuscriptResult])
+
+  const dismissCompletionAndOpenReview = useCallback(() => {
+    setShowExtractionCompletionModal(false)
+    setIsImportModalOpen(true)
+  }, [])
+
+  const cancelExtractedManuscript = useCallback(() => {
+    setExtractedManuscriptResult(null)
+    setShowExtractionCompletionModal(false)
+    setIsImportModalOpen(false)
+    setExtractionError(null)
+  }, [])
+
+  const clearExtractedManuscript = useCallback(() => {
+    setExtractedManuscriptResult(null)
+    setShowExtractionCompletionModal(false)
+    setIsImportModalOpen(false)
+  }, [])
+
+  const startBackgroundExtraction = useCallback(async (file: File, clerkUserId: string) => {
+    setIsExtractingManuscript(true)
+    setExtractionError(null)
+
+    try {
+      const base64Data = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(reader.result as string)
+        reader.onerror = (err) => reject(err)
+        reader.readAsDataURL(file)
+      })
+
+      const parseResult = await parseStoryPdfServerFn({
+        data: {
+          pdfBase64: base64Data,
+          clerkUserId,
+        },
+      })
+
+      if (typeof window !== 'undefined') {
+        try {
+          const raw = sessionStorage.getItem('hatchpen_cached_pdf_imports')
+          const store = raw ? JSON.parse(raw) : {}
+          const key = `${file.name.toLowerCase().trim()}_${file.size}`
+          store[key] = {
+            fileName: file.name,
+            fileSize: file.size,
+            extractedAt: Date.now(),
+            parseResult,
+          }
+          sessionStorage.setItem('hatchpen_cached_pdf_imports', JSON.stringify(store))
+        } catch {}
+      }
+
+      setExtractedManuscriptResult(parseResult)
+      setIsExtractingManuscript(false)
+      setIsImportModalOpen(false)
+      setShowExtractionCompletionModal(true)
+    } catch (err: any) {
+      console.error('[AppContext] Background extraction error:', err)
+      setExtractionError(err?.message || 'Failed to extract story from manuscript PDF.')
+      setIsExtractingManuscript(false)
+    }
+  }, [])
 
   // User Onboarding Active State
   const [isOnboardingActive, setIsOnboardingActive] = useState<boolean>(() => {
@@ -1890,7 +2003,20 @@ export function AppProvider({ children, initialAuthUser }: AppProviderProps) {
         addAdminPostedChapter,
         reloadWorksFromDb,
         updateWork,
-        updateActInWork
+        updateActInWork,
+        isExtractingManuscript,
+        extractionElapsedSeconds,
+        extractionError,
+        extractedManuscriptResult,
+        showExtractionCompletionModal,
+        isImportModalOpen,
+        setIsImportModalOpen,
+        openImportModal,
+        closeImportModal,
+        startBackgroundExtraction,
+        dismissCompletionAndOpenReview,
+        cancelExtractedManuscript,
+        clearExtractedManuscript
       }}
     >
       {children}

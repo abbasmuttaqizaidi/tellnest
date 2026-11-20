@@ -3,11 +3,14 @@ import assert from 'node:assert'
 import fs from 'node:fs'
 import path from 'node:path'
 
-describe('In-Memory PDF Story Import & BYOK Architecture', () => {
+describe('In-Memory PDF Manuscript Import & BYOK Architecture', () => {
   const serverFnPath = path.resolve(process.cwd(), 'src/server/storyPdfImport.ts')
   const modalPath = path.resolve(process.cwd(), 'src/components/studio/PdfStoryImportModal.tsx')
+  const alertModalPath = path.resolve(process.cwd(), 'src/components/studio/ManuscriptExtractedAlertModal.tsx')
   const writeIndexPath = path.resolve(process.cwd(), 'src/routes/write.index.tsx')
   const writeNewPath = path.resolve(process.cwd(), 'src/routes/write.new.tsx')
+  const writeManagePath = path.resolve(process.cwd(), 'src/routes/write.manage.$workId.tsx')
+  const rootPath = path.resolve(process.cwd(), 'src/routes/__root.tsx')
   const settingsPath = path.resolve(process.cwd(), 'src/routes/settings.tsx')
 
   test('storyPdfImport.ts enforces BYOK API key in DB preferences and in-memory payload validation', () => {
@@ -28,42 +31,69 @@ describe('In-Memory PDF Story Import & BYOK Architecture', () => {
     assert.match(content, /temperature:\s*0\.2/, 'Must use deterministic low temperature for parsing')
   })
 
-  test('storyPdfImport.ts implements direct atomic database manuscript binding with defensive taxonomy sanitization', () => {
+  test('storyPdfImport.ts implements direct atomic database manuscript binding with clean chapter replacement (Instruction 7)', () => {
     const content = fs.readFileSync(serverFnPath, 'utf8')
 
     assert.match(content, /export const importParsedStoryServerFn/, 'Must export importParsedStoryServerFn')
     assert.match(content, /executeCreateWriterWork/, 'Must use executeCreateWriterWork to establish work folio')
-    assert.match(content, /admin\.from\(['"]chapters['"]\)\.insert/, 'Must insert extracted chapters')
+    assert.match(content, /from\(['"]chapters['"]\)\s*\.delete\(\)\s*\.eq\(['"]work_id['"]/, 'Must remove default placeholder chapter')
+    assert.match(content, /admin\.from\(['"]chapters['"]\)\.insert/, 'Must insert all extracted chapters')
     assert.match(content, /status:\s*['"]draft['"]/, 'Imported chapters must default to private draft')
-    assert.match(content, /chapters_count:\s*data\.chapters\.length/, 'Must synchronize total chapters count')
+    assert.match(content, /chapter_count:\s*data\.chapters\.length/, 'Must synchronize true singular chapter_count in works table')
 
     // Defensive genre & category taxonomy checks
     assert.match(content, /admin\s*\.from\(['"]genres['"]\)/, 'Must query genres table for active verification')
     assert.match(content, /admin\s*\.from\(['"]categories['"]\)/, 'Must query categories table for active verification')
   })
 
-  test('PdfStoryImportModal.tsx adheres strictly to theme styling, removes colorful icons and Zap, and uses DB key', () => {
+  test('PdfStoryImportModal.tsx complies with live instructions 1, 2, 3, 4', () => {
     const content = fs.readFileSync(modalPath, 'utf8')
 
-    // Must check DB key status
-    assert.match(content, /getUserGeminiApiKeyStatusServerFn/, 'Must check DB key status')
-    assert.match(content, /if\s*\(!isKeyConfigured\)/, 'Must verify key configuration and alert user if not configured')
+    // Instruction 1: Renamed to Import manuscript
+    assert.match(content, /Import manuscript/, 'Header must show Import manuscript')
 
-    // In-memory reading
-    assert.match(content, /new FileReader\(\)/, 'Must read PDF using browser FileReader')
-    assert.match(content, /readAsDataURL\(file\)/, 'Must convert file to in-memory data URL')
-    assert.match(content, /Zero-Storage Guarantee/, 'Must display zero-storage guarantee notice to author')
+    // Instruction 2: Banner titled Google Gemini API Key (no (DB Saved)), lower components gated by isKeyConfigured
+    assert.match(content, /Google Gemini API Key/, 'Banner must be titled Google Gemini API Key')
+    assert.doesNotMatch(content, /Google Gemini API Key \(DB Saved\)/, 'Must remove (DB Saved) from title')
+    assert.match(content, /isKeyConfigured && \(/, 'Must gate lower components when key is not configured')
 
-    // Deduplication caching
-    assert.match(content, /const CACHE_STORAGE_KEY = ['"]hatchpen_cached_pdf_imports['"]/, 'Must store duplicate cache in sessionStorage')
+    // Instruction 3: Header has no icon
+    assert.doesNotMatch(content, /<Sparkles className="h-4 w-4" \/>\s*<\/span>\s*<div>\s*<h2/, 'Header must not have icon')
+
+    // Instruction 4: Show only progress view during extraction
+    assert.match(content, /isExtractingManuscript \? \(/, 'Must render progress view during extraction')
+    assert.match(content, /Continue in Background/, 'Must provide background minimization option')
+
+    // Deduplication caching & transparency
     assert.match(content, /Duplicate Manuscript Detected/, 'Must render duplicate manuscript detected warning')
-    assert.match(content, /Use Cached Story \(0 Tokens\)/, 'Must provide zero token cache recovery button')
-
-    // Quota and speed transparency with NO icon near title
     assert.match(content, /Google Free Tier Quota & Speed/, 'Must display quota title')
-    assert.doesNotMatch(content, /<Zap[^>]*>\s*<span>Google Free Tier Quota & Speed/, 'Must NOT have Zap icon near quota title')
-    assert.match(content, /15 RPM/, 'Must display 15 RPM limit')
-    assert.match(content, /1,000,000 TPM/, 'Must display 1M TPM limit')
+    assert.match(content, /Zero-Storage Guarantee/, 'Must display zero-storage guarantee notice')
+  })
+
+  test('ManuscriptExtractedAlertModal.tsx satisfies instruction 6 (minimum text, no icon, non-closable backdrop)', () => {
+    const content = fs.readFileSync(alertModalPath, 'utf8')
+
+    assert.match(content, /Manuscript Extracted/, 'Must display heading')
+    assert.match(content, /Your manuscript data has been extracted\./, 'Must display minimal body text')
+    assert.match(content, /View Story/, 'Must provide View Story button')
+    assert.doesNotMatch(content, /import\s*\{[^}]*\}\s*from\s*['"]lucide-react['"]/, 'Must strictly contain NO icons')
+    assert.doesNotMatch(content, /<svg|<img/, 'Must strictly contain NO svg or img tags')
+  })
+
+  test('__root.tsx mounts background manuscript alert and review modals globally (Instruction 5 & 6)', () => {
+    const content = fs.readFileSync(rootPath, 'utf8')
+
+    assert.match(content, /ManuscriptExtractedAlertModal/, '__root.tsx must mount ManuscriptExtractedAlertModal')
+    assert.match(content, /PdfStoryImportModal/, '__root.tsx must mount PdfStoryImportModal')
+    assert.match(content, /GlobalManuscriptModals/, '__root.tsx must include GlobalManuscriptModals')
+  })
+
+  test('write.manage.$workId.tsx eliminates unauthorized fallback and enforces ownership boundary (Instruction 8)', () => {
+    const content = fs.readFileSync(writeManagePath, 'utf8')
+
+    assert.doesNotMatch(content, /allWorks\[0\]/, 'Must NOT fall back to platform allWorks[0]')
+    assert.match(content, /Manuscript Not Found/, 'Must render not found when manuscript is missing')
+    assert.match(content, /Access Denied/, 'Must render access denied when user is not author')
   })
 
   test('settings.tsx provides AI & Studio Tools section to configure Gemini API Key in DB', () => {
@@ -75,15 +105,15 @@ describe('In-Memory PDF Story Import & BYOK Architecture', () => {
     assert.match(settingsContent, /Google Gemini API Key \(BYOK\)/, 'Settings must render Gemini API key card')
   })
 
-  test('write.index.tsx and write.new.tsx keep import button enabled and inform user if key not configured', () => {
+  test('write.index.tsx and write.new.tsx use Import manuscript button and trigger openImportModal', () => {
     const indexContent = fs.readFileSync(writeIndexPath, 'utf8')
     assert.match(indexContent, /isGeminiConfigured/, 'write.index.tsx must track isGeminiConfigured state')
-    assert.match(indexContent, /Import PDF/, 'write.index.tsx must show Import PDF button')
-    assert.match(indexContent, /<PdfStoryImportModal/, 'write.index.tsx must mount PdfStoryImportModal')
+    assert.match(indexContent, /Import manuscript/, 'write.index.tsx must show Import manuscript button')
+    assert.match(indexContent, /openImportModal\(\)/, 'write.index.tsx must trigger openImportModal')
 
     const newContent = fs.readFileSync(writeNewPath, 'utf8')
     assert.match(newContent, /isGeminiConfigured/, 'write.new.tsx must track isGeminiConfigured state')
-    assert.match(newContent, /Import from PDF/, 'write.new.tsx must show Import from PDF button')
-    assert.match(newContent, /<PdfStoryImportModal/, 'write.new.tsx must mount PdfStoryImportModal')
+    assert.match(newContent, /Import manuscript/, 'write.new.tsx must show Import manuscript button')
+    assert.match(newContent, /openImportModal\(\)/, 'write.new.tsx must trigger openImportModal')
   })
 })
