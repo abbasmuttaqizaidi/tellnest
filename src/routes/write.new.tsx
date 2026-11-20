@@ -8,7 +8,7 @@ import { RouteHeader } from '../components/RouteHeader'
 import { generateMeta } from '../lib/seo'
 import { CloudinaryImageUpload } from '../components/CloudinaryImageUpload'
 import defaultBookCover from '../assets/default-book-cover.webp'
-import { MobileScreenSuggestionBanner } from '../components/studio'
+import { MobileScreenSuggestionBanner, PdfStoryImportModal } from '../components/studio'
 import { createWriterWorkServerFn } from '../server/writer'
 import {
   Button,
@@ -17,7 +17,7 @@ import {
   type SelectOption,
   type ComboboxOption,
 } from '../design-system'
-import { ArrowLeft, X } from 'lucide-react'
+import { ArrowLeft, X, FileUp } from 'lucide-react'
 
 export const Route = createFileRoute('/write/new')({
   head: () =>
@@ -88,6 +88,7 @@ function CreateWorkPage() {
   const [visibility, setVisibility] = useState<'Public' | 'Unlisted' | 'Draft'>('Draft')
   const [isMature, setIsMature] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [isPdfImportOpen, setIsPdfImportOpen] = useState(false)
 
   // Map categories to Combobox options (sorted alphabetically)
   const categoryOptions: ComboboxOption[] = useMemo(() => {
@@ -229,22 +230,48 @@ function CreateWorkPage() {
           message="Manuscript binding, cover formatting, and synopsis drafting are designed for wider displays. Consider switching to a desktop or laptop for the smoothest experience."
         />
 
-        {/* Desktop Breadcrumbs & Header */}
-        <div className="hidden sm:block pb-6 border-b border-[var(--border-subtle)] mb-8">
-          <Link
-            to="/write"
-            className="inline-flex items-center gap-1.5 text-xs font-mono text-[var(--ink-muted)] hover:text-[var(--ink-primary)] transition-colors mb-3 no-underline"
+        {/* Mobile Quick PDF Import Trigger */}
+        <div className="sm:hidden mb-5 p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between shadow-2xs">
+          <div className="flex items-center gap-2">
+            <FileUp className="h-4 w-4 text-[var(--ink-muted)]" />
+            <span className="text-xs font-medium text-[var(--ink-primary)]">Have a story in PDF?</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsPdfImportOpen(true)}
+            className="text-xs font-semibold text-[var(--ink-primary)] underline cursor-pointer"
           >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            <span>Writer's Studio</span>
-          </Link>
+            Import PDF
+          </button>
+        </div>
 
-          <h1 className="font-serif text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--ink-primary)]">
-            Bind a New Manuscript
-          </h1>
-          <p className="font-serif italic text-xs sm:text-sm text-[var(--ink-muted)] mt-1">
-            Establish the title, cover artwork, and literary taxonomy for your serialized folio.
-          </p>
+        {/* Desktop Breadcrumbs & Header */}
+        <div className="hidden sm:flex items-center justify-between pb-6 border-b border-[var(--border-subtle)] mb-8">
+          <div>
+            <Link
+              to="/write"
+              className="inline-flex items-center gap-1.5 text-xs font-mono text-[var(--ink-muted)] hover:text-[var(--ink-primary)] transition-colors mb-3 no-underline"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Writer's Studio</span>
+            </Link>
+
+            <h1 className="font-serif text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--ink-primary)]">
+              Bind a New Manuscript
+            </h1>
+            <p className="font-serif italic text-xs sm:text-sm text-[var(--ink-muted)] mt-1">
+              Establish the title, cover artwork, and literary taxonomy for your serialized folio.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setIsPdfImportOpen(true)}
+            className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[var(--ink-primary)] px-4 py-2 text-xs font-semibold shadow-2xs transition-colors cursor-pointer shrink-0"
+          >
+            <FileUp className="h-4 w-4 text-[var(--ink-muted)]" />
+            <span>Import from PDF</span>
+          </button>
         </div>
 
         {/* Main Form */}
@@ -565,6 +592,12 @@ function CreateWorkPage() {
             </div>
           </div>
         </form>
+
+        {/* PDF Story Import Modal (In-Memory BYOK) */}
+        <PdfStoryImportModal
+          isOpen={isPdfImportOpen}
+          onClose={() => setIsPdfImportOpen(false)}
+        />
       </div>
     </div>
   )

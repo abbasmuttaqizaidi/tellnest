@@ -16,10 +16,12 @@ import {
   Heart,
   ArrowRight,
   Lock,
+  FileUp,
 } from 'lucide-react'
 import { deleteWriterWorkServerFn } from '../server/writer'
 import { getWriterContestStatusServerFn } from '../server/contests'
 import { ContestEntryModal } from '../components/ContestEntryModal'
+import { PdfStoryImportModal } from '../components/studio'
 
 export const Route = createFileRoute('/write/')({
   head: () =>
@@ -49,6 +51,7 @@ function WriterStudioPage() {
   const [isDeletingWork, setIsDeletingWork] = useState(false)
   const [contestStatus, setContestStatus] = useState<any | null>(null)
   const [isContestModalOpen, setIsContestModalOpen] = useState(false)
+  const [isPdfImportOpen, setIsPdfImportOpen] = useState(false)
 
   const loadContestStatus = async () => {
     if (!isLoaded || !isSignedIn || !user?.id) return
@@ -135,7 +138,16 @@ function WriterStudioPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2 sm:gap-2.5">
+            <button
+              type="button"
+              onClick={() => setIsPdfImportOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[var(--ink-primary)] px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+            >
+              <FileUp className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
+              <span>Import PDF</span>
+            </button>
+
             <Link
               to="/write/new"
               className="inline-flex items-center gap-1.5 rounded-xl bg-black hover:bg-stone-800 text-white px-3.5 py-1.5 sm:px-4 sm:py-2 text-xs font-semibold shadow-xs transition-colors no-underline cursor-pointer"
@@ -610,6 +622,12 @@ function WriterStudioPage() {
           }}
         />
       )}
+
+      {/* PDF Story Import Modal (In-Memory BYOK) */}
+      <PdfStoryImportModal
+        isOpen={isPdfImportOpen}
+        onClose={() => setIsPdfImportOpen(false)}
+      />
     </div>
   )
 }
