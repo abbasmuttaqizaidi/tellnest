@@ -333,14 +333,54 @@ export const importParsedStoryServerFn = createServerFn({ method: 'POST' })
   .handler(async ({ data }): Promise<ImportParsedStoryResult> => {
     const admin = createAdminClient()
 
-    // 1. Create Manuscript using existing business logic
+    // 1. Defensively resolve active genre & category to prevent taxonomy validation failures
+    let validatedGenreName = data.genreName?.trim() || 'Literary Fiction'
+    const { data: activeGenre } = await admin
+      .from('genres')
+      .select('name')
+      .ilike('name', validatedGenreName)
+      .eq('is_active', true)
+      .maybeSingle()
+
+    if (!activeGenre) {
+      const { data: fallbackGenre } = await admin
+        .from('genres')
+        .select('name')
+        .eq('is_active', true)
+        .order('name', { ascending: true })
+        .limit(1)
+        .maybeSingle()
+      validatedGenreName = fallbackGenre?.name || 'Literary Fiction'
+    } else {
+      validatedGenreName = activeGenre.name
+    }
+
+    let validatedCategoryName = data.categoryName?.trim() || 'Novels'
+    const { data: activeCat } = await admin
+      .from('categories')
+      .select('name')
+      .ilike('name', validatedCategoryName)
+      .maybeSingle()
+
+    if (!activeCat) {
+      const { data: fallbackCat } = await admin
+        .from('categories')
+        .select('name')
+        .limit(1)
+        .maybeSingle()
+      validatedCategoryName = fallbackCat?.name || 'Novels'
+    } else {
+      validatedCategoryName = activeCat.name
+    }
+
+    // 2. Create Manuscript using existing business logic
     const createdWork = await executeCreateWriterWork(
       {
         clerkUserId: data.clerkUserId,
         title: data.title.trim(),
         description: data.synopsis?.trim() || '',
-        categoryName: data.categoryName || 'Novels',
-        genreName: data.genreName || 'Literary Fiction',
+        categoryName: validatedCategoryName,
+        genreName: validatedGenreName,
         visibility: 'Draft',
         status: 'Ongoing',
         tags: ['Imported', 'Manuscript'],

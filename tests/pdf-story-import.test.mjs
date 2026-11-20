@@ -26,7 +26,7 @@ describe('In-Memory PDF Story Import & BYOK Architecture', () => {
     assert.match(content, /temperature:\s*0\.2/, 'Must use deterministic low temperature for parsing')
   })
 
-  test('storyPdfImport.ts implements direct atomic database manuscript binding', () => {
+  test('storyPdfImport.ts implements direct atomic database manuscript binding with defensive taxonomy sanitization', () => {
     const content = fs.readFileSync(serverFnPath, 'utf8')
 
     assert.match(content, /export const importParsedStoryServerFn/, 'Must export importParsedStoryServerFn')
@@ -34,9 +34,13 @@ describe('In-Memory PDF Story Import & BYOK Architecture', () => {
     assert.match(content, /admin\.from\(['"]chapters['"]\)\.insert/, 'Must insert extracted chapters')
     assert.match(content, /status:\s*['"]draft['"]/, 'Imported chapters must default to private draft')
     assert.match(content, /chapters_count:\s*data\.chapters\.length/, 'Must synchronize total chapters count')
+
+    // Defensive genre & category taxonomy checks
+    assert.match(content, /admin\s*\.from\(['"]genres['"]\)/, 'Must query genres table for active verification')
+    assert.match(content, /admin\s*\.from\(['"]categories['"]\)/, 'Must query categories table for active verification')
   })
 
-  test('PdfStoryImportModal.tsx implements client-side BYOK key persistence & zero storage', () => {
+  test('PdfStoryImportModal.tsx implements client-side BYOK key persistence, session caching, and quota transparency', () => {
     const content = fs.readFileSync(modalPath, 'utf8')
 
     // Storage key check
@@ -49,6 +53,16 @@ describe('In-Memory PDF Story Import & BYOK Architecture', () => {
     assert.match(content, /new FileReader\(\)/, 'Must read PDF using browser FileReader')
     assert.match(content, /readAsDataURL\(file\)/, 'Must convert file to in-memory data URL')
     assert.match(content, /Zero-Storage Guarantee/, 'Must display zero-storage guarantee notice to author')
+
+    // Deduplication caching
+    assert.match(content, /const CACHE_STORAGE_KEY = ['"]hatchpen_cached_pdf_imports['"]/, 'Must store duplicate cache in sessionStorage')
+    assert.match(content, /Duplicate Manuscript Detected/, 'Must render duplicate manuscript detected warning')
+    assert.match(content, /Use Cached Story \(0 Tokens\)/, 'Must provide zero token cache recovery button')
+
+    // Quota and speed transparency
+    assert.match(content, /Google Free Tier Quota & Speed/, 'Must display quota card')
+    assert.match(content, /15 RPM/, 'Must display 15 RPM limit')
+    assert.match(content, /1,000,000 TPM/, 'Must display 1M TPM limit')
   })
 
   test('write.index.tsx and write.new.tsx expose PDF Import triggers', () => {

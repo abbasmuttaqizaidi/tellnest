@@ -11,6 +11,7 @@ import {
   Loader2,
   CheckCircle2,
   AlertCircle,
+  AlertTriangle,
   Eye,
   EyeOff,
   BookOpen,
@@ -18,6 +19,9 @@ import {
   ChevronUp,
   FileText,
   ShieldCheck,
+  Zap,
+  Clock,
+  RotateCcw,
 } from 'lucide-react'
 import {
   parseStoryPdfServerFn,
@@ -33,6 +37,43 @@ export interface PdfStoryImportModalProps {
 }
 
 const STORAGE_KEY = 'hatchpen_gemini_api_key'
+const CACHE_STORAGE_KEY = 'hatchpen_cached_pdf_imports'
+
+export interface CachedPdfStory {
+  fileName: string
+  fileSize: number
+  extractedAt: number
+  parseResult: ParseStoryPdfResult
+}
+
+function getCachedPdfStory(fileName: string, fileSize: number): CachedPdfStory | null {
+  if (typeof window === 'undefined') return null
+  try {
+    const raw = sessionStorage.getItem(CACHE_STORAGE_KEY)
+    if (!raw) return null
+    const store: Record<string, CachedPdfStory> = JSON.parse(raw)
+    const key = `${fileName.toLowerCase().trim()}_${fileSize}`
+    return store[key] || null
+  } catch {
+    return null
+  }
+}
+
+function saveCachedPdfStory(fileName: string, fileSize: number, parseResult: ParseStoryPdfResult) {
+  if (typeof window === 'undefined') return
+  try {
+    const raw = sessionStorage.getItem(CACHE_STORAGE_KEY)
+    const store: Record<string, CachedPdfStory> = raw ? JSON.parse(raw) : {}
+    const key = `${fileName.toLowerCase().trim()}_${fileSize}`
+    store[key] = {
+      fileName,
+      fileSize,
+      extractedAt: Date.now(),
+      parseResult,
+    }
+    sessionStorage.setItem(CACHE_STORAGE_KEY, JSON.stringify(store))
+  } catch {}
+}
 
 export function PdfStoryImportModal({
   isOpen,
@@ -54,7 +95,9 @@ export function PdfStoryImportModal({
   const [isDragOver, setIsDragOver] = useState(false)
   const [isExtracting, setIsExtracting] = useState(false)
   const [extractionStepText, setExtractionStepText] = useState('')
+  const [elapsedSeconds, setElapsedSeconds] = useState(0)
   const [error, setError] = useState<string | null>(null)
+  const [cachedDuplicate, setCachedDuplicate] = useState<CachedPdfStory | null>(null)
 
   // Extracted Story Review State
   const [extractedStory, setExtractedStory] = useState<ParseStoryPdfResult | null>(null)
@@ -69,6 +112,20 @@ export function PdfStoryImportModal({
   const [isImporting, setIsImporting] = useState(false)
 
   const fileInputRef = useRef<HTMLInputElement>(null)
+
+  // Timer during active extraction
+  useEffect(() => {
+    let timer: NodeJS.Timeout | null = null
+    if (isExtracting) {
+      setElapsedSeconds(0)
+      timer = setInterval(() => {
+        setElapsedSeconds((prev) => prev + 1)
+      }, 1000)
+    }
+    return () => {
+      if (timer) clearInterval(timer)
+    }
+  }, [isExtracting])
 
   // Load saved key from localStorage on mount
   useEffect(() => {
@@ -92,6 +149,7 @@ export function PdfStoryImportModal({
     setFile(null)
     setExtractedStory(null)
     setError(null)
+    setCachedDuplicate(null)
     setIsExtracting(false)
     setIsImporting(false)
     onClose()
@@ -126,6 +184,12 @@ export function PdfStoryImportModal({
     } catch {}
   }
 
+  // Check and apply cached duplicate if available
+  const inspectFileForCache = (selectedFile: File) => {
+    const cached = getCachedPdfStory(selectedFile.name, selectedFile.size)
+    setCachedDuplicate(cached)
+  }
+
   // File drop & select handlers
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const selected = e.target.files?.[0]
@@ -140,6 +204,7 @@ export function PdfStoryImportModal({
       }
       setFile(selected)
       setError(null)
+      inspectFileForCache(selected)
     }
   }
 
@@ -167,10 +232,44 @@ export function PdfStoryImportModal({
       }
       setFile(dropped)
       setError(null)
+      inspectFileForCache(dropped)
     }
   }
 
-  // Execute in-memory PDF extraction
+  // Apply parsed story result into review state while sanitizing genre & category
+  const applyStoryResult = useCallback(
+    (parseResult: ParseStoryPdfResult) => {
+      // Find matching genre in active genres taxonomy
+      const matchedGenre = genres.find(
+        (g) => g.name.toLowerCase() === (parseResult.suggestedGenre || '').toLowerCase()
+      )
+      const initialGenre = matchedGenre?.name || (genres.length > 0 ? genres[0].name : 'Literary Fiction')
+
+      // Find matching category in active categories taxonomy
+      const matchedCategory = categories.find(
+        (c) => c.name.toLowerCase() === (parseResult.suggestedCategory || '').toLowerCase()
+      )
+      const initialCategory = matchedCategory?.name || (categories.length > 0 ? categories[0].name : 'Novels')
+
+      setExtractedStory(parseResult)
+      setTitle(parseResult.title || 'Untitled Story')
+      setSynopsis(parseResult.synopsis || '')
+      setCategory(initialCategory)
+      setGenre(initialGenre)
+      setChapters(parseResult.chapters || [])
+      setExpandedChapterIndex(0)
+    },
+    [categories, genres]
+  )
+
+  // Use cached result to save API tokens
+  const handleLoadFromCache = () => {
+    if (!cachedDuplicate) return
+    applyStoryResult(cachedDuplicate.parseResult)
+    showToast('Loaded extracted story from local session cache (0 tokens used)', 'info')
+  }
+
+  // Execute in-memory PDF extraction with Gemini BYOK
   const handleExtractPdf = async () => {
     if (!file) {
       setError('Please select a PDF file first.')
@@ -209,13 +308,12 @@ export function PdfStoryImportModal({
         },
       })
 
-      setExtractedStory(parseResult)
-      setTitle(parseResult.title)
-      setSynopsis(parseResult.synopsis)
-      setCategory(parseResult.suggestedCategory || 'Novels')
-      setGenre(parseResult.suggestedGenre || 'Literary Fiction')
-      setChapters(parseResult.chapters || [])
-      setExpandedChapterIndex(0)
+      // 3. Cache extracted result in sessionStorage to optimize API costs on duplicates
+      saveCachedPdfStory(file.name, file.size, parseResult)
+      setCachedDuplicate(null)
+
+      // 4. Populate review state with taxonomy validation
+      applyStoryResult(parseResult)
     } catch (err: any) {
       console.error('[PdfStoryImportModal] Extraction error:', err)
       setError(err?.message || 'Failed to extract story from PDF. Please check your API key and file.')
@@ -324,7 +422,7 @@ export function PdfStoryImportModal({
         </div>
 
         {/* Modal Body */}
-        <div className="p-5 overflow-y-auto space-y-5 flex-1">
+        <div className="p-5 overflow-y-auto space-y-4 flex-1">
           {error && (
             <div className="flex items-start gap-2.5 p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-700 dark:text-rose-400 text-xs">
               <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
@@ -365,7 +463,7 @@ export function PdfStoryImportModal({
                 {(!savedKey || showKeyInput) ? (
                   <div className="space-y-3 pt-1">
                     <p className="text-xs text-[var(--ink-muted)] leading-relaxed">
-                      Google provides <strong>1,500 requests/day 100% free</strong> with any Google account. Your key is stored locally in your browser and used solely to process your PDF in-memory.
+                      Google provides <strong>1,500 requests/day 100% free</strong> with any personal Google account. Your key is stored securely in your browser and used purely to process your PDF in-memory.
                     </p>
 
                     <div className="flex items-center gap-2">
@@ -437,7 +535,7 @@ export function PdfStoryImportModal({
                 onDragLeave={handleDragLeave}
                 onDrop={handleDrop}
                 onClick={() => fileInputRef.current?.click()}
-                className={`flex flex-col items-center justify-center p-8 rounded-2xl border-2 border-dashed transition-all cursor-pointer ${
+                className={`flex flex-col items-center justify-center p-7 rounded-2xl border-2 border-dashed transition-all cursor-pointer ${
                   isDragOver
                     ? 'border-[var(--ink-primary)] bg-[var(--bg-subtle)]'
                     : file
@@ -455,8 +553,8 @@ export function PdfStoryImportModal({
 
                 {file ? (
                   <div className="flex flex-col items-center text-center space-y-2">
-                    <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-                      <FileText className="h-6 w-6" />
+                    <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                      <FileText className="h-5 w-5" />
                     </span>
                     <div>
                       <p className="font-semibold text-xs text-[var(--ink-primary)] max-w-xs truncate">
@@ -466,14 +564,14 @@ export function PdfStoryImportModal({
                         {(file.size / (1024 * 1024)).toFixed(2)} MB
                       </p>
                     </div>
-                    <span className="text-[11px] text-[var(--ink-muted)] hover:underline pt-1">
+                    <span className="text-[11px] text-[var(--ink-muted)] hover:underline pt-0.5">
                       Click to choose a different PDF
                     </span>
                   </div>
                 ) : (
                   <div className="flex flex-col items-center text-center space-y-2">
-                    <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--bg-subtle)] text-[var(--ink-muted)]">
-                      <FileUp className="h-6 w-6" />
+                    <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--bg-subtle)] text-[var(--ink-muted)]">
+                      <FileUp className="h-5 w-5" />
                     </span>
                     <div>
                       <p className="text-xs font-semibold text-[var(--ink-primary)]">
@@ -485,6 +583,78 @@ export function PdfStoryImportModal({
                     </div>
                   </div>
                 )}
+              </div>
+
+              {/* COMPACT DUPLICATE CACHE ADVISORY BANNER */}
+              {cachedDuplicate && (
+                <div className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-900 dark:text-amber-200 text-xs animate-in fade-in duration-150">
+                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                  <div className="flex-1 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-xs">
+                        Duplicate Manuscript Detected: "{file?.name}"
+                      </span>
+                      <span className="text-[10px] font-mono text-amber-700 dark:text-amber-400 bg-amber-500/15 px-1.5 py-0.5 rounded">
+                        Extracted {Math.round((Date.now() - cachedDuplicate.extractedAt) / 1000 / 60)}m ago
+                      </span>
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-amber-800/90 dark:text-amber-300/90">
+                      This file was already parsed in your session. To optimize your Google API tokens and avoid duplicate costs, you can load the cached manuscript instantly. If you modified the file, please rename it (e.g. <em>manuscript-v2.pdf</em>).
+                    </p>
+                    <div className="flex items-center gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={handleLoadFromCache}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-medium text-[11px] shadow-xs cursor-pointer transition-colors"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        <span>Use Cached Story (0 Tokens)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="px-2.5 py-1.5 rounded-lg border border-amber-600/30 text-amber-800 dark:text-amber-200 hover:bg-amber-500/10 text-[11px] font-medium cursor-pointer transition-colors"
+                      >
+                        Change / Rename File
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* TOKEN LIMITS, QUOTAS & TIMING TRANSPARENCY CARD */}
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 p-3.5 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 font-semibold text-[var(--ink-primary)]">
+                    <Zap className="h-4 w-4 text-amber-500 shrink-0" />
+                    <span>Google Free Tier Quota & Speed</span>
+                  </div>
+                  <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full font-medium">
+                    100% Free
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="p-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+                    <div className="font-mono font-bold text-xs text-[var(--ink-primary)]">15 RPM</div>
+                    <div className="text-[10px] text-[var(--ink-muted)]">Max 15 requests / min</div>
+                  </div>
+                  <div className="p-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+                    <div className="font-mono font-bold text-xs text-[var(--ink-primary)]">1,000,000 TPM</div>
+                    <div className="text-[10px] text-[var(--ink-muted)]">Tokens/min (Gemini Flash)</div>
+                  </div>
+                  <div className="p-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+                    <div className="font-mono font-bold text-xs text-[var(--ink-primary)]">3 – 6s</div>
+                    <div className="text-[10px] text-[var(--ink-muted)]">Average parse time</div>
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-1.5 text-[10px] text-[var(--ink-muted)] leading-relaxed">
+                  <Clock className="h-3 w-3 shrink-0 mt-0.5 text-[var(--ink-muted)]" />
+                  <span>
+                    Rate limits reset every 60 seconds automatically. If a rate limit (429) occurs, please wait ~30 seconds before re-extracting.
+                  </span>
+                </div>
               </div>
 
               {/* Zero Storage Privacy Notice */}
@@ -500,12 +670,22 @@ export function PdfStoryImportModal({
           {/* EXTRACTION PROGRESS STATE */}
           {isExtracting && (
             <div className="flex flex-col items-center justify-center py-10 space-y-3 text-center">
-              <Loader2 className="h-8 w-8 text-[var(--ink-primary)] animate-spin" />
-              <p className="text-xs font-semibold text-[var(--ink-primary)]">
-                {extractionStepText || 'Processing manuscript in-memory...'}
-              </p>
+              <div className="relative flex items-center justify-center">
+                <Loader2 className="h-10 w-10 text-[var(--ink-primary)] animate-spin" />
+                <span className="absolute text-[10px] font-mono font-bold text-[var(--ink-primary)]">
+                  {elapsedSeconds}s
+                </span>
+              </div>
+              <div>
+                <p className="text-xs font-semibold text-[var(--ink-primary)]">
+                  {extractionStepText || 'Processing manuscript in-memory...'}
+                </p>
+                <p className="text-[11px] text-[var(--ink-muted)] pt-0.5">
+                  Elapsed: {elapsedSeconds}s • Gemini Flash average response is 3–6s
+                </p>
+              </div>
               <p className="text-[11px] text-[var(--ink-muted)] max-w-sm">
-                Parsing chapters, dialogues, and formatting using your personal Gemini key. This takes 3-6 seconds.
+                Parsing chapters, dialogues, and formatting using your personal Gemini key (1M TPM quota).
               </p>
             </div>
           )}
@@ -690,7 +870,7 @@ export function PdfStoryImportModal({
                 ) : (
                   <>
                     <Sparkles className="h-3.5 w-3.5" />
-                    <span>Extract Story</span>
+                    <span>{cachedDuplicate ? 'Re-extract Story' : 'Extract Story'}</span>
                   </>
                 )}
               </button>
