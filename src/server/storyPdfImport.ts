@@ -42,6 +42,62 @@ export interface ImportParsedStoryResult {
 }
 
 /**
+ * Dynamically resolves the best active Gemini model enabled for this API key.
+ * Queries Google's ModelService.ListModels as recommended by Google's API to eliminate 404 errors.
+ */
+async function resolveActiveGeminiModel(apiKey: string): Promise<string> {
+  try {
+    const listUrl = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
+    const res = await fetch(listUrl)
+    if (res.ok) {
+      const data = await res.json()
+      const models: Array<{ name: string; supportedGenerationMethods?: string[] }> = data?.models || []
+
+      const generationModels = models.filter((m) =>
+        Array.isArray(m.supportedGenerationMethods) &&
+        m.supportedGenerationMethods.includes('generateContent')
+      )
+
+      // Preferred order of high-performance multimodal models
+      const preferred = [
+        'gemini-2.0-flash',
+        'gemini-2.5-flash',
+        'gemini-1.5-flash-latest',
+        'gemini-1.5-flash',
+        'gemini-2.0-flash-exp',
+        'gemini-1.5-pro',
+        'gemini-pro',
+      ]
+
+      for (const pref of preferred) {
+        const match = generationModels.find(
+          (m) => m.name === `models/${pref}` || m.name === pref || m.name.endsWith(`/${pref}`)
+        )
+        if (match) {
+          return match.name.replace(/^models\//, '')
+        }
+      }
+
+      // Priority 2: Any model with 'flash' in its name
+      const anyFlash = generationModels.find((m) => m.name.toLowerCase().includes('flash'))
+      if (anyFlash) {
+        return anyFlash.name.replace(/^models\//, '')
+      }
+
+      // Priority 3: First available model that supports generateContent
+      if (generationModels.length > 0) {
+        return generationModels[0].name.replace(/^models\//, '')
+      }
+    }
+  } catch (err) {
+    console.warn('[storyPdfImport] Failed to query ModelService.ListModels:', err)
+  }
+
+  // Sensible default
+  return 'gemini-2.0-flash'
+}
+
+/**
  * Server Function: Parses an in-memory PDF using the user's provided Gemini API Key (BYOK).
  * Zero files are written to disk or storage buckets. The buffer is processed purely in RAM.
  */
@@ -66,10 +122,6 @@ export const parseStoryPdfServerFn = createServerFn({ method: 'POST' })
   })
   .handler(async ({ data }): Promise<ParseStoryPdfResult> => {
     const { apiKey, pdfBase64 } = data
-
-    const geminiEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${encodeURIComponent(
-      apiKey
-    )}`
 
     const promptText = `You are an expert literary editor, archivist, and manuscript digitization engine.
 The attached PDF is a literary manuscript, novel, short story collection, or scanned book.
@@ -119,36 +171,73 @@ Respond strictly in valid JSON matching this exact schema:
       },
     }
 
-    let response: Response
-    try {
-      response = await fetch(geminiEndpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(requestBody),
-      })
-    } catch (networkErr: any) {
-      throw new Error(`Failed to communicate with Google Gemini API: ${networkErr?.message || 'Network error'}`)
+    const resolvedModel = await resolveActiveGeminiModel(apiKey)
+    const candidateModels = [
+      resolvedModel,
+      'gemini-2.0-flash',
+      'gemini-1.5-flash-latest',
+      'gemini-2.5-flash',
+      'gemini-1.5-flash',
+      'gemini-1.5-pro',
+    ].filter((m, idx, arr) => arr.indexOf(m) === idx)
+
+    let response: Response | null = null
+    let lastErrorDetails = ''
+    let lastStatus = 0
+
+    for (const model of candidateModels) {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        model
+      )}:generateContent?key=${encodeURIComponent(apiKey)}`
+
+      try {
+        const attempt = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(requestBody),
+        })
+
+        if (attempt.ok) {
+          response = attempt
+          break
+        }
+
+        lastStatus = attempt.status
+        try {
+          const errJson = await attempt.json()
+          lastErrorDetails = errJson?.error?.message || attempt.statusText
+        } catch {
+          lastErrorDetails = attempt.statusText
+        }
+
+        // If 404 (model not found/supported), try next candidate model
+        if (attempt.status === 404) {
+          console.warn(`[storyPdfImport] Model ${model} returned 404, attempting next candidate...`)
+          continue
+        }
+
+        // If error is invalid API key or rate limit, break immediately
+        if (attempt.status === 400 || attempt.status === 429) {
+          response = attempt
+          break
+        }
+      } catch (networkErr: any) {
+        throw new Error(
+          `Failed to communicate with Google Gemini API: ${networkErr?.message || 'Network error'}`
+        )
+      }
     }
 
-    if (!response.ok) {
-      let errorDetails = ''
-      try {
-        const errorJson = await response.json()
-        errorDetails = errorJson?.error?.message || response.statusText
-      } catch {
-        errorDetails = response.statusText
-      }
-
-      if (response.status === 400 && errorDetails.toLowerCase().includes('api_key')) {
+    if (!response || !response.ok) {
+      if (lastStatus === 400 && lastErrorDetails.toLowerCase().includes('api_key')) {
         throw new Error('Invalid Gemini API Key. Please verify your key at aistudio.google.com.')
       }
-      if (response.status === 429) {
+      if (lastStatus === 429) {
         throw new Error('Gemini API rate limit reached. Please wait a moment and try again.')
       }
-
-      throw new Error(`Gemini API error (${response.status}): ${errorDetails}`)
+      throw new Error(`Gemini API error (${lastStatus || 500}): ${lastErrorDetails || 'Failed to generate story content'}`)
     }
 
     const responseData = await response.json()

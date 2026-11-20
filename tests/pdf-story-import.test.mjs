@@ -19,7 +19,8 @@ describe('In-Memory PDF Story Import & BYOK Architecture', () => {
     assert.match(content, /replace\(\/\^data:application\\\/pdf;base64,\/,\s*''\)/, 'Must clean base64 data URI prefix')
 
     // Gemini API call invariants
-    assert.match(content, /https:\/\/generativelanguage\.googleapis\.com\/v1beta\/models\/gemini-1\.5-flash:generateContent/, 'Must call Gemini 1.5 Flash endpoint')
+    assert.match(content, /resolveActiveGeminiModel/, 'Must dynamically resolve active model via ModelService.ListModels')
+    assert.match(content, /generativelanguage\.googleapis\.com\/v1beta\/models/, 'Must call Google Generative Language API endpoint')
     assert.match(content, /mimeType:\s*['"]application\/pdf['"]/, 'Must provide inlineData with application/pdf')
     assert.match(content, /responseMimeType:\s*['"]application\/json['"]/, 'Must enforce strict JSON schema from Gemini')
     assert.match(content, /temperature:\s*0\.2/, 'Must use deterministic low temperature for parsing')
