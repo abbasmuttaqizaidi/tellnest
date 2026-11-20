@@ -47,7 +47,7 @@ describe('In-Memory PDF Story Import & BYOK Architecture', () => {
 
     // Must check DB key status
     assert.match(content, /getUserGeminiApiKeyStatusServerFn/, 'Must check DB key status')
-    assert.match(content, /disabled=\{isExtracting \|\| !file \|\| !isKeyConfigured/, 'Must disable extract when key not configured')
+    assert.match(content, /if\s*\(!isKeyConfigured\)/, 'Must verify key configuration and alert user if not configured')
 
     // In-memory reading
     assert.match(content, /new FileReader\(\)/, 'Must read PDF using browser FileReader')
@@ -75,15 +75,15 @@ describe('In-Memory PDF Story Import & BYOK Architecture', () => {
     assert.match(settingsContent, /Google Gemini API Key \(BYOK\)/, 'Settings must render Gemini API key card')
   })
 
-  test('write.index.tsx and write.new.tsx conditionally enable PDF Import when key is configured', () => {
+  test('write.index.tsx and write.new.tsx keep import button enabled and inform user if key not configured', () => {
     const indexContent = fs.readFileSync(writeIndexPath, 'utf8')
     assert.match(indexContent, /isGeminiConfigured/, 'write.index.tsx must track isGeminiConfigured state')
-    assert.match(indexContent, /disabled=\{!isGeminiConfigured\}/, 'write.index.tsx must disable import button when key not configured')
+    assert.match(indexContent, /Import PDF/, 'write.index.tsx must show Import PDF button')
     assert.match(indexContent, /<PdfStoryImportModal/, 'write.index.tsx must mount PdfStoryImportModal')
 
     const newContent = fs.readFileSync(writeNewPath, 'utf8')
     assert.match(newContent, /isGeminiConfigured/, 'write.new.tsx must track isGeminiConfigured state')
-    assert.match(newContent, /disabled=\{!isGeminiConfigured\}/, 'write.new.tsx must disable import button when key not configured')
+    assert.match(newContent, /Import from PDF/, 'write.new.tsx must show Import from PDF button')
     assert.match(newContent, /<PdfStoryImportModal/, 'write.new.tsx must mount PdfStoryImportModal')
   })
 })

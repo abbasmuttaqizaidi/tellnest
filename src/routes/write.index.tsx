@@ -154,22 +154,14 @@ function WriterStudioPage() {
           <div className="flex items-center gap-2 sm:gap-2.5">
             <button
               type="button"
-              disabled={!isGeminiConfigured}
               onClick={() => {
-                if (isGeminiConfigured) {
-                  setIsPdfImportOpen(true)
+                if (!isGeminiConfigured) {
+                  showToast('Google Gemini API key not saved in settings. You can configure it anytime.', 'info')
                 }
+                setIsPdfImportOpen(true)
               }}
-              title={
-                isGeminiConfigured
-                  ? 'Import manuscript from PDF'
-                  : 'Configure Google Gemini API key in Settings > AI & Studio Tools to enable PDF import'
-              }
-              className={`inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs font-semibold shadow-2xs transition-colors ${
-                isGeminiConfigured
-                  ? 'hover:bg-[var(--bg-subtle)] cursor-pointer'
-                  : 'opacity-40 cursor-not-allowed'
-              }`}
+              title="Import manuscript from PDF"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[var(--ink-primary)] px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
             >
               <FileUp className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
               <span>Import PDF</span>

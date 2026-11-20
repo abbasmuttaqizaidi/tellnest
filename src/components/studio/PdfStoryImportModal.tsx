@@ -788,11 +788,17 @@ export function PdfStoryImportModal({
               </button>
               <button
                 type="button"
-                onClick={handleExtractPdf}
-                disabled={isExtracting || !file || !isKeyConfigured || isCheckingKey}
+                onClick={() => {
+                  if (!isKeyConfigured) {
+                    setError('Google Gemini API key is not saved in your account. Please click "Configure Key in Settings" above to save your key.')
+                    return
+                  }
+                  handleExtractPdf()
+                }}
+                disabled={isExtracting || !file || isCheckingKey}
                 title={
                   !isKeyConfigured
-                    ? 'Configure your Gemini API key in Settings > AI & Studio Tools'
+                    ? 'Key not saved: Click to see setup instructions'
                     : undefined
                 }
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-black hover:bg-stone-800 text-white dark:bg-white dark:text-black dark:hover:bg-neutral-200 text-xs font-semibold shadow-xs transition-colors cursor-pointer disabled:opacity-50"
