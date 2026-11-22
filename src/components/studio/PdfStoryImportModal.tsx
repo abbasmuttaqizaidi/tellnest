@@ -420,7 +420,7 @@ export function PdfStoryImportModal({
                 <span>Elapsed: {extractionElapsedSeconds}s</span>
               </div>
               <p className="text-[11px] text-[var(--ink-muted)] max-w-sm pt-1">
-                Extraction continues in the background. You can minimize this window to keep reading or writing on HatchPen.
+                Extraction continues in the background. Please keep this browser tab open. You can continue reading or writing on HatchPen.
               </p>
               <div className="pt-2">
                 <button

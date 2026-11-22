@@ -819,6 +819,12 @@ export function AppProvider({ children, initialAuthUser }: AppProviderProps) {
     }
   }, [userProfileId])
   const [toastMessage, setToastMessage] = useState<string | null>(null)
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg)
+    setTimeout(() => {
+      setToastMessage(current => (current === msg ? null : current))
+    }, 2800)
+  }, [])
   const [userDisplayName, setUserDisplayNameState] = useState<string | null>(() => {
     if (initialAuthUser?.displayName) return initialAuthUser.displayName
     if (typeof window !== 'undefined') {
@@ -1017,6 +1023,21 @@ export function AppProvider({ children, initialAuthUser }: AppProviderProps) {
     }
   }, [isExtractingManuscript])
 
+  // Prevent accidental tab closure or navigation while manuscript extraction is in progress
+  useEffect(() => {
+    if (!isExtractingManuscript) return
+
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = ''
+    }
+
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload)
+    }
+  }, [isExtractingManuscript])
+
   const openImportModal = useCallback(() => {
     setIsImportModalOpen(true)
   }, [])
@@ -1087,10 +1108,12 @@ export function AppProvider({ children, initialAuthUser }: AppProviderProps) {
       setShowExtractionCompletionModal(true)
     } catch (err: any) {
       console.error('[AppContext] Background extraction error:', err)
-      setExtractionError(err?.message || 'Failed to extract story from manuscript PDF.')
+      const errorMsg = err?.message || 'Failed to extract story from manuscript PDF.'
+      setExtractionError(errorMsg)
       setIsExtractingManuscript(false)
+      showToast(errorMsg)
     }
-  }, [])
+  }, [showToast])
 
   // User Onboarding Active State
   const [isOnboardingActive, setIsOnboardingActive] = useState<boolean>(() => {
@@ -1178,13 +1201,6 @@ export function AppProvider({ children, initialAuthUser }: AppProviderProps) {
       }
       return next
     })
-  }
-
-  const showToast = (msg: string) => {
-    setToastMessage(msg)
-    setTimeout(() => {
-      setToastMessage(current => (current === msg ? null : current))
-    }, 2800)
   }
 
   const toggleSaveWork = (workId: string) => {

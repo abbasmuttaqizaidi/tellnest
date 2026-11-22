@@ -92,8 +92,22 @@ describe('In-Memory PDF Manuscript Import & BYOK Architecture', () => {
     const content = fs.readFileSync(rootPath, 'utf8')
 
     assert.match(content, /ManuscriptExtractedAlertModal/, '__root.tsx must mount ManuscriptExtractedAlertModal')
+    assert.match(content, /ManuscriptExtractionProgressPill/, '__root.tsx must mount ManuscriptExtractionProgressPill')
     assert.match(content, /PdfStoryImportModal/, '__root.tsx must mount PdfStoryImportModal')
     assert.match(content, /GlobalManuscriptModals/, '__root.tsx must include GlobalManuscriptModals')
+  })
+
+  test('ManuscriptExtractionProgressPill and AppContext provide background progress indicator and tab closure guard', () => {
+    const pillPath = path.resolve(process.cwd(), 'src/components/studio/ManuscriptExtractionProgressPill.tsx')
+    assert.strictEqual(fs.existsSync(pillPath), true, 'ManuscriptExtractionProgressPill.tsx must exist')
+    const pillContent = fs.readFileSync(pillPath, 'utf8')
+    assert.match(pillContent, /isExtractingManuscript/, 'Pill must check isExtractingManuscript')
+    assert.match(pillContent, /extractionElapsedSeconds/, 'Pill must display extractionElapsedSeconds')
+    assert.match(pillContent, /openImportModal/, 'Pill must trigger openImportModal on click')
+
+    const appContextPath = path.resolve(process.cwd(), 'src/context/AppContext.tsx')
+    const appContextContent = fs.readFileSync(appContextPath, 'utf8')
+    assert.match(appContextContent, /beforeunload/, 'AppContext must register beforeunload listener during extraction')
   })
 
   test('write.manage.$workId.tsx eliminates unauthorized fallback and enforces ownership boundary (Instruction 8)', () => {

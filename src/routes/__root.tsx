@@ -21,12 +21,18 @@ const ManuscriptExtractedAlertModal = React.lazy(() =>
 const PdfStoryImportModal = React.lazy(() =>
   import('../components/studio/PdfStoryImportModal').then((m) => ({ default: m.PdfStoryImportModal }))
 )
+const ManuscriptExtractionProgressPill = React.lazy(() =>
+  import('../components/studio/ManuscriptExtractionProgressPill').then((m) => ({
+    default: m.ManuscriptExtractionProgressPill,
+  }))
+)
 
 function GlobalManuscriptModals() {
   const { isImportModalOpen, closeImportModal } = useApp()
   return (
     <>
       <ManuscriptExtractedAlertModal />
+      <ManuscriptExtractionProgressPill />
       <PdfStoryImportModal
         isOpen={isImportModalOpen}
         onClose={closeImportModal}
