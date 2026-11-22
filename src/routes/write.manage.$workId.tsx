@@ -190,13 +190,40 @@ function WorkManagementPage() {
   const router = useRouter()
 
   const [isOpeningEditor, setIsOpeningEditor] = useState(false)
+  const [syncedWork, setSyncedWork] = useState<any | null>(null)
+  const [isSyncing, setIsSyncing] = useState(false)
 
   const contextWork = getWorkById(workId)
-  const work = loaderData?.work || contextWork
+  const work = loaderData?.work || syncedWork || contextWork
+
+  // Re-fetch manuscript details if loader returned null during client navigation race
+  useEffect(() => {
+    if (!loaderData?.work && !syncedWork && workId) {
+      setIsSyncing(true)
+      getWriterWorkDetailsServerFn({ data: { workId } })
+        .then((res) => {
+          if (res) setSyncedWork(res)
+        })
+        .catch(() => {})
+        .finally(() => setIsSyncing(false))
+    }
+  }, [loaderData?.work, syncedWork, workId])
+
   const isOwner =
     !user?.id ||
     !(work as any)?.author?.clerk_user_id ||
     (work as any).author.clerk_user_id === user.id
+
+  if (!work && isSyncing) {
+    return (
+      <div className="min-h-[70vh] flex flex-col items-center justify-center p-6 text-center space-y-3">
+        <Clock className="h-6 w-6 animate-spin text-[var(--ink-primary)]" />
+        <p className="text-xs text-[var(--ink-muted)]">
+          Loading manuscript...
+        </p>
+      </div>
+    )
+  }
 
   if (!work) {
     return (

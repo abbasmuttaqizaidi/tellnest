@@ -521,7 +521,7 @@ export const importParsedStoryServerFn = createServerFn({ method: 'POST' })
       { admin }
     )
 
-    const workUuid = createdWork.id
+    const workUuid = createdWork.workId || (createdWork as any).id
 
     // 2. Remove initial placeholder chapter created by executeCreateWriterWork so only extracted chapters exist
     await admin.from('chapters').delete().eq('work_id', workUuid)
@@ -569,7 +569,7 @@ export const importParsedStoryServerFn = createServerFn({ method: 'POST' })
 
     return {
       success: true,
-      workId: createdWork.id,
+      workId: createdWork.workId || (createdWork as any).id,
       slug: createdWork.slug,
       chaptersCount: data.chapters.length,
     }

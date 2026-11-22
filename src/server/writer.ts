@@ -868,6 +868,7 @@ export const getWriterWorkDetailsServerFn = createServerFn({ method: 'GET' })
       contestTitle: contestLock.contestTitle || null,
       author: {
         id: authorObj?.id || 'unknown',
+        clerk_user_id: authorObj?.clerk_user_id,
         name: authorObj?.display_name || authorObj?.username || 'Author',
         handle: authorObj?.username || 'author',
         avatar: authorObj?.avatar_path || '/unisex-avatar.svg',

@@ -36,6 +36,7 @@ describe('In-Memory PDF Manuscript Import & BYOK Architecture', () => {
 
     assert.match(content, /export const importParsedStoryServerFn/, 'Must export importParsedStoryServerFn')
     assert.match(content, /executeCreateWriterWork/, 'Must use executeCreateWriterWork to establish work folio')
+    assert.match(content, /workUuid = createdWork\.workId/, 'Must use createdWork.workId returned by executeCreateWriterWork')
     assert.match(content, /from\(['"]chapters['"]\)\s*\.delete\(\)\s*\.eq\(['"]work_id['"]/, 'Must remove default placeholder chapter')
     assert.match(content, /admin\.from\(['"]chapters['"]\)\.insert/, 'Must insert all extracted chapters')
     assert.match(content, /status:\s*['"]draft['"]/, 'Imported chapters must default to private draft')
