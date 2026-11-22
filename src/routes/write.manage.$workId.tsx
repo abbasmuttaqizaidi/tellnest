@@ -194,7 +194,7 @@ function WorkManagementPage() {
   const [isSyncing, setIsSyncing] = useState(false)
 
   const contextWork = getWorkById(workId)
-  const work = loaderData?.work || syncedWork || contextWork
+  const work = (loaderData?.work || contextWork) || syncedWork
 
   // Re-fetch manuscript details if loader returned null during client navigation race
   useEffect(() => {
