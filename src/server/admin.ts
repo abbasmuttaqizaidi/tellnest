@@ -8,6 +8,7 @@ import {
   linkMultipleEntities,
   extractLoreEntities,
   stripLoreToPlainText,
+  getCleanChapterSnippet,
   type LoreEntity,
 } from '../lib/lore/loreParser.ts'
 import { parseLoreCsv } from '../lib/lore/csvLoreParser.ts'
@@ -1446,6 +1447,7 @@ export const adminPostChapterServerFn = createServerFn({ method: 'POST' })
             slug: chapterSlug,
             chapter_number: assignedChapterNumber,
             content: cleanContent,
+            excerpt: getCleanChapterSnippet(cleanContent, 250),
             banner_image_path: data.bannerImagePath?.trim() || null,
             word_count: wordCount,
             reading_time_minutes: readingTime,
@@ -1562,6 +1564,7 @@ export const adminUpdateChapterServerFn = createServerFn({ method: 'POST' })
         title: data.title.trim(),
         subtitle: data.subtitle?.trim() || null,
         content: cleanContent,
+        excerpt: getCleanChapterSnippet(cleanContent, 250),
         word_count: wordCount,
         reading_time_minutes: readingTime,
         status,

@@ -745,7 +745,7 @@ function ChapterEditorPage() {
             bannerImage: bannerImage ? String(bannerImage).trim() : undefined,
           },
         })
-        activeChapterId = createRes.id
+        activeChapterId = (createRes as any)?.chapter?.id || (createRes as any)?.id
         persistedChapterIdRef.current = activeChapterId
         setPersistedChapterId(activeChapterId)
       } catch (createErr: any) {
@@ -867,7 +867,7 @@ function ChapterEditorPage() {
             bannerImage: bannerImage ? String(bannerImage).trim() : undefined,
           },
         })
-        activeChapterId = createRes.id
+        activeChapterId = (createRes as any)?.chapter?.id || (createRes as any)?.id
         persistedChapterIdRef.current = activeChapterId
         setPersistedChapterId(activeChapterId)
       }

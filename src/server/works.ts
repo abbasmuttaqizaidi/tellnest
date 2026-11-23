@@ -245,6 +245,46 @@ export async function executeGetPublicWork(
       }
     })
 
+  // Resilient Excerpt Recovery: If any chapters in a lean query lack a saved excerpt,
+  // fetch their content, generate the clean 250-character snippet, and backfill.
+  if (!includeContent) {
+    const chaptersNeedingExcerpt = publishedChapters.filter(
+      (c: any) => !c.excerpt || !c.excerpt.trim()
+    )
+    if (chaptersNeedingExcerpt.length > 0) {
+      try {
+        const missingIds = chaptersNeedingExcerpt.map((c: any) => c.id).filter(Boolean)
+        if (missingIds.length > 0) {
+          const { data: contentRows } = await client
+            .from('chapters')
+            .select('id, content')
+            .in('id', missingIds)
+
+          if (Array.isArray(contentRows)) {
+            for (const row of contentRows) {
+              if (row?.content) {
+                const snippet = getCleanChapterSnippet(row.content, 250)
+                const target = publishedChapters.find((c: any) => c.id === row.id)
+                if (target) {
+                  target.excerpt = snippet
+                }
+                // Persist the clean 250-character excerpt back to Postgres (self-healing for future queries)
+                client
+                  .from('chapters')
+                  .update({ excerpt: snippet })
+                  .eq('id', row.id)
+                  .then(() => {})
+                  .catch(() => {})
+              }
+            }
+          }
+        }
+      } catch (recoveryErr: any) {
+        console.warn('[executeGetPublicWork] Excerpt recovery non-blocking error:', recoveryErr?.message)
+      }
+    }
+  }
+
   const mappedChapters = publishedChapters
     .sort((a: any, b: any) => (a.chapter_number || 0) - (b.chapter_number || 0))
     .map((ch: any) => {

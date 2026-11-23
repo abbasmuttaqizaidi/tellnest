@@ -1,5 +1,6 @@
 import { supabase } from '../client'
 import type { Database, ChapterStatus } from '../types'
+import { getCleanChapterSnippet } from '../../lore/loreParser'
 
 export type ChapterRow = Database['public']['Tables']['chapters']['Row']
 export type ChapterInsert = Database['public']['Tables']['chapters']['Insert']
@@ -87,7 +88,7 @@ export async function createChapter(
       title: payload.title.trim(),
       slug: payload.slug.trim().toLowerCase(),
       content: payload.content,
-      excerpt: payload.excerpt?.trim() || null,
+      excerpt: payload.excerpt?.trim() || getCleanChapterSnippet(payload.content, 250),
       word_count: payload.word_count || payload.content.trim().split(/\s+/).length,
       reading_time_minutes: payload.reading_time_minutes || Math.ceil(payload.content.trim().split(/\s+/).length / 200),
       status: 'draft',
@@ -110,9 +111,14 @@ export async function updateChapter(
   chapterId: string,
   updates: Partial<ChapterUpdate>
 ) {
+  const mergedUpdates = { ...updates }
+  if (typeof mergedUpdates.content === 'string' && !mergedUpdates.excerpt) {
+    mergedUpdates.excerpt = getCleanChapterSnippet(mergedUpdates.content, 250)
+  }
+
   const { data, error } = await supabase
     .from('chapters')
-    .update(updates)
+    .update(mergedUpdates)
     .eq('id', chapterId)
     .select('id, work_id, chapter_number, title, slug, word_count, reading_time_minutes, status, updated_at')
     .single()
