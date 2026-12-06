@@ -34,8 +34,11 @@ test('Contest UPI Validation: validateUpiId accepts standard Indian VPAs and rej
 })
 
 test('Contest Public Leaderboard: executeGetActiveContest ranks stories by likes and strictly hides upi_id', async () => {
-  const currentMonthStart = new Date(Date.UTC(2026, 10, 1)).toISOString()
-  const currentMonthEnd = new Date(Date.UTC(2026, 10, 30, 23, 59, 59)).toISOString()
+  const now = new Date()
+  const currentMonthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString()
+  const currentMonthEnd = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0, 23, 59, 59)
+  ).toISOString()
 
   const mockContest = {
     id: 'contest-nov-2026',
