@@ -7,6 +7,7 @@ import Toast from '../components/Toast'
 import { ClerkSync } from '../components/ClerkSync'
 import { ReaderGateWarningBanner } from '../components/ReaderGateWarningBanner'
 import { InspectletTracker } from '../components/InspectletTracker'
+import { GoogleAnalyticsTracker } from '../components/GoogleAnalyticsTracker'
 import { AppProvider, useApp } from '../context/AppContext'
 import { getAuthUserServerFn } from '../server/auth'
 import { hasActiveClientSession } from '../lib/authSession'
@@ -490,6 +491,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
       <NavigationProgressBar />
       {Boolean(rootData?.isAuthenticated) && <ClerkSync />}
       <InspectletTracker />
+      <GoogleAnalyticsTracker />
       <Suspense fallback={null}>
         <AuthModal />
         <PublicWriteModal />

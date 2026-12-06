@@ -31,7 +31,17 @@ import {
   Pencil,
   Globe,
   Key,
+  Building2,
+  Clock,
+  Copy,
 } from 'lucide-react'
+import {
+  getMyCompanyAccessServerFn,
+  requestCompanyAccessServerFn,
+  normalizeCompanySlug,
+  type CompanyAccessStatus,
+  type CompanyAccessRecord,
+} from '../server/companyAccess'
 import {
   getUserGeminiApiKeyStatusServerFn,
   saveUserGeminiApiKeyServerFn,
@@ -238,6 +248,7 @@ function SettingsPageRoute() {
 // -----------------------------------------------------------------------------
 type SectionId =
   | 'account'
+  | 'company-access'
   | 'ai-tools'
   | 'reading-preferences'
   | 'recommendations'
@@ -258,6 +269,12 @@ const SECTIONS: SectionMeta[] = [
     title: 'Account & Profile',
     description: 'Personal details, pen name, handle, bio, and login methods',
     icon: User,
+  },
+  {
+    id: 'company-access',
+    title: 'Article Studio',
+    description: 'Request a dedicated workspace URL to post assignments and commission articles',
+    icon: Building2,
   },
   {
     id: 'ai-tools',
@@ -536,6 +553,37 @@ function SettingsView({ isPreview = false }: { isPreview?: boolean }) {
   const [geminiKeyError, setGeminiKeyError] = useState<string | null>(null)
   const [showGeminiKeyPlain, setShowGeminiKeyPlain] = useState(false)
 
+  // Company Access Request state
+  const [companyAccessStatus, setCompanyAccessStatus] = useState<CompanyAccessStatus>('none')
+  const [companyAccessRecord, setCompanyAccessRecord] = useState<CompanyAccessRecord | null>(null)
+  const [isLoadingCompanyAccess, setIsLoadingCompanyAccess] = useState(false)
+  const [companyNameInput, setCompanyNameInput] = useState('')
+  const [companySlugInput, setCompanySlugInput] = useState('')
+  const [companySlugTouched, setCompanySlugTouched] = useState(false)
+  const [companyNoteInput, setCompanyNoteInput] = useState('')
+  const [isSubmittingCompanyReq, setIsSubmittingCompanyReq] = useState(false)
+  const [companyReqError, setCompanyReqError] = useState<string | null>(null)
+  const [copiedCompanyUrl, setCopiedCompanyUrl] = useState(false)
+
+  const loadCompanyAccessStatus = useCallback(async () => {
+    if (!user?.id || isPreview) return
+    try {
+      setIsLoadingCompanyAccess(true)
+      const res = await getMyCompanyAccessServerFn()
+      setCompanyAccessStatus(res.status)
+      setCompanyAccessRecord(res.request)
+      if (res.request && res.status === 'rejected') {
+        setCompanyNameInput(res.request.companyName)
+        setCompanySlugInput(res.request.companySlug)
+        setCompanyNoteInput(res.request.note || '')
+      }
+    } catch (err: any) {
+      console.warn('[Settings] Failed to load company access status:', err)
+    } finally {
+      setIsLoadingCompanyAccess(false)
+    }
+  }, [user?.id, isPreview])
+
   const loadGeminiKeyStatus = useCallback(async () => {
     if (!user?.id) return
     try {
@@ -555,8 +603,34 @@ function SettingsView({ isPreview = false }: { isPreview?: boolean }) {
   useEffect(() => {
     if (user?.id) {
       loadGeminiKeyStatus()
+      void loadCompanyAccessStatus()
     }
-  }, [user?.id, loadGeminiKeyStatus])
+  }, [user?.id, loadGeminiKeyStatus, loadCompanyAccessStatus])
+
+  const handleSubmitCompanyAccessRequest = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!user?.id || isPreview) return
+    setCompanyReqError(null)
+    setIsSubmittingCompanyReq(true)
+    try {
+      const res = await requestCompanyAccessServerFn({
+        data: {
+          companyName: companyNameInput,
+          companySlug: companySlugInput || companyNameInput,
+          note: companyNoteInput || null,
+        },
+      })
+      setCompanyAccessStatus(res.request.status)
+      setCompanyAccessRecord(res.request)
+      showToast('Company access request submitted for HatchPen Admin approval', 'success')
+    } catch (err: any) {
+      const msg = err?.message || 'Could not submit company access request.'
+      setCompanyReqError(msg)
+      showToast(msg, 'error')
+    } finally {
+      setIsSubmittingCompanyReq(false)
+    }
+  }
 
   const handleSaveGeminiKey = async (e?: React.FormEvent) => {
     if (e) e.preventDefault()
@@ -1787,6 +1861,205 @@ function SettingsView({ isPreview = false }: { isPreview?: boolean }) {
                   </button>
                 </div>
               </form>
+            )}
+
+                {/* ---------------------------------------------------------------
+                SECTION: ARTICLE STUDIO
+            --------------------------------------------------------------- */}
+            {activeSection === 'company-access' && (
+              <div className="space-y-5 sm:space-y-6">
+                <div>
+                  <h2 className="text-lg sm:text-xl font-serif font-bold text-neutral-900 dark:text-neutral-100">
+                    Article Studio
+                  </h2>
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
+                    Request a dedicated Article Studio URL on HatchPen to post writing assignments and commission articles. Once HatchPen Admin approves your request, your studio URL becomes accessible.
+                  </p>
+                </div>
+
+                {companyReqError && (
+                  <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-start gap-2.5">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{companyReqError}</span>
+                  </div>
+                )}
+
+                {isLoadingCompanyAccess ? (
+                  <div className="p-8 rounded-2xl border border-neutral-200/80 dark:border-neutral-800/80 bg-white dark:bg-[#0B0C0E] text-center text-xs font-mono text-neutral-500">
+                    Checking Article Studio status...
+                  </div>
+                ) : companyAccessStatus === 'approved' && companyAccessRecord ? (
+                  <div className="p-5 sm:p-6 rounded-2xl border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/40 dark:bg-emerald-950/20 space-y-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="space-y-1">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300 text-[10px] font-mono font-semibold">
+                          <Check className="w-3 h-3" />
+                          <span>Approved by HatchPen Admin</span>
+                        </span>
+                        <h3 className="font-serif text-lg font-bold text-neutral-900 dark:text-neutral-100 pt-1">
+                          {companyAccessRecord.companyName}
+                        </h3>
+                      </div>
+                    </div>
+
+                    <div className="p-3.5 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#0B0C0E] flex flex-wrap items-center justify-between gap-3">
+                      <div className="min-w-0 space-y-0.5">
+                        <span className="text-[10px] font-mono uppercase tracking-wider text-neutral-500 block">
+                          Your Approved Article Studio Sign-Up Link
+                        </span>
+                        <code className="text-xs font-mono text-neutral-900 dark:text-neutral-100 block truncate">
+                          {companyAccessRecord.companySignupUrl}
+                        </code>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard.writeText(companyAccessRecord.companySignupUrl)
+                            setCopiedCompanyUrl(true)
+                            setTimeout(() => setCopiedCompanyUrl(false), 1800)
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 text-xs font-mono hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
+                        >
+                          {copiedCompanyUrl ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                          <span>{copiedCompanyUrl ? 'Copied' : 'Copy URL'}</span>
+                        </button>
+                        <Link
+                          to="/company/$companySlug"
+                          params={{ companySlug: companyAccessRecord.companySlug }}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-neutral-900 hover:bg-neutral-800 dark:bg-neutral-100 dark:hover:bg-neutral-200 text-white dark:text-neutral-950 text-xs font-mono font-semibold no-underline"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>Open Article Studio</span>
+                        </Link>
+                      </div>
+                    </div>
+                  </div>
+                ) : companyAccessStatus === 'pending' && companyAccessRecord ? (
+                  <div className="p-5 sm:p-6 rounded-2xl border border-amber-200 dark:border-amber-900/70 bg-amber-50/40 dark:bg-amber-950/20 space-y-4">
+                    <div className="flex items-start gap-3">
+                      <div className="h-9 w-9 rounded-xl bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
+                        <Clock className="w-4 h-4" />
+                      </div>
+                      <div className="space-y-1">
+                        <span className="inline-block px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-300 text-[10px] font-mono font-semibold">
+                          Pending HatchPen Admin Approval
+                        </span>
+                        <h3 className="font-serif text-base font-bold text-neutral-900 dark:text-neutral-100">
+                          Article Studio Request Submitted for {companyAccessRecord.companyName}
+                        </h3>
+                        <p className="text-xs text-neutral-600 dark:text-neutral-300 leading-relaxed">
+                          Your requested Article Studio URL (
+                          <code className="font-mono">{companyAccessRecord.companyPath}</code>) is currently locked until HatchPen Admin approves your request.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-2 border-t border-amber-200/70 dark:border-amber-900/50 text-[11px] font-mono text-neutral-500">
+                      <span>Requested: {new Date(companyAccessRecord.createdAt).toLocaleString()}</span>
+                      <button
+                        type="button"
+                        onClick={() => void loadCompanyAccessStatus()}
+                        className="inline-flex items-center gap-1 text-neutral-800 dark:text-neutral-200 hover:underline cursor-pointer"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span>Check Status</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <form
+                    onSubmit={handleSubmitCompanyAccessRequest}
+                    className="p-4 sm:p-5 rounded-2xl border border-neutral-200/80 dark:border-neutral-800/80 bg-white dark:bg-[#0B0C0E] space-y-4"
+                  >
+                    {companyAccessStatus === 'rejected' && companyAccessRecord && (
+                      <div className="p-3.5 rounded-xl border border-rose-200 dark:border-rose-900/70 bg-rose-50/50 dark:bg-rose-950/20 text-xs text-rose-800 dark:text-rose-300 space-y-1">
+                        <p className="font-semibold">Previous Article Studio Request Was Not Approved</p>
+                        {companyAccessRecord.adminNote && (
+                          <p className="text-[11px]">{companyAccessRecord.adminNote}</p>
+                        )}
+                        <p className="text-[11px] opacity-80">
+                          You can update the details below and submit a fresh request.
+                        </p>
+                      </div>
+                    )}
+
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300">
+                        Studio / Organization Name *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        minLength={2}
+                        value={companyNameInput}
+                        onChange={(e) => {
+                          const val = e.target.value
+                          setCompanyNameInput(val)
+                          if (!companySlugTouched) {
+                            setCompanySlugInput(normalizeCompanySlug(val))
+                          }
+                        }}
+                        placeholder="e.g. Verbora Studio"
+                        className="w-full px-3.5 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs text-neutral-900 dark:text-neutral-100"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300">
+                        Requested Article Studio URL Slug *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        minLength={3}
+                        value={companySlugInput}
+                        onChange={(e) => {
+                          setCompanySlugTouched(true)
+                          setCompanySlugInput(
+                            e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '')
+                          )
+                        }}
+                        placeholder="e.g. verbora"
+                        className="w-full px-3.5 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs font-mono text-neutral-900 dark:text-neutral-100"
+                      />
+                      <p className="text-[11px] font-mono text-neutral-500">
+                        Preview Link: https://hatchpen.com/company/{normalizeCompanySlug(companySlugInput || companyNameInput) || 'studio-slug'}/sign_up
+                      </p>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300">
+                        Note for HatchPen Admin (Optional)
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={companyNoteInput}
+                        onChange={(e) => setCompanyNoteInput(e.target.value)}
+                        placeholder="Briefly describe the writing assignments or articles you want to commission through this Article Studio..."
+                        className="w-full px-3.5 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs text-neutral-900 dark:text-neutral-100"
+                      />
+                    </div>
+
+                    <div className="pt-2 border-t border-neutral-100 dark:border-neutral-800/60 flex justify-end">
+                      <button
+                        type="submit"
+                        disabled={isSubmittingCompanyReq}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 dark:bg-neutral-100 dark:hover:bg-neutral-200 text-white dark:text-neutral-950 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                      >
+                        {isSubmittingCompanyReq && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                        <span>{isSubmittingCompanyReq ? 'Submitting...' : 'Request Article Studio'}</span>
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
             )}
 
             {/* ---------------------------------------------------------------

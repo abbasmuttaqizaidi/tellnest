@@ -22,6 +22,7 @@ import {
   Home,
   Trophy,
   Flame,
+  Building2,
 } from 'lucide-react'
 import { useUser, useClerk } from '@clerk/react'
 import { useApp } from '../context/AppContext'
@@ -31,7 +32,12 @@ import { motion, AnimatePresence } from 'motion/react'
 import { UnisexAvatar, UnisexAvatarIcon } from './UnisexAvatar'
 import { HatchpenLogo } from './HatchpenLogo'
 import { hasActiveClientSession, clearClientSession, notifyClientLoggedOut } from '../lib/authSession'
+import { clearCompanySignupContext } from '../lib/companyAuthContext'
 import { ContestDetailsModal } from './ContestDetailsModal'
+import {
+  getMySubUserArticleStudioServerFn,
+  type SubUserArticleStudioSummary,
+} from '../server/companyAccess'
 
 export interface HeaderProps {
   serverAuthenticated?: boolean
@@ -41,6 +47,7 @@ export interface HeaderProps {
     avatarUrl?: string | null
     displayName?: string | null
     username?: string | null
+    subUserStudio?: SubUserArticleStudioSummary | null
   } | null
 }
 
@@ -96,6 +103,7 @@ export default function Header({ serverAuthenticated, serverUser }: HeaderProps 
     setMobileDrawerOpen(false)
     if (typeof window !== 'undefined') {
       try {
+        clearCompanySignupContext()
         localStorage.removeItem('relay_auth_hint')
         localStorage.removeItem('hatchpen_cached_bookmarks')
         localStorage.removeItem('hatchpen_custom_avatar')
@@ -163,7 +171,39 @@ export default function Header({ serverAuthenticated, serverUser }: HeaderProps 
   }
   const [userMenuOpen, setUserMenuOpen] = useState(false)
   const [contestModalOpen, setContestModalOpen] = useState(false)
+  const [subUserStudio, setSubUserStudio] = useState<SubUserArticleStudioSummary | null>(
+    () => serverUser?.subUserStudio || null
+  )
   const userMenuRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (serverUser?.subUserStudio) {
+      setSubUserStudio(serverUser.subUserStudio)
+    } else if (serverUser && !serverUser.isAuthenticated) {
+      setSubUserStudio(null)
+    }
+  }, [serverUser])
+
+  useEffect(() => {
+    const refreshSubUserStudio = () => {
+      if (!isSignedIn || !user?.id) {
+        setSubUserStudio(null)
+        return
+      }
+      getMySubUserArticleStudioServerFn()
+        .then((studio) => setSubUserStudio(studio || null))
+        .catch(() => {})
+    }
+
+    refreshSubUserStudio()
+    const handleClear = () => setSubUserStudio(null)
+    window.addEventListener('hatchpen:company-subuser-updated', refreshSubUserStudio)
+    window.addEventListener('hatchpen:logged-out', handleClear)
+    return () => {
+      window.removeEventListener('hatchpen:company-subuser-updated', refreshSubUserStudio)
+      window.removeEventListener('hatchpen:logged-out', handleClear)
+    }
+  }, [isSignedIn, user?.id])
 
   // Close desktop user avatar menu when clicking outside or pressing Escape
   useEffect(() => {
@@ -408,6 +448,21 @@ export default function Header({ serverAuthenticated, serverUser }: HeaderProps 
                   >
                     Following
                   </Link>
+                  {subUserStudio && (
+                    <Link
+                      to="/company/$companySlug"
+                      params={{ companySlug: subUserStudio.companySlug }}
+                      preload="intent"
+                      className={`px-3 py-1.5 rounded transition-colors hover:text-[var(--ink-primary)] inline-flex items-center gap-1.5 ${
+                        currentPath.startsWith(`/company/${subUserStudio.companySlug}`)
+                          ? 'text-[var(--ink-primary)] font-semibold'
+                          : ''
+                      }`}
+                    >
+                      <Building2 className="h-3.5 w-3.5" />
+                      <span>Article Studio</span>
+                    </Link>
+                  )}
                 </>
               )}
 
@@ -804,6 +859,19 @@ export default function Header({ serverAuthenticated, serverUser }: HeaderProps 
               >
                 <Users className="h-4 w-4" />
                 <span>Following</span>
+              </Link>
+            )}
+
+            {isSignedIn && subUserStudio && (
+              <Link
+                to="/company/$companySlug"
+                params={{ companySlug: subUserStudio.companySlug }}
+                preload="intent"
+                onClick={() => setMobileDrawerOpen(false)}
+                className="flex items-center gap-2 py-1.5 px-2.5 rounded-lg text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] transition-colors font-medium"
+              >
+                <Building2 className="h-4 w-4" />
+                <span>Article Studio</span>
               </Link>
             )}
 

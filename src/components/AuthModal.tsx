@@ -1,12 +1,13 @@
 import React, { useState, useEffect } from 'react'
 import { useRouter } from '@tanstack/react-router'
-import { useSignIn, useSignUp, useUser, useClerk, SignIn } from '@clerk/react'
+import { useSignIn, useSignUp, useUser, useClerk } from '@clerk/react'
 import { X, Loader2 } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 import { HatchpenLogo } from './HatchpenLogo'
 import { markClientSessionActive } from '../lib/authSession'
 import { useScrollLock } from '../lib/scrollLock'
 import { getUserOnboardingStatusServerFn } from '../server/authors'
+import { clearCompanySignupContext } from '../lib/companyAuthContext'
 
 export function AuthModal() {
   const router = useRouter()
@@ -23,7 +24,6 @@ export function AuthModal() {
   const { signIn } = useSignIn()
   const { signUp } = useSignUp()
   const [isGoogleLoading, setIsGoogleLoading] = useState(false)
-  const [showEmailForm, setShowEmailForm] = useState(false)
 
   // Reset loading state and preserve return destination when modal opens
   useEffect(() => {
@@ -31,6 +31,7 @@ export function AuthModal() {
       setIsGoogleLoading(false)
       const targetPath = sanitizeTargetPath(authReturnUrl)
       if (typeof window !== 'undefined') {
+        clearCompanySignupContext()
         if (targetPath.startsWith('/read/')) {
           sessionStorage.setItem('hatchpen_signup_source', 'reader_gate')
           localStorage.setItem('hatchpen_signup_source', 'reader_gate')
@@ -55,13 +56,6 @@ export function AuthModal() {
       const checkOnboarding = async () => {
         try {
           const profile = await getUserOnboardingStatusServerFn({ data: user.id })
-          if (profile?.onboarding_completed) {
-            if (typeof window !== 'undefined') {
-              localStorage.setItem(`hatchpen_onboarding_completed_${user.id}`, 'true')
-            }
-            return
-          }
-
           const prefs = (profile?.preferences as Record<string, any>) || {}
           const signupSource =
             prefs.signup_source ||
@@ -69,6 +63,13 @@ export function AuthModal() {
               ? sessionStorage.getItem('hatchpen_signup_source') || localStorage.getItem('hatchpen_signup_source')
               : null) ||
             'standard'
+
+          if (profile?.onboarding_completed) {
+            if (typeof window !== 'undefined') {
+              localStorage.setItem(`hatchpen_onboarding_completed_${user.id}`, 'true')
+            }
+            return
+          }
 
           if (signupSource === 'standard') {
             const currentPath = typeof window !== 'undefined' ? window.location.pathname : '/'
@@ -129,6 +130,7 @@ export function AuthModal() {
 
     try {
       if (typeof window !== 'undefined') {
+        clearCompanySignupContext()
         sessionStorage.removeItem('hatchpen_just_logged_out')
         sessionStorage.setItem('hatchpen_just_signed_up_google', 'true')
         sessionStorage.setItem('hatchpen_oauth_in_flight', 'true')
@@ -297,63 +299,6 @@ export function AuthModal() {
               {isGoogleLoading ? 'Connecting to Google...' : 'Continue with Google'}
             </span>
           </button>
-
-          {/* Toggle for Email Sign In */}
-          <div className="relative py-2">
-            <div className="absolute inset-0 flex items-center">
-              <span className="w-full border-t border-[var(--border-subtle)]" />
-            </div>
-            <div className="relative flex justify-center text-[10px] uppercase font-mono tracking-wider">
-              <button
-                type="button"
-                onClick={() => setShowEmailForm(!showEmailForm)}
-                className="bg-[var(--bg-surface)] px-2 text-[var(--ink-muted)] hover:text-[var(--ink-primary)] transition-colors cursor-pointer"
-              >
-                {showEmailForm ? 'Hide email options' : 'or continue with email'}
-              </button>
-            </div>
-          </div>
-
-          {/* Collapsible Clerk Email Authentication Form */}
-          {showEmailForm && (
-            <div className="pt-1 animate-in fade-in duration-200">
-              <SignIn
-                routing="virtual"
-                fallbackRedirectUrl={sanitizeTargetPath(authReturnUrl)}
-                forceRedirectUrl={sanitizeTargetPath(authReturnUrl)}
-                signUpFallbackRedirectUrl={sanitizeTargetPath(authReturnUrl)}
-                signUpForceRedirectUrl={sanitizeTargetPath(authReturnUrl)}
-                appearance={{
-                  layout: {
-                    unsafe_disableDevelopmentModeWarnings: true,
-                  },
-                  elements: {
-                    header: 'hidden',
-                    headerTitle: 'hidden',
-                    headerSubtitle: 'hidden',
-                    footer: 'hidden',
-                    footerAction: '!text-xs !text-[var(--ink-secondary)] !mt-2 flex justify-center',
-                    footerActionText: '!text-xs !text-[var(--ink-secondary)]',
-                    footerActionLink: '!text-xs !text-[var(--ink-primary)] !font-semibold hover:!underline cursor-pointer',
-                    socialButtonsBlockButton: 'hidden',
-                    socialButtons: 'hidden',
-                    dividerRow: 'hidden',
-                    badge: 'hidden',
-                    rootBox: '!w-full !max-w-none !bg-transparent !shadow-none',
-                    cardBox: '!w-full !max-w-none !bg-transparent !shadow-none',
-                    card: '!w-full !max-w-none !bg-transparent !shadow-none !border-none !p-0',
-                    formButtonPrimary:
-                      '!bg-[var(--ink-primary)] !text-[var(--accent-contrast)] hover:!opacity-90 !text-xs !font-semibold !rounded-lg !py-2.5',
-                    formFieldInput:
-                      '!rounded-lg !border-[var(--border-strong)] !bg-[var(--bg-canvas)] !text-xs !text-[var(--ink-primary)]',
-                    formFieldLabel: '!text-xs !text-[var(--ink-secondary)] !font-medium',
-                    identityPreviewText: '!text-xs !text-[var(--ink-secondary)]',
-                    formResendCodeLink: '!text-xs !text-[var(--ink-primary)] hover:!underline',
-                  },
-                }}
-              />
-            </div>
-          )}
         </div>
 
         {/* Footer Note */}

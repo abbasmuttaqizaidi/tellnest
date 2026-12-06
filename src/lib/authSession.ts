@@ -101,6 +101,13 @@ export function clearClientSession(): void {
     sessionStorage.removeItem('hatchpen_auth_return_url')
     sessionStorage.removeItem('hatchpen_signup_source')
     localStorage.removeItem('hatchpen_signup_source')
+    sessionStorage.removeItem('hatchpen_company_signup_slug')
+    localStorage.removeItem('hatchpen_company_signup_slug')
+    sessionStorage.removeItem('hatchpen_company_signup_origin')
+    localStorage.removeItem('hatchpen_company_signup_origin')
+    sessionStorage.removeItem('hatchpen_company_signup_intent')
+    localStorage.removeItem('hatchpen_company_signup_intent')
+    document.cookie = 'hatchpen_studio_intent=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax'
     document.cookie = 'hatchpen_has_session=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax'
     document.cookie = '__client_uat=0; path=/; SameSite=Lax'
   } catch {}

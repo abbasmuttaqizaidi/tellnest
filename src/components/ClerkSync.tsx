@@ -4,6 +4,13 @@ import { useRouter } from '@tanstack/react-router'
 import { syncClerkUserServerFn, recordUserPresenceServerFn } from '../server/authors'
 import { useApp } from '../context/AppContext'
 import { markClientSessionActive, clearClientSession } from '../lib/authSession'
+import { clearClientAuthUserCache } from '../routes/__root'
+import {
+  getCompanySignupContext,
+  clearCompanySignupContext,
+  buildCompanySubUserPayload,
+} from '../lib/companyAuthContext'
+import { registerCompanySubUserServerFn } from '../server/companyAccess'
 
 /**
  * ClerkSync Component
@@ -123,6 +130,32 @@ export function ClerkSync() {
             signupSource,
           },
         })
+
+        // If user originally started signup from a Company Article Studio URL, bind their new account as sub_user
+        const companyCtx = getCompanySignupContext()
+        if (companyCtx.signupIntentToken) {
+          try {
+            const regRes = await registerCompanySubUserServerFn({
+              data: buildCompanySubUserPayload(
+                user,
+                companyCtx.signupIntentToken,
+                companyCtx.companySlug,
+                companyCtx.originPath
+              ),
+            })
+            clearCompanySignupContext()
+            if (regRes.registered) {
+              clearClientAuthUserCache()
+              if (typeof window !== 'undefined') {
+                window.dispatchEvent(new Event('hatchpen:company-subuser-updated'))
+              }
+              router.invalidate()
+            }
+          } catch (regErr) {
+            // Preserve token on transient network error so next mount retries cleanly
+            console.warn('[ClerkSync] Temporary error registering company sub-user:', regErr)
+          }
+        }
 
         if (synced) {
           if (synced.display_name) {

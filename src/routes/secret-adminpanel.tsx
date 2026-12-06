@@ -40,6 +40,11 @@ import {
   getAdminContestOverviewServerFn,
   saveAdminContestConfigServerFn,
 } from '../server/contests'
+import {
+  adminListCompanyAccessRequestsServerFn,
+  adminReviewCompanyAccessRequestServerFn,
+  type AdminCompanyAccessRequestRow,
+} from '../server/companyAccess'
 import { isLocalhostEnvironment } from '../components/InspectletTracker'
 import { Badge, Button, Modal } from '../design-system'
 import { UnisexAvatar } from '../components/UnisexAvatar'
@@ -93,6 +98,7 @@ import {
   Zap,
   Trophy,
   Flame,
+  Building2,
 } from 'lucide-react'
 
 import { generateMeta } from '../lib/seo'
@@ -153,9 +159,14 @@ function SecretAdminPanelPage() {
   const [loginError, setLoginError] = useState<string | null>(null)
 
   // Dashboard Navigation & Data State
-  const [activeAdminSection, setActiveAdminSection] = useState<'works' | 'users' | 'mailer' | 'inspectlet' | 'indexing' | 'contests'>('works')
+  const [activeAdminSection, setActiveAdminSection] = useState<'works' | 'users' | 'mailer' | 'inspectlet' | 'indexing' | 'contests' | 'company-requests'>('works')
   const [loading, setLoading] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
+
+  // Company Access Requests State
+  const [companyRequests, setCompanyRequests] = useState<AdminCompanyAccessRequestRow[]>([])
+  const [loadingCompanyRequests, setLoadingCompanyRequests] = useState(false)
+  const [reviewingCompanyReqId, setReviewingCompanyReqId] = useState<string | null>(null)
 
   // IndexNow & Real-Time Search Engine Indexing State
   const [indexNowStatus, setIndexNowStatus] = useState<{
@@ -687,15 +698,19 @@ function SecretAdminPanelPage() {
     else setLoading(true)
 
     try {
-      const [userData, , inspSettings] = await Promise.all([
+      const [userData, , inspSettings, companyReqsRes] = await Promise.all([
         getAdminUsersServerFn({ data: { adminToken: token } }),
         fetchWorks(token, 1),
         adminGetInspectletSettingsServerFn({ data: { adminToken: token } }).catch(() => null),
+        adminListCompanyAccessRequestsServerFn({ data: { adminToken: token } }).catch(() => null),
       ])
       setDashboardData(userData)
       if (inspSettings) {
         setInspectletSettings(inspSettings)
         setInspectletWidInput(inspSettings.wid || '')
+      }
+      if (companyReqsRes?.requests) {
+        setCompanyRequests(companyReqsRes.requests)
       }
     } catch (err: any) {
       console.error('[SecretAdminPanel] Error fetching registry data:', err)
@@ -712,6 +727,49 @@ function SecretAdminPanelPage() {
   }
 
   // IndexNow Real-Time SEO Automation Handlers
+  const loadCompanyAccessRequests = async (overrideToken?: string) => {
+    const activeTok = overrideToken || adminToken
+    if (!activeTok) return
+    setLoadingCompanyRequests(true)
+    try {
+      const res = await adminListCompanyAccessRequestsServerFn({
+        data: { adminToken: activeTok },
+      })
+      setCompanyRequests(res.requests || [])
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to load company access requests')
+    } finally {
+      setLoadingCompanyRequests(false)
+    }
+  }
+
+  const handleReviewCompanyAccessRequest = async (
+    requestId: string,
+    action: 'approve' | 'reject'
+  ) => {
+    if (!adminToken) return
+    setReviewingCompanyReqId(requestId)
+    try {
+      const res = await adminReviewCompanyAccessRequestServerFn({
+        data: { adminToken, requestId, action },
+      })
+      setCompanyRequests((prev) =>
+        prev.map((item) =>
+          item.id === requestId ? { ...item, ...res.request } : item
+        )
+      )
+      showToast(
+        action === 'approve'
+          ? `Approved company URL /company/${res.request.companySlug}`
+          : `Rejected request for ${res.request.companyName}`
+      )
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to update company access request')
+    } finally {
+      setReviewingCompanyReqId(null)
+    }
+  }
+
   const loadIndexNowStatus = async () => {
     if (!adminToken) return
     setIsLoadingIndexNow(true)
@@ -2202,7 +2260,7 @@ function SecretAdminPanelPage() {
         </div>
 
         {/* SECTION NAVIGATION TABS: WORKS DIRECTORY vs USER REGISTRY */}
-        <div className="flex items-center gap-2 mt-6 border-b border-[var(--border-subtle)]">
+        <div className="flex flex-wrap items-center gap-2 mt-6 border-b border-[var(--border-subtle)]">
           <button
             onClick={() => setActiveAdminSection('works')}
             className={`flex items-center gap-2 px-4 py-2.5 text-xs font-mono font-medium border-b-2 transition-all cursor-pointer ${
@@ -2299,6 +2357,26 @@ function SecretAdminPanelPage() {
             <span className="ml-1 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800 px-2 py-0.5 text-[10px] font-mono font-semibold">
               ₹2,000 Payout
             </span>
+          </button>
+
+          <button
+            onClick={() => {
+              setActiveAdminSection('company-requests')
+              void loadCompanyAccessRequests()
+            }}
+            className={`flex items-center gap-2 px-4 py-2.5 text-xs font-mono font-medium border-b-2 transition-all cursor-pointer ${
+              activeAdminSection === 'company-requests'
+                ? 'border-[var(--ink-primary)] text-[var(--ink-primary)] font-bold'
+                : 'border-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+            }`}
+          >
+            <Building2 className="h-4 w-4 text-[var(--accent)]" />
+            <span>Article Studio Requests</span>
+            {companyRequests.filter((r) => r.status === 'pending').length > 0 && (
+              <span className="ml-1 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800 px-2 py-0.5 text-[10px] font-mono font-semibold">
+                {companyRequests.filter((r) => r.status === 'pending').length} Pending
+              </span>
+            )}
           </button>
         </div>
       </section>
@@ -4645,7 +4723,7 @@ function SecretAdminPanelPage() {
             </div>
           </div>
         </section>
-      ) : (
+      ) : activeAdminSection === 'contests' ? (
         /* WRITING CONTESTS ADMINISTRATION SECTION */
         <section className="space-y-8">
           {/* BANNER */}
@@ -4947,6 +5025,132 @@ function SecretAdminPanelPage() {
                 </div>
               )}
             </div>
+          </div>
+        </section>
+      ) : (
+        /* COMPANY ACCESS REQUESTS SECTION */
+        <section className="space-y-6">
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <Building2 className="h-5 w-5 text-[var(--accent)]" />
+                <h2 className="font-serif text-lg sm:text-xl font-bold text-[var(--ink-primary)]">
+                  Article Studio Requests
+                </h2>
+                <span className="rounded-full bg-[var(--bg-subtle)] border border-[var(--border-subtle)] px-2.5 py-0.5 text-[10px] font-mono font-semibold text-[var(--ink-muted)]">
+                  {companyRequests.filter((r) => r.status === 'pending').length} Pending
+                </span>
+              </div>
+              <p className="text-xs text-[var(--ink-muted)]">
+                Approve or reject user requests submitted from HatchPen Settings. Approved studios generate a <code className="font-mono">/company/&lt;slug&gt;/sign_up</code> Article Studio link.
+              </p>
+            </div>
+
+            <button
+              onClick={() => void loadCompanyAccessRequests()}
+              disabled={loadingCompanyRequests}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-xs font-mono hover:opacity-80 cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loadingCompanyRequests ? 'animate-spin' : ''}`} />
+              <span>Refresh Requests</span>
+            </button>
+          </div>
+
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-x-auto">
+            {loadingCompanyRequests && companyRequests.length === 0 ? (
+              <div className="py-12 text-center text-xs font-mono text-[var(--ink-muted)]">
+                Loading Article Studio requests...
+              </div>
+            ) : companyRequests.length === 0 ? (
+              <div className="py-14 px-6 text-center space-y-2">
+                <Building2 className="h-8 w-8 text-[var(--ink-tertiary)] mx-auto" />
+                <p className="text-xs text-[var(--ink-muted)]">
+                  No users have requested an Article Studio from Settings yet.
+                </p>
+              </div>
+            ) : (
+              <table className="w-full text-left text-xs border-collapse">
+                <thead className="bg-[var(--bg-subtle)] border-b border-[var(--border-subtle)] font-mono text-[11px] text-[var(--ink-muted)]">
+                  <tr>
+                    <th className="py-3 px-4">HatchPen User</th>
+                    <th className="py-3 px-4">Studio / Company</th>
+                    <th className="py-3 px-4">Requested URL</th>
+                    <th className="py-3 px-4">Note</th>
+                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4">Requested</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-subtle)]">
+                  {companyRequests.map((req) => (
+                    <tr key={req.id} className="hover:bg-[var(--bg-subtle)]/40">
+                      <td className="py-3 px-4">
+                        <div className="flex items-center gap-2.5">
+                          <UnisexAvatar
+                            size="sm"
+                            avatarPath={req.userAvatarPath}
+                            seed={req.userUsername}
+                          />
+                          <div>
+                            <p className="font-medium text-[var(--ink-primary)]">
+                              {req.userDisplayName}
+                            </p>
+                            <p className="text-[11px] font-mono text-[var(--ink-muted)]">
+                              @{req.userUsername}
+                            </p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 font-medium">{req.companyName}</td>
+                      <td className="py-3 px-4 font-mono text-[11px]">{req.companySignupPath}</td>
+                      <td className="py-3 px-4 text-[var(--ink-muted)] max-w-[220px] truncate">
+                        {req.note || '—'}
+                      </td>
+                      <td className="py-3 px-4">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold uppercase ${
+                            req.status === 'approved'
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : req.status === 'rejected'
+                                ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                                : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                          }`}
+                        >
+                          {req.status}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 font-mono text-[11px] text-[var(--ink-muted)] whitespace-nowrap">
+                        {new Date(req.createdAt).toLocaleDateString()}
+                      </td>
+                      <td className="py-3 px-4 text-right space-x-2 whitespace-nowrap">
+                        {req.status !== 'approved' && (
+                          <button
+                            type="button"
+                            disabled={reviewingCompanyReqId === req.id}
+                            onClick={() => void handleReviewCompanyAccessRequest(req.id, 'approve')}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-mono text-[11px] font-semibold hover:bg-emerald-500/25 cursor-pointer disabled:opacity-50"
+                          >
+                            <CheckCircle2 className="h-3 w-3" />
+                            <span>Approve</span>
+                          </button>
+                        )}
+                        {req.status !== 'rejected' && (
+                          <button
+                            type="button"
+                            disabled={reviewingCompanyReqId === req.id}
+                            onClick={() => void handleReviewCompanyAccessRequest(req.id, 'reject')}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300 font-mono text-[11px] hover:bg-rose-500/20 cursor-pointer disabled:opacity-50"
+                          >
+                            <X className="h-3 w-3" />
+                            <span>Reject</span>
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </div>
         </section>
       )}

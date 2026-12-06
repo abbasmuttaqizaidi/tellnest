@@ -12,6 +12,11 @@ export interface ServerAuthState {
   isUsernameVerified?: boolean
   hasSelectedGenres?: boolean
   readerGateConverted?: boolean
+  subUserStudio?: {
+    companyName: string
+    companySlug: string
+    companyPath: string
+  } | null
 }
 
 /**
@@ -31,11 +36,13 @@ export const getAuthUserServerFn = createServerFn({ method: 'GET' }).handler(
       let isUsernameVerified = false
       let hasSelectedGenres = false
       let readerGateConverted = false
+      let subUserStudio: ServerAuthState['subUserStudio'] = null
 
       if (userId) {
         try {
           const { createAdminClient } = await import('../lib/supabase/server')
           const { getCachedProfileByClerkId } = await import('./authors')
+          const { executeGetMySubUserArticleStudio } = await import('./companyAccess')
           const admin = createAdminClient()
           const profile = await getCachedProfileByClerkId(admin, userId)
           const pPrefs = (profile?.preferences as Record<string, any>) || {}
@@ -47,6 +54,10 @@ export const getAuthUserServerFn = createServerFn({ method: 'GET' }).handler(
           isUsernameVerified = Boolean(profile?.is_username_verified ?? pPrefs.username_verified)
           hasSelectedGenres = Array.isArray(pPrefs.genres) && pPrefs.genres.length > 0
           readerGateConverted = Boolean(pPrefs.reader_gate_converted)
+          subUserStudio = await executeGetMySubUserArticleStudio({
+            clerkUserId: userId,
+            adminClient: admin,
+          })
         } catch {}
       }
 
@@ -60,6 +71,7 @@ export const getAuthUserServerFn = createServerFn({ method: 'GET' }).handler(
         isUsernameVerified,
         hasSelectedGenres,
         readerGateConverted,
+        hasSubUserStudio: Boolean(subUserStudio),
       })
       return {
         userId,
@@ -72,6 +84,7 @@ export const getAuthUserServerFn = createServerFn({ method: 'GET' }).handler(
         isUsernameVerified,
         hasSelectedGenres,
         readerGateConverted,
+        subUserStudio,
       }
     } catch (e: any) {
       console.error('[getAuthUserServerFn] Server Auth FAILED:', e?.message || e)
@@ -82,6 +95,7 @@ export const getAuthUserServerFn = createServerFn({ method: 'GET' }).handler(
         avatarUrl: null,
         displayName: null,
         username: null,
+        subUserStudio: null,
       }
     }
   }

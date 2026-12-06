@@ -42,18 +42,18 @@ describe('Standard Sign-Up & Sign-In Flow Invariants', () => {
     )
   })
 
-  it('ensures login.tsx provides both Google OAuth and Email SignIn components', () => {
+  it('ensures login.tsx uses Google OAuth-only sign in without email forms', () => {
     assert.ok(
-      loginTsx.includes('import { useSignIn, useSignUp, useUser, useClerk, SignIn } from \'@clerk/react\''),
-      'login.tsx must import SignIn component from Clerk'
+      loginTsx.includes("import { useSignIn, useSignUp, useUser, useClerk } from '@clerk/react'"),
+      'login.tsx must use Google OAuth hooks without SignIn email component'
     )
     assert.ok(
-      loginTsx.includes('setShowEmailForm(!showEmailForm)'),
-      'login.tsx must provide a toggle for email sign in options'
+      loginTsx.includes("strategy: 'oauth_google'"),
+      'login.tsx must support Continue with Google OAuth'
     )
     assert.ok(
-      loginTsx.includes('<SignIn'),
-      'login.tsx must render Clerk SignIn component for email authentication'
+      !loginTsx.includes('<SignIn') && !loginTsx.includes('continue with email'),
+      'login.tsx must not render email sign-in options'
     )
   })
 

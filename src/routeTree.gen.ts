@@ -38,6 +38,10 @@ import { Route as TagSlugRouteImport } from './routes/tag.$slug'
 import { Route as WorksWorkIdRouteImport } from './routes/works.$workId'
 import { Route as WriteIndexRouteImport } from './routes/write.index'
 import { Route as WriteNewRouteImport } from './routes/write.new'
+import { Route as CompanyCompanySlugIndexRouteImport } from './routes/company.$companySlug.index'
+import { Route as CompanyCompanySlugLoginRouteImport } from './routes/company.$companySlug.login'
+import { Route as CompanyCompanySlugSign_upRouteImport } from './routes/company.$companySlug.sign_up'
+import { Route as CompanyCompanySlugSignupRouteImport } from './routes/company.$companySlug.signup'
 import { Route as ReadWorkIdChapterIdRouteImport } from './routes/read.$workId.$chapterId'
 import { Route as WriteAnalyticsWorkIdRouteImport } from './routes/write.analytics.$workId'
 import { Route as WriteManageWorkIdRouteImport } from './routes/write.manage.$workId'
@@ -189,6 +193,28 @@ const WriteNewRoute = WriteNewRouteImport.update({
   path: '/write/new',
   getParentRoute: () => rootRouteImport,
 } as any)
+const CompanyCompanySlugIndexRoute = CompanyCompanySlugIndexRouteImport.update({
+  id: '/company/$companySlug/',
+  path: '/company/$companySlug/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CompanyCompanySlugLoginRoute = CompanyCompanySlugLoginRouteImport.update({
+  id: '/company/$companySlug/login',
+  path: '/company/$companySlug/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CompanyCompanySlugSign_upRoute =
+  CompanyCompanySlugSign_upRouteImport.update({
+    id: '/company/$companySlug/sign_up',
+    path: '/company/$companySlug/sign_up',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const CompanyCompanySlugSignupRoute =
+  CompanyCompanySlugSignupRouteImport.update({
+    id: '/company/$companySlug/signup',
+    path: '/company/$companySlug/signup',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ReadWorkIdChapterIdRoute = ReadWorkIdChapterIdRouteImport.update({
   id: '/read/$workId/$chapterId',
   path: '/read/$workId/$chapterId',
@@ -241,9 +267,13 @@ export interface FileRoutesByFullPath {
   '/works/$workId': typeof WorksWorkIdRoute
   '/write/new': typeof WriteNewRoute
   '/write/': typeof WriteIndexRoute
+  '/company/$companySlug/login': typeof CompanyCompanySlugLoginRoute
+  '/company/$companySlug/sign_up': typeof CompanyCompanySlugSign_upRoute
+  '/company/$companySlug/signup': typeof CompanyCompanySlugSignupRoute
   '/read/$workId/$chapterId': typeof ReadWorkIdChapterIdRoute
   '/write/analytics/$workId': typeof WriteAnalyticsWorkIdRoute
   '/write/manage/$workId': typeof WriteManageWorkIdRoute
+  '/company/$companySlug/': typeof CompanyCompanySlugIndexRoute
   '/write/editor/$workId/$chapterId': typeof WriteEditorWorkIdChapterIdRoute
 }
 export interface FileRoutesByTo {
@@ -276,9 +306,13 @@ export interface FileRoutesByTo {
   '/works/$workId': typeof WorksWorkIdRoute
   '/write/new': typeof WriteNewRoute
   '/write': typeof WriteIndexRoute
+  '/company/$companySlug/login': typeof CompanyCompanySlugLoginRoute
+  '/company/$companySlug/sign_up': typeof CompanyCompanySlugSign_upRoute
+  '/company/$companySlug/signup': typeof CompanyCompanySlugSignupRoute
   '/read/$workId/$chapterId': typeof ReadWorkIdChapterIdRoute
   '/write/analytics/$workId': typeof WriteAnalyticsWorkIdRoute
   '/write/manage/$workId': typeof WriteManageWorkIdRoute
+  '/company/$companySlug': typeof CompanyCompanySlugIndexRoute
   '/write/editor/$workId/$chapterId': typeof WriteEditorWorkIdChapterIdRoute
 }
 export interface FileRoutesById {
@@ -312,9 +346,13 @@ export interface FileRoutesById {
   '/works/$workId': typeof WorksWorkIdRoute
   '/write/new': typeof WriteNewRoute
   '/write/': typeof WriteIndexRoute
+  '/company/$companySlug/login': typeof CompanyCompanySlugLoginRoute
+  '/company/$companySlug/sign_up': typeof CompanyCompanySlugSign_upRoute
+  '/company/$companySlug/signup': typeof CompanyCompanySlugSignupRoute
   '/read/$workId/$chapterId': typeof ReadWorkIdChapterIdRoute
   '/write/analytics/$workId': typeof WriteAnalyticsWorkIdRoute
   '/write/manage/$workId': typeof WriteManageWorkIdRoute
+  '/company/$companySlug/': typeof CompanyCompanySlugIndexRoute
   '/write/editor/$workId/$chapterId': typeof WriteEditorWorkIdChapterIdRoute
 }
 export interface FileRouteTypes {
@@ -349,9 +387,13 @@ export interface FileRouteTypes {
     | '/works/$workId'
     | '/write/new'
     | '/write/'
+    | '/company/$companySlug/login'
+    | '/company/$companySlug/sign_up'
+    | '/company/$companySlug/signup'
     | '/read/$workId/$chapterId'
     | '/write/analytics/$workId'
     | '/write/manage/$workId'
+    | '/company/$companySlug/'
     | '/write/editor/$workId/$chapterId'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -384,9 +426,13 @@ export interface FileRouteTypes {
     | '/works/$workId'
     | '/write/new'
     | '/write'
+    | '/company/$companySlug/login'
+    | '/company/$companySlug/sign_up'
+    | '/company/$companySlug/signup'
     | '/read/$workId/$chapterId'
     | '/write/analytics/$workId'
     | '/write/manage/$workId'
+    | '/company/$companySlug'
     | '/write/editor/$workId/$chapterId'
   id:
     | '__root__'
@@ -419,9 +465,13 @@ export interface FileRouteTypes {
     | '/works/$workId'
     | '/write/new'
     | '/write/'
+    | '/company/$companySlug/login'
+    | '/company/$companySlug/sign_up'
+    | '/company/$companySlug/signup'
     | '/read/$workId/$chapterId'
     | '/write/analytics/$workId'
     | '/write/manage/$workId'
+    | '/company/$companySlug/'
     | '/write/editor/$workId/$chapterId'
   fileRoutesById: FileRoutesById
 }
@@ -455,9 +505,13 @@ export interface RootRouteChildren {
   WorksWorkIdRoute: typeof WorksWorkIdRoute
   WriteNewRoute: typeof WriteNewRoute
   WriteIndexRoute: typeof WriteIndexRoute
+  CompanyCompanySlugLoginRoute: typeof CompanyCompanySlugLoginRoute
+  CompanyCompanySlugSign_upRoute: typeof CompanyCompanySlugSign_upRoute
+  CompanyCompanySlugSignupRoute: typeof CompanyCompanySlugSignupRoute
   ReadWorkIdChapterIdRoute: typeof ReadWorkIdChapterIdRoute
   WriteAnalyticsWorkIdRoute: typeof WriteAnalyticsWorkIdRoute
   WriteManageWorkIdRoute: typeof WriteManageWorkIdRoute
+  CompanyCompanySlugIndexRoute: typeof CompanyCompanySlugIndexRoute
   WriteEditorWorkIdChapterIdRoute: typeof WriteEditorWorkIdChapterIdRoute
 }
 
@@ -666,6 +720,34 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WriteNewRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/company/$companySlug/': {
+      id: '/company/$companySlug/'
+      path: '/company/$companySlug'
+      fullPath: '/company/$companySlug/'
+      preLoaderRoute: typeof CompanyCompanySlugIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/company/$companySlug/login': {
+      id: '/company/$companySlug/login'
+      path: '/company/$companySlug/login'
+      fullPath: '/company/$companySlug/login'
+      preLoaderRoute: typeof CompanyCompanySlugLoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/company/$companySlug/sign_up': {
+      id: '/company/$companySlug/sign_up'
+      path: '/company/$companySlug/sign_up'
+      fullPath: '/company/$companySlug/sign_up'
+      preLoaderRoute: typeof CompanyCompanySlugSign_upRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/company/$companySlug/signup': {
+      id: '/company/$companySlug/signup'
+      path: '/company/$companySlug/signup'
+      fullPath: '/company/$companySlug/signup'
+      preLoaderRoute: typeof CompanyCompanySlugSignupRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/read/$workId/$chapterId': {
       id: '/read/$workId/$chapterId'
       path: '/read/$workId/$chapterId'
@@ -727,9 +809,13 @@ const rootRouteChildren: RootRouteChildren = {
   WorksWorkIdRoute: WorksWorkIdRoute,
   WriteNewRoute: WriteNewRoute,
   WriteIndexRoute: WriteIndexRoute,
+  CompanyCompanySlugLoginRoute: CompanyCompanySlugLoginRoute,
+  CompanyCompanySlugSign_upRoute: CompanyCompanySlugSign_upRoute,
+  CompanyCompanySlugSignupRoute: CompanyCompanySlugSignupRoute,
   ReadWorkIdChapterIdRoute: ReadWorkIdChapterIdRoute,
   WriteAnalyticsWorkIdRoute: WriteAnalyticsWorkIdRoute,
   WriteManageWorkIdRoute: WriteManageWorkIdRoute,
+  CompanyCompanySlugIndexRoute: CompanyCompanySlugIndexRoute,
   WriteEditorWorkIdChapterIdRoute: WriteEditorWorkIdChapterIdRoute,
 }
 export const routeTree = rootRouteImport
