@@ -7,6 +7,11 @@ import { generateMeta } from '../lib/seo'
 import { markClientSessionActive } from '../lib/authSession'
 import { clearCompanySignupContext } from '../lib/companyAuthContext'
 import { getUserOnboardingStatusServerFn } from '../server/authors'
+import {
+  getFunnelAttribution,
+  saveFunnelAttribution,
+  setPendingAuthMethod,
+} from '../lib/analytics/funnelAttribution'
 
 interface LoginSearch {
   redirect_url?: string
@@ -131,6 +136,13 @@ export default function LoginPage() {
       isFormSubmittedRef.current = true
       if (typeof window !== 'undefined') {
         clearCompanySignupContext()
+        setPendingAuthMethod('google')
+        if (!getFunnelAttribution()) {
+          saveFunnelAttribution({
+            targetPath,
+            signupSource: targetPath.startsWith('/read/') ? 'reader_gate' : 'login_page',
+          })
+        }
         sessionStorage.removeItem('hatchpen_just_logged_out')
         sessionStorage.setItem('hatchpen_just_signed_up_google', 'true')
         sessionStorage.setItem('hatchpen_oauth_in_flight', 'true')

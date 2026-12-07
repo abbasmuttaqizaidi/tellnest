@@ -148,9 +148,9 @@ export async function syncClerkUserToProfile(params: {
         .eq('id', existing.id)
         .select('id, clerk_user_id, username, display_name, avatar_path, bio, is_public, account_status, onboarding_completed')
         .single()
-      return updated || existing
+      return { ...(updated || existing), isNewUser: false }
     }
-    return existing
+    return { ...existing, isNewUser: false }
   }
 
   // 2. Initial insert for new user
@@ -223,7 +223,7 @@ export async function syncClerkUserToProfile(params: {
     console.error('[syncClerkUserToProfile] Error syncing Clerk user:', error.message)
     throw new Error(error.message)
   }
-  return data
+  return data ? { ...data, isNewUser: true } : data
 }
 
 /**

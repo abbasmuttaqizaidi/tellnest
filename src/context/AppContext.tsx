@@ -41,6 +41,12 @@ import { parseStoryPdfServerFn, type ParseStoryPdfResult } from '../server/story
 import { supabase } from '../lib/supabase/client'
 import { useUser } from '@clerk/react'
 import type { ServerAuthState } from '../server/auth'
+import {
+  buildStoryAnalyticsParams,
+  normalizeContentType,
+  trackAnalyticsEvent,
+} from '../lib/googleAnalytics'
+import { saveFunnelAttribution } from '../lib/analytics/funnelAttribution'
 
 export interface ReaderSettings {
   fontSize: 'sm' | 'base' | 'lg' | 'xl'
@@ -1204,8 +1210,23 @@ export function AppProvider({ children, initialAuthUser }: AppProviderProps) {
   }
 
   const toggleSaveWork = (workId: string) => {
+    const targetWork = getWorkById(workId)
+
     // 1. Strict Requirement: If user is not signed in, show Sign In / Sign Up modal immediately
     if (!isSignedIn || !user) {
+      if (targetWork) {
+        saveFunnelAttribution({
+          storyId: targetWork.id,
+          storyTitle: targetWork.title,
+          storySlug: getWorkSlug(targetWork),
+          genre: targetWork.genre,
+          contentType: normalizeContentType(targetWork.category, targetWork.categorySlug),
+          language: targetWork.language,
+          authorId: targetWork.author?.id,
+          targetPath: typeof window !== 'undefined' ? window.location.pathname : undefined,
+          signupSource: 'bookmark',
+        })
+      }
       openAuthModal()
       showToast('Please sign in to bookmark stories to your library')
       return
@@ -1233,6 +1254,14 @@ export function AppProvider({ children, initialAuthUser }: AppProviderProps) {
       .then((res) => {
         if (res && Array.isArray(res.bookmarkIds)) {
           setSavedWorkIds(res.bookmarkIds)
+        }
+        if (res?.success && res?.isSaved === true) {
+          const workForAnalytics = targetWork || getWorkById(workId) || { id: workId }
+          trackAnalyticsEvent(
+            'story_bookmark',
+            buildStoryAnalyticsParams(workForAnalytics, true),
+            { dedupeKey: `story_bookmark:${workId}`, dedupeWindowMs: 1000 }
+          )
         }
       })
       .catch((err) => {

@@ -158,6 +158,9 @@ export function ClerkSync() {
         }
 
         if (synced) {
+          if ((synced as any).isNewUser && typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('hatchpen:user-registered', { detail: { userId: user.id } }))
+          }
           if (synced.display_name) {
             setUserDisplayName(synced.display_name)
           }

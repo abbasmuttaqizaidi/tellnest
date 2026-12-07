@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useNavigate, notFound } from '@tanstack/react-router'
-import React, { useState, useMemo, useEffect } from 'react'
+import React, { useState, useMemo, useEffect, useRef } from 'react'
 import { motion, AnimatePresence } from 'motion/react'
 import { useUser, useClerk } from '@clerk/react'
 import { useApp } from '../context/AppContext'
@@ -52,6 +52,7 @@ import defaultBookCover from '../assets/default-book-cover.webp'
 import { FormattedSynopsis } from '../components/FormattedSynopsis'
 import { WorkDetailsSkeleton } from '../components/WorkDetailsSkeleton'
 import { getCleanChapterSnippet } from '../lib/lore/loreParser'
+import { buildStoryAnalyticsParams, trackAnalyticsEvent } from '../lib/googleAnalytics'
 
 const clientStoryCache = new Map<string, { work: any; loreBible?: any; timestamp: number }>()
 const CLIENT_STORY_CACHE_TTL_MS = 120_000 // 2 minutes in-memory client cache
@@ -399,6 +400,21 @@ function WorkDetailPage() {
   const saved = work ? isWorkSaved(work.id) : false
   const { user, isLoaded: isUserLoaded } = useUser()
 
+  const trackedStoryViewWorkIdRef = useRef<string | null>(null)
+
+  // Track GA4 story_view once per story details page load (ignoring re-renders, auth flips, or canonical URL replace)
+  useEffect(() => {
+    if (!work?.id || !isUserLoaded) return
+    if (trackedStoryViewWorkIdRef.current === work.id) return
+    trackedStoryViewWorkIdRef.current = work.id
+
+    trackAnalyticsEvent(
+      'story_view',
+      buildStoryAnalyticsParams(work, Boolean(user?.id)),
+      { dedupeKey: `story_view:${work.id}`, dedupeWindowMs: 2500 }
+    )
+  }, [work?.id, isUserLoaded, user?.id])
+
   // Track unique story impression strictly in live DB on landing (independent of chapter reads)
   useEffect(() => {
     if (!work) return
@@ -670,9 +686,11 @@ function WorkDetailPage() {
   // Toggle Save Work
   const handleToggleSave = () => {
     if (!work?.id) return
-    const currentlySaved = isSavedWork(work.id)
+    const currentlySaved = isWorkSaved(work.id)
     toggleSaveWork(work.id)
-    setWorkSaveCount((prev) => Math.max(0, currentlySaved ? prev - 1 : prev + 1))
+    if (user) {
+      setWorkSaveCount((prev) => Math.max(0, currentlySaved ? prev - 1 : prev + 1))
+    }
   }
 
   // Smooth scroll to comments section (Instagram comment shortcut)

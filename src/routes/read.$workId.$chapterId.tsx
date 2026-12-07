@@ -55,6 +55,20 @@ import { StoryCodexReaderModal } from '../components/StoryCodexReaderModal'
 import type { StoryLoreEntity } from '../lib/lore/loreParser'
 import { getClientLoreBibleCache, setClientLoreBibleCache } from '../lib/lore/loreClientCache'
 import { getStoryLoreBibleServerFn } from '../server/writer'
+import {
+  buildChapterAnalyticsParams,
+  normalizeContentType,
+  trackAnalyticsEvent,
+} from '../lib/googleAnalytics'
+import { useChapterReadingAnalytics } from '../lib/analytics/chapterReadingTracker'
+import {
+  clearFunnelAttribution,
+  getFunnelAttribution,
+  hasTrackedPostSignupResume,
+  markPostSignupResumeTracked,
+  matchesIntendedChapter,
+  saveFunnelAttribution,
+} from '../lib/analytics/funnelAttribution'
 
 export const Route = createFileRoute('/read/$workId/$chapterId')({
   staleTime: 0,
@@ -660,13 +674,21 @@ function ReaderPage() {
   const totalChapters = work?.chapters?.length || 0
   const isFirstChapter = currentChapterIndex === 0
   const isSingleChapterStory = totalChapters === 1
+  const isFreeChapter = Boolean(isFirstChapter && !isSingleChapterStory)
   const isCompulsoryAuth = Boolean(isUserLoaded && !isSignedIn && (isSingleChapterStory || !isFirstChapter))
   const hasPromptedChapter1Ref = useRef(false)
+  const trackedSignupPromptKeyRef = useRef<string | null>(null)
+  const clickedNextChapterKeyRef = useRef<string | null>(null)
 
   // Reset chapter 1 prompt lock if navigating to a different story
   useEffect(() => {
     hasPromptedChapter1Ref.current = false
   }, [work?.id])
+
+  // Reset next chapter click deduplication when chapter changes
+  useEffect(() => {
+    clickedNextChapterKeyRef.current = null
+  }, [chapter?.id])
 
   // Real-time inter-tab sync with Writer Studio:
   // When an author edits prose in editor tab and clicks Save, immediately re-run route loader
@@ -740,6 +762,21 @@ function ReaderPage() {
       // Chapter 1 of multi-chapter story: Show once on page load; user can dismiss to read Chapter 1 for free
       if (!hasPromptedChapter1Ref.current) {
         hasPromptedChapter1Ref.current = true
+        saveFunnelAttribution({
+          storyId: work.id,
+          storyTitle: work.title,
+          storySlug: getWorkSlug(work),
+          genre: work.genre,
+          contentType: normalizeContentType(work.category, work.categorySlug),
+          language: work.language,
+          authorId: work.author?.id,
+          chapterId: chapter.id,
+          chapterNumber: chapterNum,
+          chapterTitle: chapter.title,
+          isFreeChapter: true,
+          targetPath: currentPath || `/read/${getWorkSlug(work)}/${chapter.id}`,
+          signupSource: 'reader_gate_optional',
+        })
         openAuthModal(currentPath, {
           canClose: true,
           title: 'Sign In to Hatchpen',
@@ -755,6 +792,48 @@ function ReaderPage() {
       })
     }
   }, [isUserLoaded, isSignedIn, work?.id, chapter?.id, isFirstChapter, isSingleChapterStory, openAuthModal])
+
+  // Track mandatory signup_prompt_view & persist funnel attribution for OAuth redirects
+  useEffect(() => {
+    if (!isUserLoaded || isSignedIn || !work || !chapter || !isCompulsoryAuth) return
+    const promptKey = `${work.id}:${chapter.id}`
+    if (trackedSignupPromptKeyRef.current === promptKey) return
+    trackedSignupPromptKeyRef.current = promptKey
+
+    const workSlug = getWorkSlug(work)
+    const currentPath =
+      typeof window !== 'undefined' ? window.location.pathname : `/read/${workSlug}/${chapter.id}`
+
+    saveFunnelAttribution({
+      storyId: work.id,
+      storyTitle: work.title,
+      storySlug: workSlug,
+      genre: work.genre,
+      contentType: normalizeContentType(work.category, work.categorySlug),
+      language: work.language,
+      authorId: work.author?.id,
+      chapterId: chapter.id,
+      chapterNumber: chapterNum,
+      chapterTitle: chapter.title,
+      isFreeChapter: false,
+      targetPath: currentPath,
+      signupSource: 'reader_gate',
+    })
+
+    const chParams = buildChapterAnalyticsParams(work, chapter, {
+      chapterNumber: chapterNum,
+      isLoggedIn: false,
+      isFreeChapter: false,
+    })
+    trackAnalyticsEvent(
+      'signup_prompt_view',
+      {
+        ...chParams,
+        signup_source: 'reader_gate',
+      },
+      { dedupeKey: `signup_prompt_view:${promptKey}`, dedupeWindowMs: 2500 }
+    )
+  }, [isUserLoaded, isSignedIn, work?.id, chapter?.id, isCompulsoryAuth, chapterNum])
 
   // Reset banner state and scroll to top when navigating to another chapter
   useEffect(() => {
@@ -785,6 +864,7 @@ function ReaderPage() {
   // PARAGRAPH-BASED READING PROGRESS SYSTEM (3-Second Visibility & Recovery)
   // =========================================================================
   const articleRef = useRef<HTMLElement | null>(null)
+  const chapterEndSentinelRef = useRef<HTMLSpanElement | null>(null)
 
   // 1. Deterministic Whole-Story Paragraph Map
   const storyMap = useMemo(() => {
@@ -816,6 +896,82 @@ function ReaderPage() {
 
   // 4. Three-Second Visibility Eligibility Observer
   useParagraphVisibility(currentChapterParagraphs, articleRef)
+
+  // 4b. GA4 Chapter Engagement, Milestone Progress, Completion & Post-Signup Resume Tracking
+  const chapterWordCount = useMemo(() => {
+    if (!chapter) return 0
+    return (
+      Number(chapter.wordCount ?? (chapter as any).word_count ?? 0) ||
+      (chapter.content ? chapter.content.trim().split(/\s+/).filter(Boolean).length : 0)
+    )
+  }, [chapter?.id, chapter?.wordCount, (chapter as any)?.word_count, chapter?.content])
+
+  const isDraftBlocked = Boolean(work && chapter && chapter.status === 'draft' && !isOwnWork(work.id))
+  const chapterAnalyticsEnabled = Boolean(
+    work?.id &&
+      chapter?.id &&
+      isUserLoaded &&
+      !isCompulsoryAuth &&
+      !isDraftBlocked &&
+      currentChapterParagraphs.length > 0
+  )
+
+  const tryTrackPostSignupResume = () => {
+    if (!isSignedIn || !user?.id || !work || !chapter || isCompulsoryAuth || isAuthModalOpen) return
+    const attr = getFunnelAttribution()
+    const workSlug = getWorkSlug(work)
+    if (
+      attr &&
+      attr.awaitingPostSignupResume &&
+      matchesIntendedChapter(attr, work.id, chapter.id, workSlug) &&
+      !hasTrackedPostSignupResume(user.id, chapter.id)
+    ) {
+      markPostSignupResumeTracked(user.id, chapter.id)
+      const chParams = buildChapterAnalyticsParams(work, chapter, {
+        chapterNumber: chapterNum,
+        isLoggedIn: true,
+        isFreeChapter,
+      })
+      trackAnalyticsEvent(
+        'post_signup_reading_resume',
+        {
+          ...chParams,
+          signup_source: attr.signupSource,
+          ...(attr.signupMethod ? { method: attr.signupMethod } : {}),
+        },
+        {
+          dedupeKey: `post_signup_reading_resume:${user.id}:${chapter.id}`,
+          dedupeWindowMs: 60_000,
+        }
+      )
+      clearFunnelAttribution()
+    }
+  }
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !chapterAnalyticsEnabled) return
+    const handleResumeReady = () => {
+      tryTrackPostSignupResume()
+    }
+    window.addEventListener('hatchpen:post-signup-resume-ready', handleResumeReady)
+    return () => {
+      window.removeEventListener('hatchpen:post-signup-resume-ready', handleResumeReady)
+    }
+  }, [chapterAnalyticsEnabled, isSignedIn, user?.id, work?.id, chapter?.id, isAuthModalOpen])
+
+  const chapterAnalytics = useChapterReadingAnalytics({
+    articleRef,
+    endSentinelRef: chapterEndSentinelRef,
+    work,
+    chapter,
+    chapterNumber: chapterNum,
+    wordCount: chapterWordCount,
+    isLoggedIn: Boolean(isSignedIn && user?.id),
+    isFreeChapter,
+    enabled: chapterAnalyticsEnabled,
+    isBlockedByModal: isAuthModalOpen,
+    onContentVisibleStart: tryTrackPostSignupResume,
+  })
 
   // 5. Atomic Save Dispatcher: Flushes pending eligible batch to server
   const flushPendingSave = async () => {
@@ -1612,6 +1768,14 @@ function ReaderPage() {
               )
             })
           )}
+          {!isCompulsoryAuth && currentChapterParagraphs.length > 0 && (
+            <span
+              ref={chapterEndSentinelRef}
+              data-chapter-end-sentinel="true"
+              aria-hidden="true"
+              className="block h-px w-full pointer-events-none"
+            />
+          )}
         </article>
 
         {/* End of Chapter Ornament */}
@@ -1639,6 +1803,27 @@ function ReaderPage() {
               to="/read/$workId/$chapterId"
               params={{ workId: canonicalSlug, chapterId: nextChapter.id }}
               rel="next"
+              onClick={() => {
+                if (!work || !chapter) return
+                const clickKey = `${work.id}:${chapter.id}:${nextChapter.id}`
+                if (clickedNextChapterKeyRef.current === clickKey) return
+                clickedNextChapterKeyRef.current = clickKey
+                const snap = chapterAnalytics.getSnapshot()
+                const chParams = buildChapterAnalyticsParams(work, chapter, {
+                  chapterNumber: chapterNum,
+                  isLoggedIn: Boolean(isSignedIn && user?.id),
+                  isFreeChapter,
+                })
+                trackAnalyticsEvent(
+                  'next_chapter_click',
+                  {
+                    ...chParams,
+                    ...(snap ? { reading_time_seconds: snap.activeReadingSeconds } : {}),
+                    ...(snap ? { reading_progress_percent: snap.maxScrollPercent } : {}),
+                  },
+                  { dedupeKey: `next_chapter_click:${clickKey}`, dedupeWindowMs: 2500 }
+                )
+              }}
               className="order-1 sm:order-2 group flex flex-col items-start sm:items-end sm:text-right p-4 rounded-lg border border-[var(--ink-primary)] sm:border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 sm:bg-[var(--bg-surface)] hover:border-[var(--ink-primary)] transition-all no-underline text-inherit shadow-2xs hover:shadow-xs"
               aria-label={`Advance to Next Chapter: ${nextChapter.number}. ${nextChapter.title}`}
             >

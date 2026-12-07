@@ -3,6 +3,7 @@ import { useSignIn, useSignUp, useClerk, useUser } from '@clerk/react'
 import { X, Loader2 } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 import { markClientSessionActive } from '../lib/authSession'
+import { saveFunnelAttribution, setPendingAuthMethod } from '../lib/analytics/funnelAttribution'
 
 export function PublicWriteModal() {
   const { isPublicWriteModalOpen, closePublicWriteModal } = useApp()
@@ -42,6 +43,11 @@ export function PublicWriteModal() {
 
     try {
       if (typeof window !== 'undefined') {
+        setPendingAuthMethod('google')
+        saveFunnelAttribution({
+          targetPath: '/write',
+          signupSource: 'writer_cta',
+        })
         sessionStorage.removeItem('hatchpen_just_logged_out')
         sessionStorage.setItem('hatchpen_just_signed_up_google', 'true')
         sessionStorage.setItem('hatchpen_oauth_in_flight', 'true')

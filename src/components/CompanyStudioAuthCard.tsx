@@ -5,6 +5,7 @@ import { Building2, Loader2, Lock, RefreshCw, ArrowLeft } from 'lucide-react'
 import { HatchpenLogo } from './HatchpenLogo'
 import { markClientSessionActive } from '../lib/authSession'
 import { setCompanySignupContext } from '../lib/companyAuthContext'
+import { saveFunnelAttribution, setPendingAuthMethod } from '../lib/analytics/funnelAttribution'
 import {
   getPublicCompanyStudioPreviewServerFn,
   normalizeCompanySlug,
@@ -68,6 +69,11 @@ export function CompanyStudioAuthCard({ rawSlug, originPath }: CompanyStudioAuth
 
     try {
       if (typeof window !== 'undefined') {
+        setPendingAuthMethod('google')
+        saveFunnelAttribution({
+          targetPath: `/company/${normalizedSlug}`,
+          signupSource: 'company_studio',
+        })
         sessionStorage.removeItem('hatchpen_just_logged_out')
         sessionStorage.setItem('hatchpen_just_signed_up_google', 'true')
         sessionStorage.setItem('hatchpen_oauth_in_flight', 'true')

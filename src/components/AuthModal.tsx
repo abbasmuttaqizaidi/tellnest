@@ -8,6 +8,11 @@ import { markClientSessionActive } from '../lib/authSession'
 import { useScrollLock } from '../lib/scrollLock'
 import { getUserOnboardingStatusServerFn } from '../server/authors'
 import { clearCompanySignupContext } from '../lib/companyAuthContext'
+import {
+  getFunnelAttribution,
+  saveFunnelAttribution,
+  setPendingAuthMethod,
+} from '../lib/analytics/funnelAttribution'
 
 export function AuthModal() {
   const router = useRouter()
@@ -104,7 +109,7 @@ export function AuthModal() {
   if (!isAuthModalOpen) return null
 
   const sanitizeTargetPath = (url?: string | null): string => {
-    if (!url) return '/'
+    if (!url || typeof url !== 'string') return '/'
     const trimmed = url.trim()
     if (
       !trimmed ||
@@ -131,6 +136,18 @@ export function AuthModal() {
     try {
       if (typeof window !== 'undefined') {
         clearCompanySignupContext()
+        setPendingAuthMethod('google')
+        const existingAttr = getFunnelAttribution()
+        if (!existingAttr) {
+          saveFunnelAttribution({
+            targetPath,
+            signupSource: targetPath.startsWith('/read/')
+              ? authModalCanClose
+                ? 'reader_gate_optional'
+                : 'reader_gate'
+              : 'auth_modal',
+          })
+        }
         sessionStorage.removeItem('hatchpen_just_logged_out')
         sessionStorage.setItem('hatchpen_just_signed_up_google', 'true')
         sessionStorage.setItem('hatchpen_oauth_in_flight', 'true')
