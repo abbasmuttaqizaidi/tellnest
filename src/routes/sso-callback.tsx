@@ -152,32 +152,131 @@ export default function SSOCallbackPage() {
     }
   }, [isLoaded, isSignedIn, user, router])
 
-  // 5. Safe stall/error handling: Never abort an in-flight mobile OAuth exchange at 8s to "/".
-  // Only expose a retry UI if Clerk finished loading without signing in (e.g. cancelled/expired)
-  // or if Clerk JS failed to load after 25s.
+  // 5. Deterministic OAuth/CAPTCHA callback lifecycle observer & watchdog:
+  // @clerk/react's <AuthenticateWithRedirectCallback /> invokes clerk.handleRedirectCallback(...).catch(() => {}),
+  // which silently discards errors. Meanwhile on production, new Google sign-ups trigger signUp.create({ transfer: true })
+  // + Clerk smart Turnstile CAPTCHA verification, which legitimately takes > 6s on mobile.
+  // Once clerk.loaded is true, immediately inspect Clerk client error state and join ClerkJS's deduplicated
+  // handleRedirectCallback (#eX) promise so any rejection fails fast with a real reason while active Turnstile runs unimpeded.
+  const callbackObservedRef = useRef(false)
+
   useEffect(() => {
     if (isSignedIn) return
 
+    const isClerkCaptchaActive = (): boolean => {
+      if (typeof document === 'undefined') return false
+      if (document.querySelector('#cl-modal-captcha-wrapper')) return true
+      const inlineCaptcha = document.getElementById('clerk-captcha')
+      if (inlineCaptcha?.dataset.clInteractive === 'true') return true
+      return Boolean(document.querySelector('iframe[src*="challenges.cloudflare.com/turnstile"]'))
+    }
+
+    const getClerkCallbackError = (): string | null => {
+      const clerkAny = clerk as any
+      const signUpErr = clerkAny?.client?.signUp?.verifications?.externalAccount?.error
+      if (signUpErr?.longMessage || signUpErr?.message) {
+        return signUpErr.longMessage || signUpErr.message
+      }
+      const firstFactorStatus = clerkAny?.client?.signIn?.firstFactorVerification?.status
+      const signInErr = clerkAny?.client?.signIn?.firstFactorVerification?.error
+      if (
+        (firstFactorStatus === 'failed' || firstFactorStatus === 'expired') &&
+        (signInErr?.longMessage || signInErr?.message)
+      ) {
+        return signInErr.longMessage || signInErr.message
+      }
+      return null
+    }
+
+    const failCallback = (message: string) => {
+      if (hasRedirectedRef.current) return
+      clearOAuthInFlight()
+      setCallbackStalled(true)
+      setStatusText(message)
+    }
+
     if (isLoaded && clerk?.loaded) {
-      const postLoadTimer = setTimeout(() => {
-        if (!hasRedirectedRef.current && !isSignedIn) {
-          clearOAuthInFlight()
-          setCallbackStalled(true)
-          setStatusText('We could not finish signing you in. Please try again.')
-        }
-      }, 6000)
-      return () => clearTimeout(postLoadTimer)
+      let cancelled = false
+      let captchaExtensions = 0
+      let watchdogTimer: ReturnType<typeof setTimeout> | null = null
+
+      // 1) Fail immediately if Clerk client already holds a terminal OAuth verification error
+      const immediateError = getClerkCallbackError()
+      if (immediateError) {
+        failCallback(immediateError)
+        return
+      }
+
+      const clerkAny = clerk as any
+      const hasSession = Boolean(clerkAny?.session || clerkAny?.user)
+      const firstFactorStatus = clerkAny?.client?.signIn?.firstFactorVerification?.status
+      const signUpStatus = clerkAny?.client?.signUp?.status
+
+      if (isClerkCaptchaActive() || firstFactorStatus === 'transferable' || signUpStatus === 'missing_requirements') {
+        setStatusText('Completing security check and setting up your account...')
+      }
+
+      // 2) Immediately attach once to ClerkJS's in-flight handleRedirectCallback promise (#eX) without duplicating it
+      if (
+        !callbackObservedRef.current &&
+        !hasSession &&
+        hadOAuthParamsOnMountRef.current &&
+        typeof window !== 'undefined' &&
+        window.location.pathname === '/sso-callback' &&
+        signUpStatus !== 'missing_requirements' &&
+        typeof clerkAny?.clerkjs?.handleRedirectCallback === 'function'
+      ) {
+        callbackObservedRef.current = true
+        Promise.resolve(
+          clerkAny.clerkjs.handleRedirectCallback({
+            signInForceRedirectUrl: '/',
+            signUpFallbackRedirectUrl: getTargetDestination(),
+            continueSignUpUrl: '/login',
+            signInUrl: '/login',
+            signUpUrl: '/login',
+          })
+        ).catch((err: any) => {
+          if (hasRedirectedRef.current) return
+          const msg =
+            err?.errors?.[0]?.longMessage ||
+            err?.errors?.[0]?.message ||
+            err?.message ||
+            getClerkCallbackError()
+          if (msg) {
+            failCallback(msg)
+          }
+        })
+      }
+
+      // 3) Safety watchdog only if a network call or Turnstile challenge hangs indefinitely
+      const scheduleWatchdog = (delayMs: number) => {
+        watchdogTimer = setTimeout(() => {
+          if (cancelled || hasRedirectedRef.current || isSignedIn) return
+          if (isClerkCaptchaActive() && captchaExtensions < 2) {
+            captchaExtensions += 1
+            setStatusText('Waiting for security verification to finish...')
+            scheduleWatchdog(15000)
+            return
+          }
+          failCallback(getClerkCallbackError() || 'We could not finish signing you in. Please try again.')
+        }, delayMs)
+      }
+
+      scheduleWatchdog(20000)
+
+      return () => {
+        cancelled = true
+        if (watchdogTimer) clearTimeout(watchdogTimer)
+      }
     }
 
     const hardNetworkTimer = setTimeout(() => {
       if (!hasRedirectedRef.current && !isSignedIn) {
-        clearOAuthInFlight()
-        setCallbackStalled(true)
-        setStatusText('Sign-in is taking longer than expected on this connection.')
+        failCallback('Sign-in is taking longer than expected on this connection.')
       }
     }, 25000)
     return () => clearTimeout(hardNetworkTimer)
-  }, [isLoaded, clerk?.loaded, isSignedIn])
+  }, [isLoaded, clerk, clerk?.loaded, isSignedIn])
 
   return (
     <div className="fixed inset-0 z-50 bg-[var(--bg-canvas)] flex flex-col items-center justify-center px-6 selection:bg-transparent">
@@ -230,6 +329,7 @@ export default function SSOCallbackPage() {
             </span>
           </div>
         )}
+        <div id="clerk-captcha" className="w-full flex justify-center" />
       </div>
 
       {/* Headless Clerk Token Processing */}

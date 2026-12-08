@@ -1,12 +1,13 @@
 'use client'
 
-import { useEffect } from 'react'
-import { useRouterState } from '@tanstack/react-router'
+import { useEffect, useRef, useState } from 'react'
+import { useRouter, useRouterState } from '@tanstack/react-router'
 import { GoogleOneTap, useClerk, useUser } from '@clerk/react'
 import { useApp } from '../context/AppContext'
 import {
   hasActiveClientSession,
   isOAuthInFlightActive,
+  markClientSessionActive,
 } from '../lib/authSession'
 import { clearCompanySignupContext } from '../lib/companyAuthContext'
 import {
@@ -19,8 +20,11 @@ import {
   resolveOneTapRouteContext,
 } from '../lib/googleOneTap'
 
+const READ_ROUTE_SETTLE_MS = 250
+
 export function GoogleOneTapPrompt() {
   const clerk = useClerk()
+  const router = useRouter()
   const { isLoaded: isUserLoaded, isSignedIn } = useUser()
   const { isAuthModalOpen, isPublicWriteModalOpen } = useApp()
   const { pathname, searchStr } = useRouterState({
@@ -30,7 +34,39 @@ export function GoogleOneTapPrompt() {
     }),
   })
 
+  const wasSignedOutRef = useRef(false)
+  const isReadRoute = pathname.startsWith('/read/')
+  const [isReadRouteReady, setIsReadRouteReady] = useState(!isReadRoute)
+
+  // Give /read/* routes a short settle window so auto-opening AuthModal suppresses One Tap cleanly
+  useEffect(() => {
+    if (!isReadRoute || isAuthModalOpen || isPublicWriteModalOpen) {
+      setIsReadRouteReady(!isReadRoute)
+      return
+    }
+    const timer = setTimeout(() => setIsReadRouteReady(true), READ_ROUTE_SETTLE_MS)
+    return () => clearTimeout(timer)
+  }, [isReadRoute, pathname, isAuthModalOpen, isPublicWriteModalOpen])
+
   const isClientClerkLoaded = Boolean(clerk?.loaded) && isUserLoaded
+
+  // Handle in-place One Tap sign-in (if Clerk resolves session without leaving current route)
+  useEffect(() => {
+    if (!isClientClerkLoaded) return
+    if (!isSignedIn) {
+      wasSignedOutRef.current = true
+      return
+    }
+    if (wasSignedOutRef.current) {
+      wasSignedOutRef.current = false
+      try {
+        sessionStorage.removeItem('hatchpen_just_logged_out')
+      } catch {}
+      markClientSessionActive()
+      router.invalidate()
+    }
+  }, [isClientClerkLoaded, isSignedIn, router])
+
   const hasSessionOrInFlight = hasActiveClientSession() || isOAuthInFlightActive()
   const isExcludedRoute = isExcludedOneTapRoute(pathname)
 
@@ -41,7 +77,8 @@ export function GoogleOneTapPrompt() {
     !hasSessionOrInFlight &&
     !isExcludedRoute &&
     !isAuthModalOpen &&
-    !isPublicWriteModalOpen
+    !isPublicWriteModalOpen &&
+    isReadRouteReady
 
   useEffect(() => {
     if (!isEligible || typeof window === 'undefined') return

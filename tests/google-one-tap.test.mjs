@@ -109,6 +109,12 @@ test('Google One Tap Architecture & Invariants: lazy mount in __root.tsx, prompt
     !promptCode.includes('markOAuthInFlight('),
     'GoogleOneTapPrompt must NOT call markOAuthInFlight prematurely on mount'
   )
+  assert.ok(
+    promptCode.includes('READ_ROUTE_SETTLE_MS') &&
+      promptCode.includes('wasSignedOutRef') &&
+      promptCode.includes('markClientSessionActive()'),
+    'GoogleOneTapPrompt must settle on /read/* routes before opening and sync in-place sign-in transitions'
+  )
 
   // 3. sso-callback clears logout marker & authUser cache on confirmed sign-in and consumes returnUrl except /onboarding
   assert.ok(

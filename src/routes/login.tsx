@@ -125,6 +125,70 @@ export default function LoginPage() {
     }
   }, [isLoaded, isSignedIn, user, targetPath, hasExplicitDestination, navigate])
 
+  const resumedPendingSignUpRef = useRef(false)
+
+  // Resume or surface Clerk OAuth continuation errors if /sso-callback routed here via continueSignUpUrl / signUpUrl
+  useEffect(() => {
+    if (!isLoaded || !clerk?.loaded || isSignedIn || resumedPendingSignUpRef.current) return
+
+    const clerkAny = clerk as any
+    const pendingSignUp = clerkAny?.client?.signUp
+    const pendingSignIn = clerkAny?.client?.signIn
+
+    const externalErr = pendingSignUp?.verifications?.externalAccount?.error
+    const firstFactorStatus = pendingSignIn?.firstFactorVerification?.status
+    const signInErr =
+      firstFactorStatus === 'failed' || firstFactorStatus === 'expired'
+        ? pendingSignIn?.firstFactorVerification?.error
+        : null
+
+    const clientErrMsg =
+      externalErr?.longMessage || externalErr?.message || signInErr?.longMessage || signInErr?.message
+    if (clientErrMsg) {
+      setErrorMessage(clientErrMsg)
+    }
+
+    const hash = typeof window !== 'undefined' ? window.location.hash : ''
+    const needsClerkContinuation =
+      pendingSignUp?.status === 'missing_requirements' ||
+      Boolean(pendingSignUp?.protectCheck) ||
+      hash.startsWith('#/protect-check') ||
+      hash.startsWith('#/continue') ||
+      hash.startsWith('#/verify-')
+
+    if (!needsClerkContinuation) return
+    resumedPendingSignUpRef.current = true
+
+    const resumeSignUp = async () => {
+      if (
+        pendingSignUp?.status === 'missing_requirements' &&
+        Array.isArray(pendingSignUp.missingFields) &&
+        pendingSignUp.missingFields.length === 0 &&
+        !pendingSignUp.protectCheck &&
+        typeof pendingSignUp.update === 'function'
+      ) {
+        try {
+          const updated = await pendingSignUp.update({})
+          if (updated?.status === 'complete' && updated.createdSessionId) {
+            await clerk.setActive({ session: updated.createdSessionId })
+            return
+          }
+        } catch (err: any) {
+          const msg = err?.errors?.[0]?.longMessage || err?.errors?.[0]?.message || err?.message
+          if (msg) setErrorMessage(msg)
+        }
+      }
+
+      if (typeof (clerk as any).openSignUp === 'function') {
+        ;(clerk as any).openSignUp({
+          fallbackRedirectUrl: targetPath || '/',
+        })
+      }
+    }
+
+    resumeSignUp()
+  }, [isLoaded, clerk, clerk?.loaded, isSignedIn, targetPath])
+
   const handleGoogleLogin = async () => {
     setIsGoogleLoading(true)
     setErrorMessage(null)
@@ -297,6 +361,8 @@ export default function LoginPage() {
                 {errorMessage}
               </div>
             ) : null}
+
+            <div id="clerk-captcha" className="w-full flex justify-center" />
 
             <button
               type="button"

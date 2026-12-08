@@ -57,8 +57,15 @@ export function MobileContestAnnouncementModal() {
     // Mobile screens only (< 768px)
     if (window.innerWidth >= 768) return
 
-    // Do not show on distraction-free reader or chapter editor
-    if (currentPath.startsWith('/read/') || currentPath.startsWith('/write/editor')) {
+    // Do not show on distraction-free reader, chapter editor, or auth transition routes
+    if (
+      currentPath.startsWith('/read/') ||
+      currentPath.startsWith('/write/editor') ||
+      currentPath.startsWith('/sso-callback') ||
+      currentPath.startsWith('/login') ||
+      currentPath.startsWith('/onboarding')
+    ) {
+      setIsOpen(false)
       return
     }
 
