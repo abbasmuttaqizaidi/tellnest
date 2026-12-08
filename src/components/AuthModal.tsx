@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { useRouter } from '@tanstack/react-router'
 import { useSignIn, useSignUp, useUser, useClerk } from '@clerk/react'
 import { X, Loader2 } from 'lucide-react'
@@ -29,6 +29,23 @@ export function AuthModal() {
   const { signIn } = useSignIn()
   const { signUp } = useSignUp()
   const [isGoogleLoading, setIsGoogleLoading] = useState(false)
+  const wasOpenRef = useRef(false)
+
+  // Clear stale non-reader return URL if user dismisses AuthModal without signing in
+  useEffect(() => {
+    if (isAuthModalOpen) {
+      wasOpenRef.current = true
+      return
+    }
+    if (wasOpenRef.current && !isSignedIn && typeof window !== 'undefined') {
+      wasOpenRef.current = false
+      try {
+        if (!window.location.pathname.startsWith('/read/')) {
+          sessionStorage.removeItem('hatchpen_auth_return_url')
+        }
+      } catch {}
+    }
+  }, [isAuthModalOpen, isSignedIn])
 
   // Reset loading state and preserve return destination when modal opens
   useEffect(() => {
@@ -243,21 +260,11 @@ export function AuthModal() {
     }
   }
 
-  const handleDismissModal = () => {
-    if (!authModalCanClose) return
-    try {
-      if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/read/')) {
-        sessionStorage.removeItem('hatchpen_auth_return_url')
-      }
-    } catch {}
-    closeAuthModal()
-  }
-
   return (
     <div
       className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs transition-opacity animate-in fade-in duration-200"
       onClick={(e) => {
-        if (authModalCanClose && e.target === e.currentTarget) handleDismissModal()
+        if (authModalCanClose && e.target === e.currentTarget) closeAuthModal()
       }}
     >
       <div className="relative w-full max-w-sm rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-2xl transition-all">
@@ -268,7 +275,7 @@ export function AuthModal() {
         {authModalCanClose && (
           <button
             type="button"
-            onClick={handleDismissModal}
+            onClick={closeAuthModal}
             aria-label="Close modal"
             className="absolute top-4 right-4 rounded-full p-1.5 text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)] transition-colors cursor-pointer"
           >
