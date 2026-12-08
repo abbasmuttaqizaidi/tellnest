@@ -5,6 +5,8 @@
  * hydration before the remote `@clerk/clerk-js` bundle has fully initialized.
  */
 
+export const OAUTH_IN_FLIGHT_TTL_MS = 3 * 60 * 1000 // 3 minutes
+
 export function hasClerkSessionCookie(): boolean {
   if (typeof document === 'undefined') return false
   const match = document.cookie.match(/(?:^|;\s*)__session=([^;]+)/)
@@ -19,6 +21,81 @@ export function hasClerkUatCookie(): boolean {
   return !Number.isNaN(uat) && uat > 0
 }
 
+export function markOAuthInFlight(now = Date.now()): void {
+  if (typeof window === 'undefined') return
+  try {
+    sessionStorage.removeItem('hatchpen_just_logged_out')
+    sessionStorage.setItem('hatchpen_just_signed_up_google', 'true')
+    sessionStorage.setItem('hatchpen_oauth_in_flight', 'true')
+    sessionStorage.setItem('hatchpen_oauth_in_flight_at', String(now))
+  } catch {}
+  try {
+    localStorage.setItem('hatchpen_just_signed_up_google', 'true')
+    localStorage.setItem('hatchpen_oauth_in_flight', 'true')
+    localStorage.setItem('hatchpen_oauth_in_flight_at', String(now))
+  } catch {}
+}
+
+export function clearOAuthInFlight(): void {
+  if (typeof window === 'undefined') return
+  try {
+    sessionStorage.removeItem('hatchpen_just_signed_up_google')
+    sessionStorage.removeItem('hatchpen_oauth_in_flight')
+    sessionStorage.removeItem('hatchpen_oauth_in_flight_at')
+  } catch {}
+  try {
+    localStorage.removeItem('hatchpen_just_signed_up_google')
+    localStorage.removeItem('hatchpen_oauth_in_flight')
+    localStorage.removeItem('hatchpen_oauth_in_flight_at')
+  } catch {}
+}
+
+export function isOAuthInFlightActive(now = Date.now()): boolean {
+  if (typeof window === 'undefined') return false
+  try {
+    if (sessionStorage.getItem('hatchpen_just_logged_out') === 'true') {
+      return false
+    }
+
+    if (
+      window.location.search.includes('__clerk') ||
+      window.location.hash.includes('__clerk')
+    ) {
+      return true
+    }
+
+    const rawAt =
+      sessionStorage.getItem('hatchpen_oauth_in_flight_at') ||
+      localStorage.getItem('hatchpen_oauth_in_flight_at')
+    const startedAt = rawAt ? Number(rawAt) : 0
+
+    const hasSessionFlag =
+      sessionStorage.getItem('hatchpen_just_signed_up_google') === 'true' ||
+      sessionStorage.getItem('hatchpen_oauth_in_flight') === 'true'
+
+    if (hasSessionFlag) {
+      // If timestamp exists and expired, clear stale flag
+      if (startedAt > 0 && now - startedAt > OAUTH_IN_FLIGHT_TTL_MS) {
+        clearOAuthInFlight()
+        return false
+      }
+      return true
+    }
+
+    const hasLocalFlag =
+      localStorage.getItem('hatchpen_just_signed_up_google') === 'true' ||
+      localStorage.getItem('hatchpen_oauth_in_flight') === 'true'
+
+    if (hasLocalFlag) {
+      if (startedAt > 0 && now - startedAt <= OAUTH_IN_FLIGHT_TTL_MS) {
+        return true
+      }
+      clearOAuthInFlight()
+    }
+  } catch {}
+  return false
+}
+
 export function hasActiveClientSession(): boolean {
   if (typeof window === 'undefined') return false
 
@@ -28,12 +105,7 @@ export function hasActiveClientSession(): boolean {
   }
 
   // 2. OAuth in-flight return signals (returning from Google/Clerk OAuth redirect)
-  if (
-    sessionStorage.getItem('hatchpen_just_signed_up_google') === 'true' ||
-    sessionStorage.getItem('hatchpen_oauth_in_flight') === 'true' ||
-    window.location.search.includes('__clerk') ||
-    window.location.hash.includes('__clerk')
-  ) {
+  if (isOAuthInFlightActive()) {
     return true
   }
 
@@ -96,8 +168,7 @@ export function clearClientSession(): void {
       localStorage.removeItem(k)
     }
 
-    sessionStorage.removeItem('hatchpen_just_signed_up_google')
-    sessionStorage.removeItem('hatchpen_oauth_in_flight')
+    clearOAuthInFlight()
     sessionStorage.removeItem('hatchpen_auth_return_url')
     sessionStorage.removeItem('hatchpen_signup_source')
     localStorage.removeItem('hatchpen_signup_source')

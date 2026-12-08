@@ -446,7 +446,7 @@ test('Contest Dynamic Month & Year Rollover: Automatically transitions to new ca
   assert.equal(contestStartDate.getUTCMonth(), now.getUTCMonth())
 })
 
-test('Contest Admin Participant Increment: Enforces strictly non-decreasing invariant and calculates totalContestants accurately', async () => {
+test('Contest Admin Participant Adjustment: Allows increasing, decreasing, and clamping non-negative participant_boost_count accurately', async () => {
   let savedBoost = 25
   const mockClient = () => ({
     from: (table) => {
@@ -472,22 +472,19 @@ test('Contest Admin Participant Increment: Enforces strictly non-decreasing inva
     },
   })
 
-  // 1. Decrement attempt must fail closed (e.g. going from 25 to 20 is forbidden)
-  await assert.rejects(
-    async () => {
-      await executeSaveAdminContestConfig(
-        'valid-admin-token',
-        { id: 'c-1', participant_boost_count: 20 },
-        {
-          verifyAdminToken: () => true,
-          createAdminClient: mockClient,
-        }
-      )
-    },
-    /Contestant count can only be incremented, not decremented/
+  // 1. Decrement attempt must succeed (e.g. going from 25 to 20)
+  const decRes = await executeSaveAdminContestConfig(
+    'valid-admin-token',
+    { id: 'c-1', participant_boost_count: 20 },
+    {
+      verifyAdminToken: () => true,
+      createAdminClient: mockClient,
+    }
   )
+  assert.equal(decRes.success, true)
+  assert.equal(savedBoost, 20)
 
-  // 2. Increment attempt must succeed (e.g. going from 25 to 30)
+  // 2. Increment attempt must succeed (e.g. going from 20 to 30)
   const incRes = await executeSaveAdminContestConfig(
     'valid-admin-token',
     { id: 'c-1', participant_boost_count: 30 },
@@ -498,6 +495,18 @@ test('Contest Admin Participant Increment: Enforces strictly non-decreasing inva
   )
   assert.equal(incRes.success, true)
   assert.equal(savedBoost, 30)
+
+  // 3. Negative values safely clamp to 0
+  const clampRes = await executeSaveAdminContestConfig(
+    'valid-admin-token',
+    { id: 'c-1', participant_boost_count: -10 },
+    {
+      verifyAdminToken: () => true,
+      createAdminClient: mockClient,
+    }
+  )
+  assert.equal(clampRes.success, true)
+  assert.equal(savedBoost, 0)
 })
 
 test('Contest Details Quick Modal & Header Discovery Invariants', () => {
@@ -736,4 +745,198 @@ test('Mobile Contest Navbar Removal & 48-Hour Dismissal Modal Invariants', () =>
   const publicMobilePath = path.join(rootDir, 'src/components/PublicMobileStories.tsx')
   const publicMobileCode = fs.readFileSync(publicMobilePath, 'utf-8')
   assert.ok(!publicMobileCode.includes('aria-label="View writing contest details"'), 'PublicMobileStories top bar must not have contest button')
+})
+
+test('Contest Admin Update Window Auto-Rollover: Updating an expired-month active contest rolls dates forward so executeGetActiveContest reflects admin changes immediately', async () => {
+  let contestRow = {
+    id: 'contest-expired-row',
+    slug: 'monthly-indie-contest',
+    title: 'Old Monthly Contest',
+    contest_type: 'monthly',
+    theme: 'Open Theme',
+    category_restriction: null,
+    prize_inr: 2000,
+    start_date: '2025-01-01T00:00:00.000Z',
+    end_date: '2025-01-31T23:59:59.999Z',
+    status: 'active',
+    participant_boost_count: 100,
+    genre: 'All Genres',
+    rules_notes: null,
+  }
+
+  const createStatefulClient = () => ({
+    from(table) {
+      if (table === 'contests') {
+        return {
+          select() {
+            return {
+              eq() {
+                return {
+                  maybeSingle: async () => ({ data: { ...contestRow }, error: null }),
+                }
+              },
+              or() {
+                return {
+                  order() {
+                    return {
+                      limit() {
+                        return {
+                          maybeSingle: async () => ({ data: { ...contestRow }, error: null }),
+                        }
+                      },
+                    }
+                  },
+                }
+              },
+            }
+          },
+          update(payload) {
+            contestRow = { ...contestRow, ...payload }
+            return {
+              eq: async () => ({ error: null }),
+            }
+          },
+        }
+      }
+      return {
+        select() {
+          return {
+            eq() {
+              return {
+                eq: async () => ({ data: [], error: null }),
+              }
+            },
+          }
+        },
+      }
+    },
+  })
+
+  const saveRes = await executeSaveAdminContestConfig(
+    'valid-admin-token',
+    {
+      id: 'contest-expired-row',
+      title: 'The HatchPen Indie Writer Contest — ₹5,000 Cash Prize',
+      theme: 'Dark Secrets',
+      genre: 'Betrayal',
+      prize_inr: 5000,
+      participant_boost_count: 194,
+      rules_notes: 'One original story per author.',
+      start_date: '2025-01-01T00:00:00.000Z',
+      end_date: '2025-01-31T23:59:59.999Z',
+      status: 'active',
+    },
+    {
+      verifyAdminToken: () => true,
+      createAdminClient: createStatefulClient,
+    }
+  )
+
+  assert.equal(saveRes.success, true)
+  assert.ok(new Date(contestRow.end_date).getTime() >= Date.now(), 'end_date must roll forward to active month')
+
+  const activeRes = await executeGetActiveContest('monthly-indie-contest', {
+    createAdminClient: createStatefulClient,
+  })
+
+  assert.equal(activeRes.contest?.id, 'contest-expired-row')
+  assert.equal(activeRes.contest?.title, 'The HatchPen Indie Writer Contest — ₹5,000 Cash Prize')
+  assert.equal(activeRes.contest?.theme, 'Dark Secrets')
+  assert.equal(activeRes.contest?.genre, 'Betrayal')
+  assert.equal(activeRes.contest?.prize_inr, 5000)
+  assert.equal(activeRes.contest?.rules_notes, 'One original story per author.')
+  assert.equal(activeRes.totalContestants, 194)
+})
+
+test('Contest Admin New Contest Insert: Creating a new contest defaults to active current month window rather than immediate expiry', async () => {
+  let insertedRow = null
+
+  const createInsertMockClient = () => ({
+    from(table) {
+      if (table === 'contests') {
+        return {
+          select() {
+            return {
+              or() {
+                return {
+                  order() {
+                    return {
+                      limit() {
+                        return {
+                          maybeSingle: async () => ({ data: insertedRow, error: null }),
+                        }
+                      },
+                    }
+                  },
+                }
+              },
+            }
+          },
+          insert(payload) {
+            insertedRow = { id: 'created-contest-uuid', ...payload }
+            return {
+              select() {
+                return {
+                  single: async () => ({ data: insertedRow, error: null }),
+                }
+              },
+            }
+          },
+        }
+      }
+      return {
+        select() {
+          return {
+            eq() {
+              return {
+                eq: async () => ({ data: [], error: null }),
+              }
+            },
+          }
+        },
+      }
+    },
+  })
+
+  const createRes = await executeSaveAdminContestConfig(
+    'valid-admin-token',
+    {
+      genre: 'Mystery & Thriller',
+      prize_inr: 3500,
+      participant_boost_count: 25,
+      rules_notes: 'Original Hindi or English fiction.',
+    },
+    {
+      verifyAdminToken: () => true,
+      createAdminClient: createInsertMockClient,
+    }
+  )
+
+  assert.equal(createRes.success, true)
+  assert.ok(insertedRow, 'Contest row must be inserted')
+  assert.equal(insertedRow.slug, 'monthly-indie-contest')
+  assert.ok(new Date(insertedRow.end_date).getTime() > Date.now() + 60_000, 'Newly created contest end_date must cover active month and not expire immediately')
+
+  const activeRes = await executeGetActiveContest('monthly-indie-contest', {
+    createAdminClient: createInsertMockClient,
+  })
+  assert.equal(activeRes.contest?.id, 'created-contest-uuid')
+  assert.equal(activeRes.contest?.genre, 'Mystery & Thriller')
+  assert.equal(activeRes.contest?.prize_inr, 3500)
+  assert.equal(activeRes.totalContestants, 25)
+})
+
+test('Contest Client Refresh & Admin Form Sync Invariants', () => {
+  const modalCode = fs.readFileSync(path.join(rootDir, 'src/components/ContestDetailsModal.tsx'), 'utf8')
+  const pageCode = fs.readFileSync(path.join(rootDir, 'src/routes/writing-contests.tsx'), 'utf8')
+  const adminCode = fs.readFileSync(path.join(rootDir, 'src/routes/secret-adminpanel.tsx'), 'utf8')
+
+  assert.ok(!modalCode.includes('if (!data) {\n      let isMounted = true'), 'ContestDetailsModal must refresh active contest whenever opened')
+  assert.ok(pageCode.includes('staleTime: 0'), '/writing-contests route must not serve stale 60s cached loader data')
+  assert.ok(pageCode.includes('contest?.genre'), '/writing-contests must display admin-configured genre')
+  assert.ok(pageCode.includes('contest?.theme'), '/writing-contests must display admin-configured theme')
+  assert.ok(adminCode.includes('contestTitleInput'), 'Admin panel must allow editing contest title')
+  assert.ok(adminCode.includes('contestStartDateInput'), 'Admin panel must allow editing contest start date')
+  assert.ok(adminCode.includes('contestEndDateInput'), 'Admin panel must allow editing contest end date')
+  assert.ok(adminCode.includes('contestRulesInput'), 'Admin panel must allow editing contest rules_notes')
 })

@@ -3,7 +3,7 @@ import { Link } from '@tanstack/react-router'
 import { useClerk, useSignIn, useSignUp } from '@clerk/react'
 import { Building2, Loader2, Lock, RefreshCw, ArrowLeft } from 'lucide-react'
 import { HatchpenLogo } from './HatchpenLogo'
-import { markClientSessionActive } from '../lib/authSession'
+import { markOAuthInFlight } from '../lib/authSession'
 import { setCompanySignupContext } from '../lib/companyAuthContext'
 import { saveFunnelAttribution, setPendingAuthMethod } from '../lib/analytics/funnelAttribution'
 import {
@@ -74,19 +74,16 @@ export function CompanyStudioAuthCard({ rawSlug, originPath }: CompanyStudioAuth
           targetPath: `/company/${normalizedSlug}`,
           signupSource: 'company_studio',
         })
-        sessionStorage.removeItem('hatchpen_just_logged_out')
-        sessionStorage.setItem('hatchpen_just_signed_up_google', 'true')
-        sessionStorage.setItem('hatchpen_oauth_in_flight', 'true')
+        markOAuthInFlight()
         sessionStorage.setItem('hatchpen_signup_source', 'standard')
         localStorage.setItem('hatchpen_signup_source', 'standard')
         setCompanySignupContext(normalizedSlug, preview.signupIntentToken, resolvedOriginPath)
-        markClientSessionActive()
       }
 
       const clerkObj = typeof window !== 'undefined' ? (window as any).Clerk : null
       if (!clerk.loaded && !clerkObj?.loaded) {
         let attempts = 0
-        while (!clerk.loaded && !clerkObj?.loaded && attempts < 40) {
+        while (!clerk.loaded && !clerkObj?.loaded && attempts < 160) {
           await new Promise((resolve) => setTimeout(resolve, 25))
           attempts++
         }

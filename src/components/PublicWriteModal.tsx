@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { useSignIn, useSignUp, useClerk, useUser } from '@clerk/react'
 import { X, Loader2 } from 'lucide-react'
 import { useApp } from '../context/AppContext'
-import { markClientSessionActive } from '../lib/authSession'
+import { markOAuthInFlight } from '../lib/authSession'
 import { saveFunnelAttribution, setPendingAuthMethod } from '../lib/analytics/funnelAttribution'
 
 export function PublicWriteModal() {
@@ -48,17 +48,14 @@ export function PublicWriteModal() {
           targetPath: '/write',
           signupSource: 'writer_cta',
         })
-        sessionStorage.removeItem('hatchpen_just_logged_out')
-        sessionStorage.setItem('hatchpen_just_signed_up_google', 'true')
-        sessionStorage.setItem('hatchpen_oauth_in_flight', 'true')
+        markOAuthInFlight()
         sessionStorage.setItem('hatchpen_auth_return_url', '/write')
-        markClientSessionActive()
       }
 
       const clerkObj = typeof window !== 'undefined' ? (window as any).Clerk : null
       if (!clerk.loaded && !clerkObj?.loaded) {
         let attempts = 0
-        while (!clerk.loaded && !clerkObj?.loaded && attempts < 25) {
+        while (!clerk.loaded && !clerkObj?.loaded && attempts < 40) {
           await new Promise((resolve) => setTimeout(resolve, 100))
           attempts++
         }

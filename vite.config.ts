@@ -86,7 +86,7 @@ const config = defineConfig({
         },
         '/writing-contests': {
           headers: {
-            'Cache-Control': 'public, max-age=0, s-maxage=120, stale-while-revalidate=86400',
+            'Cache-Control': 'public, max-age=0, s-maxage=10, stale-while-revalidate=30',
           },
         },
       },

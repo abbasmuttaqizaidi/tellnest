@@ -516,8 +516,8 @@ function RootDocument({ children }: { children: React.ReactNode }) {
       publishableKey={CLERK_PUBLISHABLE_KEY}
       signInFallbackRedirectUrl="/"
       signUpFallbackRedirectUrl="/"
-      signInUrl="/"
-      signUpUrl="/"
+      signInUrl="/login"
+      signUpUrl="/login"
       appearance={{
         variables: {
           colorPrimary: '#010611',

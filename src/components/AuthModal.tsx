@@ -4,7 +4,7 @@ import { useSignIn, useSignUp, useUser, useClerk } from '@clerk/react'
 import { X, Loader2 } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 import { HatchpenLogo } from './HatchpenLogo'
-import { markClientSessionActive } from '../lib/authSession'
+import { markClientSessionActive, markOAuthInFlight } from '../lib/authSession'
 import { useScrollLock } from '../lib/scrollLock'
 import { getUserOnboardingStatusServerFn } from '../server/authors'
 import { clearCompanySignupContext } from '../lib/companyAuthContext'
@@ -148,9 +148,7 @@ export function AuthModal() {
               : 'auth_modal',
           })
         }
-        sessionStorage.removeItem('hatchpen_just_logged_out')
-        sessionStorage.setItem('hatchpen_just_signed_up_google', 'true')
-        sessionStorage.setItem('hatchpen_oauth_in_flight', 'true')
+        markOAuthInFlight()
         if (targetPath.startsWith('/read/')) {
           sessionStorage.setItem('hatchpen_signup_source', 'reader_gate')
           localStorage.setItem('hatchpen_signup_source', 'reader_gate')
@@ -161,14 +159,13 @@ export function AuthModal() {
         if (targetPath && targetPath !== '/' && !targetPath.startsWith('/sso-callback')) {
           sessionStorage.setItem('hatchpen_auth_return_url', targetPath)
         }
-        markClientSessionActive()
       }
 
-      // 1. Ensure Clerk is fully loaded before invoking OAuth (fast 25ms polling)
+      // 1. Ensure Clerk is fully loaded before invoking OAuth (up to 4s on slower mobile networks)
       const clerkObj = typeof window !== 'undefined' ? (window as any).Clerk : null
       if (!clerk.loaded && !clerkObj?.loaded) {
         let attempts = 0
-        while (!clerk.loaded && !clerkObj?.loaded && attempts < 40) {
+        while (!clerk.loaded && !clerkObj?.loaded && attempts < 160) {
           await new Promise((resolve) => setTimeout(resolve, 25))
           attempts++
         }

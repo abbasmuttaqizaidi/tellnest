@@ -22,8 +22,10 @@ import { getHeroImageSources } from '../config/hero'
 import { useApp } from '../context/AppContext'
 import {
   hasActiveClientSession,
+  isOAuthInFlightActive,
   markClientSessionActive,
   clearClientSession,
+  clearOAuthInFlight,
 } from '../lib/authSession'
 import { isReligiousWork } from '../lib/discover/filters'
 
@@ -161,11 +163,12 @@ function HomePage() {
     isLoggedOut || (typeof window !== 'undefined' && sessionStorage.getItem('hatchpen_just_logged_out') === 'true')
   const isServerAuthenticated = Boolean(loaderData?.authUser?.isAuthenticated)
   const hasClientSession = hasActiveClientSession()
+  const isClientClerkLoaded = Boolean(clerk?.loaded) && isUserLoaded
 
   // Hook 4: Active session verification grace timer
   React.useEffect(() => {
-    // If Clerk has verified user is signed out, immediately expire grace period and purge markers
-    if (isUserLoaded && !isSignedIn && hasClientSession) {
+    // Only purge client session markers once Clerk client has definitively loaded and confirmed signed-out
+    if (isClientClerkLoaded && !isSignedIn && hasClientSession) {
       clearClientSession()
       setSessionGraceExpired(true)
       return
@@ -173,12 +176,9 @@ function HomePage() {
 
     if (hasClientSession && !isServerAuthenticated && !isSignedIn && !isExplicitlyLoggedOut) {
       // If an explicit OAuth return is in flight, allow up to 10s for slow mobile networks.
-      // For general background verification, allow 5s.
-      const isOAuthInFlight =
-        typeof window !== 'undefined' &&
-        (sessionStorage.getItem('hatchpen_oauth_in_flight') === 'true' ||
-          sessionStorage.getItem('hatchpen_just_signed_up_google') === 'true')
-      const timeoutMs = isOAuthInFlight ? 10000 : 1500
+      // For general background verification, allow 2.5s.
+      const isOAuthInFlight = isOAuthInFlightActive()
+      const timeoutMs = isOAuthInFlight ? 10000 : 2500
 
       const timer = setTimeout(() => {
         if (!isSignedIn) {
@@ -188,12 +188,13 @@ function HomePage() {
       }, timeoutMs)
       return () => clearTimeout(timer)
     }
-  }, [hasClientSession, isServerAuthenticated, isSignedIn, isExplicitlyLoggedOut, isUserLoaded])
+  }, [hasClientSession, isServerAuthenticated, isSignedIn, isExplicitlyLoggedOut, isClientClerkLoaded])
 
   // Hook 5: Ensure client session is marked active when user is signed in
   React.useEffect(() => {
     if (isUserLoaded && isSignedIn) {
       markClientSessionActive()
+      clearOAuthInFlight()
     }
   }, [isUserLoaded, isSignedIn])
 
@@ -279,14 +280,14 @@ function HomePage() {
   // 5. Definitively signed out / unauthenticated by Clerk
   // When Clerk has completed client-side verification and confirms user is NOT signed in,
   // immediately render PublicHome! Never flash or linger on LoggedInHome!
-  if (isUserLoaded && !isSignedIn) {
+  if (isClientClerkLoaded && !isSignedIn) {
     return <PublicHome loaderData={loaderData} />
   }
 
-  // 6. Pre-hydration / Clerk handshake in flight (!isUserLoaded):
-  // If server indicated an authenticated session or client has an active session cookie,
-  // show skeleton (never full LoggedInHome) while the handshake resolves.
-  if (!isUserLoaded && (isServerAuthenticated || hasClientSession) && !sessionGraceExpired) {
+  // 6. Pre-hydration / Clerk handshake in flight (!isClientClerkLoaded):
+  // If server indicated an authenticated session or client has an active session cookie/OAuth return,
+  // show skeleton (never full LoggedInHome or premature PublicHome) while the handshake resolves.
+  if (!isClientClerkLoaded && (isServerAuthenticated || hasClientSession) && !sessionGraceExpired) {
     return <LoggedInHomeSkeleton />
   }
 

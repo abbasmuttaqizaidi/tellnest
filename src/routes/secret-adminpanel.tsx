@@ -205,13 +205,17 @@ function SecretAdminPanelPage() {
   const [adminContestData, setAdminContestData] = useState<{ contest: any; entries: any[] } | null>(null)
   const [isLoadingContest, setIsLoadingContest] = useState(false)
   const [isSavingContest, setIsSavingContest] = useState(false)
+  const [contestTitleInput, setContestTitleInput] = useState('')
   const [contestThemeInput, setContestThemeInput] = useState('')
   const [contestGenreInput, setContestGenreInput] = useState('All Genres')
   const [contestCategoryInput, setContestCategoryInput] = useState('all')
   const [contestPrizeInput, setContestPrizeInput] = useState('2000')
   const [contestBoostInput, setContestBoostInput] = useState('0')
+  const [contestRulesInput, setContestRulesInput] = useState('')
+  const [contestStartDateInput, setContestStartDateInput] = useState('')
+  const [contestEndDateInput, setContestEndDateInput] = useState('')
   const [contestStatusInput, setContestStatusInput] = useState<'upcoming' | 'active' | 'evaluating' | 'completed'>('active')
-  const [contestUpdateNotice, setContestUpdateNotice] = useState<string | null>(null)
+  const [contestUpdateNotice, setContestUpdateNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null)
 
   // Direct Mailer / Email Broadcast State (Anti-Spam Hardened)
   const [mailRecipientsMode, setMailRecipientsMode] = useState<'custom' | 'all'>('custom')
@@ -842,11 +846,15 @@ function SecretAdminPanelPage() {
       const res = await getAdminContestOverviewServerFn({ data: { adminToken } })
       setAdminContestData(res)
       if (res.contest) {
+        setContestTitleInput(res.contest.title || '')
         setContestThemeInput(res.contest.theme || '')
         setContestGenreInput(res.contest.genre || 'All Genres')
         setContestCategoryInput(res.contest.category_restriction || 'all')
         setContestPrizeInput(String(res.contest.prize_inr || 2000))
         setContestBoostInput(String(res.contest.participant_boost_count || 0))
+        setContestRulesInput(res.contest.rules_notes || '')
+        setContestStartDateInput(res.contest.start_date ? String(res.contest.start_date).slice(0, 10) : '')
+        setContestEndDateInput(res.contest.end_date ? String(res.contest.end_date).slice(0, 10) : '')
         setContestStatusInput(res.contest.status || 'active')
       }
     } catch (e) {
@@ -867,19 +875,23 @@ function SecretAdminPanelPage() {
           adminToken,
           config: {
             id: adminContestData?.contest?.id,
+            title: contestTitleInput.trim() || undefined,
             theme: contestThemeInput.trim() || 'Open Theme',
             genre: contestGenreInput.trim() || 'All Genres',
             category_restriction: contestCategoryInput === 'all' ? null : contestCategoryInput,
             prize_inr: Number(contestPrizeInput) || 2000,
-            participant_boost_count: Number(contestBoostInput) || 0,
+            participant_boost_count: Math.max(0, Number(contestBoostInput) || 0),
+            rules_notes: contestRulesInput.trim() || null,
+            start_date: contestStartDateInput ? new Date(`${contestStartDateInput}T00:00:00.000Z`).toISOString() : undefined,
+            end_date: contestEndDateInput ? new Date(`${contestEndDateInput}T23:59:59.999Z`).toISOString() : undefined,
             status: contestStatusInput,
           },
         },
       })
-      setContestUpdateNotice('Contest settings updated successfully.')
-      void loadAdminContest()
+      setContestUpdateNotice({ type: 'success', message: 'Contest settings updated successfully and synced to the live site.' })
+      await loadAdminContest()
     } catch (err: any) {
-      setContestUpdateNotice(err?.message || 'Failed to update contest.')
+      setContestUpdateNotice({ type: 'error', message: err?.message || 'Failed to update contest.' })
     } finally {
       setIsSavingContest(false)
     }
@@ -4769,6 +4781,27 @@ function SecretAdminPanelPage() {
               </div>
 
               <form onSubmit={handleSaveContest} className="space-y-3.5">
+                {adminContestData?.contest?.end_date &&
+                  new Date(adminContestData.contest.end_date).getTime() < Date.now() &&
+                  adminContestData.contest.status === 'active' && (
+                    <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] font-mono text-amber-700 dark:text-amber-300">
+                      Stored window expired ({String(adminContestData.contest.end_date).slice(0, 10)}). Save as Active to automatically roll dates to the current month.
+                    </div>
+                  )}
+
+                <div className="space-y-1">
+                  <label className="text-xs font-mono text-[var(--ink-muted)]">
+                    Contest Title
+                  </label>
+                  <input
+                    type="text"
+                    value={contestTitleInput}
+                    onChange={(e) => setContestTitleInput(e.target.value)}
+                    placeholder="e.g. The HatchPen Indie Writer Contest — ₹2,000 Cash Prize"
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--ink-primary)] font-medium focus:outline-hidden focus:border-[var(--ink-primary)]"
+                  />
+                </div>
+
                 <div className="space-y-1">
                   <label className="text-xs font-mono text-[var(--ink-muted)]">
                     Theme / Prompt Title
@@ -4845,36 +4878,92 @@ function SecretAdminPanelPage() {
                   </div>
                 </div>
 
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs font-mono text-[var(--ink-muted)]">
+                      Start Date (UTC)
+                    </label>
+                    <input
+                      type="date"
+                      value={contestStartDateInput}
+                      onChange={(e) => setContestStartDateInput(e.target.value)}
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--ink-primary)] font-mono focus:outline-hidden focus:border-[var(--ink-primary)]"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-mono text-[var(--ink-muted)]">
+                      End Date (UTC)
+                    </label>
+                    <input
+                      type="date"
+                      value={contestEndDateInput}
+                      onChange={(e) => setContestEndDateInput(e.target.value)}
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--ink-primary)] font-mono focus:outline-hidden focus:border-[var(--ink-primary)]"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs font-mono text-[var(--ink-muted)]">
+                    Rules / Notes (Optional)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={contestRulesInput}
+                    onChange={(e) => setContestRulesInput(e.target.value)}
+                    placeholder="e.g. Maximum verified reader likes wins."
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--ink-primary)] font-medium focus:outline-hidden focus:border-[var(--ink-primary)]"
+                  />
+                </div>
+
                 <div className="space-y-1">
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-mono text-[var(--ink-muted)]">
-                      Contestants Count Increment
+                      Extra Contestants Count (Boost)
                     </label>
                     <span className="text-[10px] font-mono text-[var(--ink-tertiary)]">
-                      Total Shown: {(adminContestData?.entries?.length || 0) + (Math.max(adminContestData?.contest?.participant_boost_count || 0, Number(contestBoostInput) || 0))}
+                      Total Shown: {(adminContestData?.entries?.length || 0) + Math.max(0, Number(contestBoostInput) || 0)}
                     </span>
                   </div>
-                  <input
-                    type="number"
-                    min={adminContestData?.contest?.participant_boost_count || 0}
-                    value={contestBoostInput}
-                    onChange={(e) => {
-                      const minVal = adminContestData?.contest?.participant_boost_count || 0
-                      const val = Number(e.target.value)
-                      if (e.target.value === '' || val >= minVal) {
-                        setContestBoostInput(e.target.value)
-                      }
-                    }}
-                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--ink-primary)] font-mono focus:outline-hidden focus:border-[var(--ink-primary)]"
-                  />
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setContestBoostInput(String(Math.max(0, (Number(contestBoostInput) || 0) - 1)))}
+                      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs font-mono font-bold text-[var(--ink-primary)] hover:border-[var(--ink-primary)] cursor-pointer"
+                      aria-label="Decrease extra contestants count"
+                    >
+                      −
+                    </button>
+                    <input
+                      type="number"
+                      min={0}
+                      value={contestBoostInput}
+                      onChange={(e) => setContestBoostInput(e.target.value)}
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--ink-primary)] font-mono focus:outline-hidden focus:border-[var(--ink-primary)]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setContestBoostInput(String(Math.max(0, (Number(contestBoostInput) || 0) + 1)))}
+                      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs font-mono font-bold text-[var(--ink-primary)] hover:border-[var(--ink-primary)] cursor-pointer"
+                      aria-label="Increase extra contestants count"
+                    >
+                      +
+                    </button>
+                  </div>
                   <p className="text-[10px] text-[var(--ink-muted)] font-mono">
-                    Real entries: {adminContestData?.entries?.length || 0}. Increment can only be increased, not decreased.
+                    Real entries: {adminContestData?.entries?.length || 0}. Increase or decrease freely (minimum 0).
                   </p>
                 </div>
 
                 {contestUpdateNotice && (
-                  <p className="text-xs font-mono text-emerald-600 dark:text-emerald-400 font-medium">
-                    {contestUpdateNotice}
+                  <p
+                    className={`text-xs font-mono font-medium ${
+                      contestUpdateNotice.type === 'error'
+                        ? 'text-red-600 dark:text-red-400'
+                        : 'text-emerald-600 dark:text-emerald-400'
+                    }`}
+                  >
+                    {contestUpdateNotice.message}
                   </p>
                 )}
 

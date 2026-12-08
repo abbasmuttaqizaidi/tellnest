@@ -31,31 +31,37 @@ export function ContestDetailsModal({ isOpen, onClose, initialData }: ContestDet
   // Lock background scroll with scrollbar compensation to eliminate layout shift
   useScrollLock(isOpen)
 
-  // Fetch active contest details when modal opens if not already loaded
+  useEffect(() => {
+    if (initialData) {
+      setData(initialData)
+    }
+  }, [initialData])
+
+  // Fetch fresh active contest details whenever the modal opens
   useEffect(() => {
     if (!isOpen) return
 
+    let isMounted = true
     if (!data) {
-      let isMounted = true
       setIsLoading(true)
-      getActiveContestServerFn({ data: 'monthly-indie-contest' })
-        .then((res) => {
-          if (isMounted && res) {
-            setData(res)
-          }
-        })
-        .catch((err) => {
-          console.warn('[ContestDetailsModal] Error fetching contest:', err)
-        })
-        .finally(() => {
-          if (isMounted) setIsLoading(false)
-        })
-
-      return () => {
-        isMounted = false
-      }
     }
-  }, [isOpen, data])
+    getActiveContestServerFn({ data: 'monthly-indie-contest' })
+      .then((res) => {
+        if (isMounted && res) {
+          setData(res)
+        }
+      })
+      .catch((err) => {
+        console.warn('[ContestDetailsModal] Error fetching contest:', err)
+      })
+      .finally(() => {
+        if (isMounted) setIsLoading(false)
+      })
+
+    return () => {
+      isMounted = false
+    }
+  }, [isOpen])
 
   // Close on Escape key
   useEffect(() => {

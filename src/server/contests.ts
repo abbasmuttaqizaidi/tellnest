@@ -615,6 +615,18 @@ export async function executeGetAdminContestOverview(
 }
 
 /**
+ * Returns ISO timestamps spanning the current UTC calendar month.
+ */
+function getCurrentUtcMonthWindow(now: Date = new Date()) {
+  const startOfMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 0, 0, 0, 0))
+  const endOfMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0, 23, 59, 59, 999))
+  return {
+    startIso: startOfMonth.toISOString(),
+    endIso: endOfMonth.toISOString(),
+  }
+}
+
+/**
  * Admin: Updates contest configuration or selects a winner.
  */
 export async function executeSaveAdminContestConfig(
@@ -648,22 +660,32 @@ export async function executeSaveAdminContestConfig(
   }
 
   if (targetId) {
-    // If admin is adjusting participant_boost_count, enforce non-decreasing rule:
-    // "admin agar chahye to is count mein icrement kar sakta hai but decrement nahi kar sakta"
-    if (config.participant_boost_count !== undefined) {
-      const { data: currentContest } = await client
-        .from('contests')
-        .select('participant_boost_count')
-        .eq('id', targetId)
-        .maybeSingle()
+    const now = new Date()
+    const { data: existingWindow } = await client
+      .from('contests')
+      .select('start_date, end_date, status')
+      .eq('id', targetId)
+      .maybeSingle()
 
-      const currentBoost = Math.max(0, Number(currentContest?.participant_boost_count) || 0)
-      const requestedBoost = Math.max(0, Number(config.participant_boost_count) || 0)
+    const nextStatus = config.status || existingWindow?.status || 'active'
+    const existingEndMs = existingWindow?.end_date ? new Date(existingWindow.end_date).getTime() : NaN
+    const configEndMs = config.end_date ? new Date(config.end_date).getTime() : NaN
 
-      if (requestedBoost < currentBoost) {
-        throw new Error(
-          `Contestant count can only be incremented, not decremented (current: ${currentBoost}, requested: ${requestedBoost}).`
-        )
+    let resolvedStartDate = config.start_date
+    let resolvedEndDate = config.end_date
+
+    // If saving an active contest whose existing or submitted end_date has already expired,
+    // automatically roll the active window forward to the current UTC calendar month
+    // so executeGetActiveContest and submission eligibility reflect the update immediately.
+    if (nextStatus === 'active') {
+      const hasValidFutureConfigEnd = !Number.isNaN(configEndMs) && configEndMs >= now.getTime()
+      const hasExpiredConfigEnd = !Number.isNaN(configEndMs) && configEndMs < now.getTime()
+      const hasExpiredExistingEnd = !Number.isNaN(existingEndMs) && existingEndMs < now.getTime()
+
+      if (!hasValidFutureConfigEnd && (hasExpiredConfigEnd || (!config.end_date && hasExpiredExistingEnd))) {
+        const monthWindow = getCurrentUtcMonthWindow(now)
+        resolvedStartDate = monthWindow.startIso
+        resolvedEndDate = monthWindow.endIso
       }
     }
 
@@ -672,30 +694,36 @@ export async function executeSaveAdminContestConfig(
       ...(config.theme ? { theme: config.theme } : {}),
       ...(config.category_restriction !== undefined ? { category_restriction: config.category_restriction } : {}),
       ...(config.genre !== undefined ? { genre: config.genre } : {}),
+      ...(config.rules_notes !== undefined ? { rules_notes: config.rules_notes } : {}),
+      ...(resolvedStartDate ? { start_date: resolvedStartDate } : {}),
+      ...(resolvedEndDate ? { end_date: resolvedEndDate } : {}),
       ...(config.prize_inr ? { prize_inr: config.prize_inr } : {}),
       ...(config.status ? { status: config.status } : {}),
       ...(config.participant_boost_count !== undefined
         ? { participant_boost_count: Math.max(0, Number(config.participant_boost_count) || 0) }
         : {}),
       ...(config.winnerWorkId ? { winner_work_id: config.winnerWorkId } : {}),
-      updated_at: new Date().toISOString(),
+      updated_at: now.toISOString(),
     }
     const { error } = await client.from('contests').update(updatePayload).eq('id', targetId)
     if (error) throw new Error(error.message)
     return { success: true, contestId: targetId }
   }
 
-  // Create new contest
+  // Create new contest defaulting to active current calendar month window
+  const monthWindow = getCurrentUtcMonthWindow()
   const { data, error } = await client.from('contests').insert({
-    title: config.title || 'HatchPen Monthly Contest',
-    slug: (config.title || 'monthly-contest').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, ''),
+    title: config.title || `The HatchPen Indie Writer Contest — ₹${(config.prize_inr || 2000).toLocaleString()} Cash Prize`,
+    slug: config.slug || 'monthly-indie-contest',
+    contest_type: config.contest_type || 'monthly',
     theme: config.theme || 'Open Theme',
-    category_restriction: config.category_restriction || 'all',
+    category_restriction: config.category_restriction === undefined ? null : config.category_restriction,
     genre: config.genre || 'All Genres',
+    rules_notes: config.rules_notes ?? null,
     prize_inr: config.prize_inr || 2000,
     participant_boost_count: Math.max(0, Number(config.participant_boost_count) || 0),
-    start_date: config.start_date || new Date().toISOString(),
-    end_date: config.end_date || new Date().toISOString(),
+    start_date: config.start_date || monthWindow.startIso,
+    end_date: config.end_date || monthWindow.endIso,
     status: config.status || 'active',
   }).select().single()
 

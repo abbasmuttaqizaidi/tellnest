@@ -28,7 +28,7 @@ import { ContestEntryModal } from '../components/ContestEntryModal'
 import { formatHeartCount } from '../lib/utils'
 
 export const Route = createFileRoute('/writing-contests')({
-  staleTime: 60_000,
+  staleTime: 0,
   gcTime: 5 * 60 * 1000,
   loader: async (): Promise<ContestPublicPageData> => {
     try {
@@ -198,10 +198,33 @@ function WritingContestsPage() {
   const router = useRouter()
   const { user, isLoaded, isSignedIn } = useUser()
   const loaderData = Route.useLoaderData()
-  const contest = loaderData?.contest
-  const leaderboard = loaderData?.leaderboard || []
+  const [liveData, setLiveData] = useState(loaderData)
+
+  useEffect(() => {
+    setLiveData(loaderData)
+  }, [loaderData])
+
+  useEffect(() => {
+    let isMounted = true
+    getActiveContestServerFn({ data: 'monthly-indie-contest' })
+      .then((res) => {
+        if (isMounted && res?.contest) {
+          setLiveData(res)
+        }
+      })
+      .catch((err) => {
+        console.warn('[WritingContestsPage] Background contest refresh failed:', err)
+      })
+    return () => {
+      isMounted = false
+    }
+  }, [])
+
+  const contest = liveData?.contest ?? loaderData?.contest
+  const leaderboard = liveData?.leaderboard || loaderData?.leaderboard || []
   const totalContestants =
-    loaderData?.totalContestants ?? (leaderboard.length || 0) + (contest?.participant_boost_count || 0)
+    liveData?.totalContestants ?? loaderData?.totalContestants ?? (leaderboard.length || 0) + (contest?.participant_boost_count || 0)
+  const prizeLabel = `₹${(contest?.prize_inr || 2000).toLocaleString()}`
   const [isEntryModalOpen, setIsEntryModalOpen] = useState(false)
   const [writerEntry, setWriterEntry] = useState<any | null>(null)
 
@@ -263,12 +286,38 @@ function WritingContestsPage() {
           </p>
 
           <h1 className="font-serif text-2xl sm:text-4xl md:text-5xl font-bold text-[var(--ink-primary)] tracking-tight leading-tight">
-            The HatchPen Indie Writer Contest — ₹{contest?.prize_inr.toLocaleString()} Cash Prize
+            {contest?.title || `The HatchPen Indie Writer Contest — ${prizeLabel} Cash Prize`}
           </h1>
 
           <p className="text-xs sm:text-base text-[var(--ink-secondary)] leading-relaxed font-sans max-w-2xl mx-auto">
-            A genuine, transparent monthly writing competition for emerging authors in India and Asia. No vanity algorithms or paid boosts. The story that garners the most verified reader likes wins the ₹2,000 cash prize transferred directly via UPI.
+            A genuine, transparent monthly writing competition for emerging authors in India and Asia. No vanity algorithms or paid boosts. The story that garners the most verified reader likes wins the {prizeLabel} cash prize transferred directly via UPI.
           </p>
+
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1 text-xs font-mono">
+            {contest?.genre && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/10 px-3 py-1 text-amber-800 dark:text-amber-200 font-semibold">
+                Genre: {contest.genre}
+              </span>
+            )}
+            {contest?.theme && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1 text-[var(--ink-primary)]">
+                Theme: {contest.theme}
+              </span>
+            )}
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1 text-[var(--ink-secondary)]">
+              Category: {!contest?.category_restriction || contest.category_restriction === 'all' ? 'All Categories' : contest.category_restriction}
+            </span>
+            {contest?.status && contest.status !== 'active' && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/40 bg-indigo-500/10 px-3 py-1 uppercase text-indigo-700 dark:text-indigo-300 font-semibold">
+                {contest.status}
+              </span>
+            )}
+          </div>
+          {contest?.rules_notes && (
+            <p className="text-xs text-[var(--ink-muted)] font-sans max-w-2xl mx-auto">
+              Note: {contest.rules_notes}
+            </p>
+          )}
 
           {/* Quick Metrics Cards (Neutral Monochromatic & Fully Responsive) */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 pt-2 sm:pt-3 text-center">
@@ -572,7 +621,7 @@ function WritingContestsPage() {
           <div className="space-y-1.5 p-3.5 sm:p-4 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-subtle)]">
             <h4 className="font-semibold text-sm text-[var(--ink-primary)]">3. Instant UPI Payout</h4>
             <p>
-              Prize money of ₹2,000 is transferred directly to the winner's UPI ID within 48 hours of month-end verification. No hidden cuts, taxes, or deduction.
+              Prize money of {prizeLabel} is transferred directly to the winner's UPI ID within 48 hours of month-end verification. No hidden cuts, taxes, or deduction.
             </p>
           </div>
         </div>
@@ -613,7 +662,7 @@ function WritingContestsPage() {
               <ChevronDown className="w-4 h-4 text-[var(--ink-muted)] group-open:rotate-180 transition-transform duration-200 shrink-0 ml-2" />
             </summary>
             <p className="mt-2 text-xs sm:text-sm text-[var(--ink-muted)] leading-relaxed font-sans pr-2 sm:pr-4">
-              The winner is determined purely by verified reader engagement: the participating manuscript that accumulates the highest number of reader likes (hearts) by the end of the calendar month wins the ₹2,000 prize.
+              The winner is determined purely by verified reader engagement: the participating manuscript that accumulates the highest number of reader likes (hearts) by the end of the calendar month wins the {prizeLabel} prize.
             </p>
           </details>
 
