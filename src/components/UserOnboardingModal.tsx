@@ -24,34 +24,13 @@ import { useApp } from '../context/AppContext'
 import {
   Modal,
   Button,
-  DropdownSelect,
-  type SelectOption,
 } from '../design-system'
 import { saveUserOnboardingServerFn, getUserOnboardingStatusServerFn } from '../server/authors'
 import { verifyUsernameAvailabilityServerFn } from '../server/settings'
 import { Check, ArrowRight, ArrowLeft, ExternalLink, PenLine, Sparkles, BookOpen, Loader2 } from 'lucide-react'
 import { GLOBAL_CATEGORIES, GLOBAL_GENRES } from '../lib/taxonomy'
 import { calculateFiveMonthExpiration } from '../lib/recommendations/newVoices'
-
-// Standard Pronouns List
-const PRONOUN_OPTIONS: SelectOption[] = [
-  { id: 'she_her', label: 'She / Her' },
-  { id: 'he_him', label: 'He / Him' },
-  { id: 'they_them', label: 'They / Them' },
-  { id: 'any_all', label: 'Any / All Pronouns' },
-  { id: 'prefer_not_say', label: 'Prefer not to say' },
-  { id: 'other', label: 'Other' },
-]
-
-// Standard Gender List
-const GENDER_OPTIONS: SelectOption[] = [
-  { id: 'female', label: 'Female' },
-  { id: 'male', label: 'Male' },
-  { id: 'non_binary', label: 'Non-binary' },
-  { id: 'genderqueer', label: 'Genderqueer' },
-  { id: 'prefer_not_say', label: 'I prefer not to say' },
-  { id: 'other', label: 'Other' },
-]
+import { resolveOnboardingDisplayName } from '../lib/authSession'
 
 // Standard Genres from platform taxonomy (alphabetically sorted)
 export const STANDARD_GENRES: Array<{ id: string; name: string }> = GLOBAL_GENRES.map((g) => ({
@@ -81,9 +60,6 @@ export function UserOnboardingModal({ authUser }: { authUser?: any } = {}) {
 
   // Step 1 State:
   const [username, setUsername] = useState('')
-  const [displayName, setDisplayName] = useState('')
-  const [pronounOption, setPronounOption] = useState<SelectOption>(PRONOUN_OPTIONS[0])
-  const [genderOption, setGenderOption] = useState<SelectOption>(GENDER_OPTIONS[0])
   const [termsAccepted, setTermsAccepted] = useState(false)
   const [isVerifyingUsername, setIsVerifyingUsername] = useState(false)
   const [usernameVerification, setUsernameVerification] = useState<{
@@ -241,13 +217,6 @@ export function UserOnboardingModal({ authUser }: { authUser?: any } = {}) {
         )
         setSelectedGenres(existingGenres)
       }
-
-      const initialName =
-        user.fullName ||
-        user.firstName ||
-        defaultUser ||
-        'Reader'
-      setDisplayName(initialName)
 
       // Calculate 5-month expiration for New Voices invite
       if (user.createdAt) {
@@ -436,16 +405,15 @@ export function UserOnboardingModal({ authUser }: { authUser?: any } = {}) {
     setErrorMessage(null)
 
     try {
-      const finalDisplayName = displayName.trim() || username.trim()
+      const normalizedPenName = username.trim().toLowerCase()
+      const finalDisplayName = resolveOnboardingDisplayName(user, normalizedPenName)
 
       await saveUserOnboardingServerFn({
         data: {
           clerkUserId: user.id,
-          username: username.trim().toLowerCase(),
+          username: normalizedPenName,
           displayName: finalDisplayName,
           avatarUrl: user.imageUrl || '/unisex-avatar.svg',
-          pronouns: pronounOption.label || pronounOption.id,
-          gender: genderOption.label || genderOption.id,
           termsAccepted: true,
           interests: selectedGenres,
           genres: selectedGenres,
@@ -566,8 +534,8 @@ export function UserOnboardingModal({ authUser }: { authUser?: any } = {}) {
             ? undefined
             : step === 1
               ? isReaderSignup
-                ? 'You unlocked your story with a temporary handle. Choose your official pen name and customize your profile.'
-                : 'Set up your pen name and profile.'
+                ? 'You unlocked your story with a temporary handle. Choose your official pen name to set up your profile.'
+                : 'Choose your official pen name to set up your profile.'
               : 'Select what you love reading for your feed.'
         }
         footer={
@@ -711,25 +679,11 @@ export function UserOnboardingModal({ authUser }: { authUser?: any } = {}) {
                 </div>
               </div>
 
-              {/* Display Name Field */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-mono font-semibold uppercase tracking-wider text-[var(--ink-secondary)]">
-                  Display Name / Pen Name
-                </label>
-                <input
-                  type="text"
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="Julian Thorne"
-                  className="w-full px-3.5 py-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] text-sm text-[var(--ink-primary)] focus:outline-none focus:border-[var(--ink-primary)] transition-colors"
-                />
-              </div>
-
-              {/* Username Field */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
+              {/* Official Pen Name (Username) Field */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
                   <label className="text-xs font-mono font-semibold uppercase tracking-wider text-[var(--ink-secondary)]">
-                    Unique Username <span className="text-rose-500">*</span>
+                    Official Pen Name <span className="text-rose-500">*</span>
                   </label>
 
                   <div className="flex items-center gap-2">
@@ -828,7 +782,7 @@ export function UserOnboardingModal({ authUser }: { authUser?: any } = {}) {
                       setErrorMessage(null)
                     }}
                     placeholder="julian_thorne"
-                    className="w-full pl-8 pr-4 py-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] text-sm font-mono text-[var(--ink-primary)] focus:outline-none focus:border-[var(--ink-primary)] transition-colors"
+                    className="w-full min-h-[42px] pl-8 pr-4 py-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] text-base sm:text-sm font-mono text-[var(--ink-primary)] focus:outline-none focus:border-[var(--ink-primary)] transition-colors"
                   />
                 </div>
 
@@ -844,35 +798,6 @@ export function UserOnboardingModal({ authUser }: { authUser?: any } = {}) {
                     <span>{usernameVerification.message}</span>
                   </p>
                 )}
-              </div>
-
-              {/* Pronouns and Gender row */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-mono font-semibold uppercase tracking-wider text-[var(--ink-secondary)]">
-                    Pronouns
-                  </label>
-                  <DropdownSelect
-                    options={PRONOUN_OPTIONS}
-                    value={pronounOption.id}
-                    onChange={(val, opt) => setPronounOption(opt)}
-                    size="md"
-                    placeholder="Select pronouns..."
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-mono font-semibold uppercase tracking-wider text-[var(--ink-secondary)]">
-                    Gender
-                  </label>
-                  <DropdownSelect
-                    options={GENDER_OPTIONS}
-                    value={genderOption.id}
-                    onChange={(val, opt) => setGenderOption(opt)}
-                    size="md"
-                    placeholder="Select gender..."
-                  />
-                </div>
               </div>
 
               {/* Terms and Conditions Checkbox */}

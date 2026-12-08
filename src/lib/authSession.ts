@@ -212,3 +212,18 @@ export function sanitizeInternalReturnUrl(url?: string | null): string | null {
   }
   return trimmed
 }
+
+/**
+ * Resolves a new member's display name from Google/Clerk profile metadata,
+ * falling back cleanly to their chosen official pen name when absent.
+ */
+export function resolveOnboardingDisplayName(
+  user: { fullName?: string | null; firstName?: string | null; lastName?: string | null } | null | undefined,
+  penName: string
+): string {
+  const fromProvider =
+    user?.fullName?.trim() ||
+    [user?.firstName, user?.lastName].filter(Boolean).join(' ').trim() ||
+    ''
+  return fromProvider || penName.trim()
+}

@@ -34,6 +34,11 @@ test('SSO Callback deterministically observes Clerk redirect callback, CAPTCHA s
       ssoCode.includes('const showStalledUI = callbackStalled && !isSignedIn'),
     'sso-callback must clear and hide stalled error UI the moment Clerk confirms an active session'
   )
+  assert.ok(
+    ssoCode.includes('__internal_navigateOnSetActive: holdNavigationOnSetActive') &&
+      ssoCode.includes('Promise.allSettled'),
+    'sso-callback must suppress premature Clerk setActive route jumps so /discover or / never flickers before onboarding redirect'
+  )
 })
 
 test('Login page resumes pending Clerk OAuth requirements and contest modal avoids auth routes', () => {

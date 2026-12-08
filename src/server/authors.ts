@@ -150,8 +150,8 @@ export const saveUserOnboardingServerFn = createServerFn({ method: 'POST' })
     displayName?: string
     avatarUrl?: string
     email?: string
-    pronouns: string
-    gender: string
+    pronouns?: string
+    gender?: string
     termsAccepted: boolean
     interests: Array<{ id: string; name: string }>
     genres: Array<{ id: string; name: string }>

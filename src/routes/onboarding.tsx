@@ -1,35 +1,14 @@
 import { createFileRoute, useNavigate, useRouter } from '@tanstack/react-router'
 import React, { useState, useEffect, useRef } from 'react'
 import { useUser } from '@clerk/react'
-import { DropdownSelect, type SelectOption } from '../design-system'
 import { saveUserOnboardingServerFn, getUserOnboardingStatusServerFn } from '../server/authors'
 import { verifyUsernameAvailabilityServerFn } from '../server/settings'
 import { GLOBAL_CATEGORIES, GLOBAL_GENRES } from '../lib/taxonomy'
 import { generateMeta } from '../lib/seo'
-import { sanitizeInternalReturnUrl } from '../lib/authSession'
+import { sanitizeInternalReturnUrl, resolveOnboardingDisplayName } from '../lib/authSession'
 import { clearClientAuthUserCache } from './__root'
 
 export { sanitizeInternalReturnUrl }
-
-// Standard Pronouns List
-const PRONOUN_OPTIONS: SelectOption[] = [
-  { id: 'she_her', label: 'She / Her' },
-  { id: 'he_him', label: 'He / Him' },
-  { id: 'they_them', label: 'They / Them' },
-  { id: 'any_all', label: 'Any / All Pronouns' },
-  { id: 'prefer_not_say', label: 'Prefer not to say' },
-  { id: 'other', label: 'Other' },
-]
-
-// Standard Gender List
-const GENDER_OPTIONS: SelectOption[] = [
-  { id: 'female', label: 'Female' },
-  { id: 'male', label: 'Male' },
-  { id: 'non_binary', label: 'Non-binary' },
-  { id: 'genderqueer', label: 'Genderqueer' },
-  { id: 'prefer_not_say', label: 'I prefer not to say' },
-  { id: 'other', label: 'Other' },
-]
 
 // Standard Genres from platform taxonomy (alphabetically sorted)
 export const STANDARD_GENRES: Array<{ id: string; name: string }> = GLOBAL_GENRES.map((g) => ({
@@ -72,9 +51,6 @@ export default function OnboardingPage() {
 
   // Step 1 State:
   const [username, setUsername] = useState('')
-  const [displayName, setDisplayName] = useState('')
-  const [pronounOption, setPronounOption] = useState<SelectOption>(PRONOUN_OPTIONS[0])
-  const [genderOption, setGenderOption] = useState<SelectOption>(GENDER_OPTIONS[0])
   const [termsAccepted, setTermsAccepted] = useState(false)
   const [isVerifyingUsername, setIsVerifyingUsername] = useState(false)
   const [usernameVerification, setUsernameVerification] = useState<{
@@ -122,13 +98,6 @@ export default function OnboardingPage() {
           user.primaryEmailAddress?.emailAddress?.split('@')[0]?.replace(/[^a-z0-9_]/gi, '')?.toLowerCase() ||
           ''
         setUsername(defaultUser)
-
-        const initialName =
-          user.fullName ||
-          user.firstName ||
-          defaultUser ||
-          'Reader'
-        setDisplayName(initialName)
 
         // Restore verified status only if user explicitly verified a pen name in DB
         const hasDbVerifiedHandle = Boolean(
@@ -345,15 +314,15 @@ export default function OnboardingPage() {
 
     try {
       const email = user.primaryEmailAddress?.emailAddress || ''
+      const normalizedPenName = verifiedHandle.toLowerCase().trim()
+
       const profile = await saveUserOnboardingServerFn({
         data: {
           clerkUserId: user.id,
-          username: verifiedHandle.toLowerCase().trim(),
-          displayName: displayName.trim() || verifiedHandle,
+          username: normalizedPenName,
+          displayName: resolveOnboardingDisplayName(user, normalizedPenName),
           avatarUrl: user.imageUrl || '/unisex-avatar.svg',
           email,
-          pronouns: pronounOption.label || pronounOption.id,
-          gender: genderOption.label || genderOption.id,
           termsAccepted: true,
           genres: selectedGenres,
           interests: selectedGenres,
@@ -420,12 +389,12 @@ export default function OnboardingPage() {
     termsAccepted
 
   return (
-    <div className="min-h-[calc(100vh-4rem)] flex flex-col justify-center items-center px-4 py-8 sm:py-16 bg-[var(--bg-canvas)]">
+    <div className="min-h-[calc(100vh-4rem)] flex flex-col justify-center items-center px-4 py-6 sm:py-16 bg-[var(--bg-canvas)]">
       {/* Centered Form Container (Standard Card Width) */}
-      <div className="w-full max-w-lg mx-auto bg-white dark:bg-[#111722] border border-neutral-200 dark:border-neutral-800 rounded-2xl p-6 sm:p-8 shadow-xs transition-colors">
+      <div className="w-full max-w-lg mx-auto bg-white dark:bg-[#111722] border border-neutral-200 dark:border-neutral-800 rounded-2xl p-5 sm:p-8 shadow-xs transition-colors">
         {/* Step Indicator */}
         <div className="text-center mb-2">
-          <span className="text-xs font-semibold tracking-wider uppercase text-neutral-400 dark:text-neutral-500">
+          <span className="text-[11px] sm:text-xs font-semibold tracking-wider uppercase text-neutral-400 dark:text-neutral-500">
             Step {step} of 2
           </span>
         </div>
@@ -437,7 +406,7 @@ export default function OnboardingPage() {
               Personal Details
             </h1>
             <p className="text-xs sm:text-sm text-neutral-500 dark:text-neutral-400 text-center mb-6 leading-relaxed">
-              Choose your official pen name and display name to set up your profile.
+              Choose your official pen name to set up your profile.
             </p>
 
             {errorMessage && (
@@ -446,15 +415,15 @@ export default function OnboardingPage() {
               </div>
             )}
 
-            <div className="space-y-4">
+            <div className="space-y-5">
               {/* Pen Name / Official Handle */}
               <div>
-                <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300 mb-1.5">
+                <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300 mb-2">
                   Official Pen Name (Username)
                 </label>
-                <div className="flex gap-2">
-                  <div className="relative flex-1">
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-neutral-400 select-none">
+                <div className="flex items-stretch gap-2">
+                  <div className="relative flex-1 min-w-0">
+                    <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm sm:text-xs text-neutral-400 select-none">
                       @
                     </span>
                     <input
@@ -465,14 +434,14 @@ export default function OnboardingPage() {
                       maxLength={30}
                       autoCapitalize="none"
                       autoCorrect="off"
-                      className="w-full pl-7 pr-3 py-2 text-xs rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-900 dark:focus:ring-white transition-colors"
+                      className="w-full min-h-[42px] pl-8 pr-3 py-2.5 sm:py-2 text-base sm:text-xs rounded-xl sm:rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-900 dark:focus:ring-white transition-colors"
                     />
                   </div>
                   <button
                     type="button"
                     onClick={handleVerifyUsername}
                     disabled={isVerifyingUsername || !username.trim()}
-                    className="px-3.5 py-2 rounded-lg text-xs font-medium bg-neutral-100 hover:bg-neutral-200 dark:bg-neutral-800 dark:hover:bg-neutral-700 text-neutral-800 dark:text-neutral-200 transition-colors disabled:opacity-50 cursor-pointer"
+                    className="min-h-[42px] px-4 py-2.5 sm:py-2 shrink-0 rounded-xl sm:rounded-lg text-xs font-semibold bg-neutral-100 hover:bg-neutral-200 dark:bg-neutral-800 dark:hover:bg-neutral-700 text-neutral-800 dark:text-neutral-200 transition-colors disabled:opacity-50 cursor-pointer"
                   >
                     {isVerifyingUsername ? 'Checking...' : 'Check'}
                   </button>
@@ -480,7 +449,7 @@ export default function OnboardingPage() {
 
                 {usernameVerification && (
                   <p
-                    className={`mt-1.5 text-xs font-medium ${
+                    className={`mt-2 text-xs font-medium ${
                       usernameVerification.available
                         ? 'text-emerald-600 dark:text-emerald-400'
                         : 'text-red-600 dark:text-red-400'
@@ -489,62 +458,21 @@ export default function OnboardingPage() {
                     {usernameVerification.message}
                   </p>
                 )}
-                <p className="mt-1 text-[11px] text-neutral-400 dark:text-neutral-500">
+                <p className="mt-2 text-[11px] leading-relaxed text-neutral-500 dark:text-neutral-400">
                   3–30 characters. Letters, numbers, and underscores only. Locked for 32 days after setup.
                 </p>
               </div>
 
-              {/* Display Name */}
-              <div>
-                <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300 mb-1.5">
-                  Display Name
-                </label>
-                <input
-                  type="text"
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="Your Name or Pen Title"
-                  maxLength={50}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-900 dark:focus:ring-white transition-colors"
-                />
-              </div>
-
-              {/* Pronouns & Gender */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                <div>
-                  <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300 mb-1.5">
-                    Pronouns
-                  </label>
-                  <DropdownSelect
-                    options={PRONOUN_OPTIONS}
-                    value={pronounOption}
-                    onChange={setPronounOption}
-                    size="sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300 mb-1.5">
-                    Gender (Optional)
-                  </label>
-                  <DropdownSelect
-                    options={GENDER_OPTIONS}
-                    value={genderOption}
-                    onChange={setGenderOption}
-                    size="sm"
-                  />
-                </div>
-              </div>
-
               {/* Terms and Privacy Checkbox */}
-              <div className="pt-2">
-                <label className="flex items-start gap-2.5 cursor-pointer">
+              <div>
+                <label className="flex items-start gap-3 p-3.5 rounded-xl border border-neutral-200/80 dark:border-neutral-800 bg-neutral-50/70 dark:bg-neutral-900/50 hover:border-neutral-300 dark:hover:border-neutral-700 transition-colors cursor-pointer">
                   <input
                     type="checkbox"
                     checked={termsAccepted}
                     onChange={(e) => setTermsAccepted(e.target.checked)}
-                    className="mt-0.5 rounded border-neutral-300 dark:border-neutral-700 text-neutral-900 focus:ring-neutral-900"
+                    className="mt-0.5 h-4 w-4 rounded border-neutral-300 dark:border-neutral-700 text-neutral-900 focus:ring-neutral-900 shrink-0"
                   />
-                  <span className="text-xs text-neutral-600 dark:text-neutral-400 leading-tight">
+                  <span className="text-xs text-neutral-600 dark:text-neutral-400 leading-relaxed">
                     I agree to the{' '}
                     <a
                       href="/terms"
@@ -569,12 +497,12 @@ export default function OnboardingPage() {
               </div>
 
               {/* Full Width Container Button (Matches Container Width) */}
-              <div className="pt-4">
+              <div className="pt-1">
                 <button
                   type="button"
                   onClick={handleContinueToStep2}
                   disabled={!isStep1Valid}
-                  className="w-full py-2.5 rounded-lg text-xs font-semibold bg-neutral-900 hover:bg-neutral-800 dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-neutral-900 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  className="w-full min-h-[44px] py-3 sm:py-2.5 rounded-xl sm:rounded-lg text-sm sm:text-xs font-semibold bg-neutral-900 hover:bg-neutral-800 dark:bg-white dark:hover:bg-neutral-100 text-white dark:text-neutral-900 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                 >
                   Continue
                 </button>

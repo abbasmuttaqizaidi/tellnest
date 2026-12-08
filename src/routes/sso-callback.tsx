@@ -108,14 +108,22 @@ export default function SSOCallbackPage() {
       markClientSessionActive()
       clearOAuthInFlight()
 
-      // Resolve destination using DB ground-truth after invalidating stale guest route context
+      // Resolve destination using DB ground-truth in parallel with invalidating stale guest route context
+      let cancelled = false
       const resolveAndRedirect = async () => {
         try {
-          await router.invalidate()
-        } catch {}
+          const [profileResult] = await Promise.allSettled([
+            getUserOnboardingStatusServerFn({ data: user.id }),
+            router.invalidate(),
+          ])
+          if (cancelled || hasRedirectedRef.current) return
 
-        try {
-          const profile = await getUserOnboardingStatusServerFn({ data: user.id })
+          const profile = profileResult.status === 'fulfilled' ? profileResult.value : null
+          if (profileResult.status !== 'fulfilled') {
+            safeRedirect()
+            return
+          }
+
           if (profile?.onboarding_completed) {
             if (typeof window !== 'undefined') {
               localStorage.setItem(`hatchpen_onboarding_completed_${user.id}`, 'true')
@@ -145,13 +153,29 @@ export default function SSOCallbackPage() {
           // Standard incomplete user must complete onboarding
           safeRedirect('/onboarding')
         } catch {
-          safeRedirect()
+          if (!cancelled) safeRedirect()
         }
       }
 
       resolveAndRedirect()
+      return () => {
+        cancelled = true
+      }
     }
   }, [isLoaded, isSignedIn, user, router])
+
+  // Prevent Clerk setActive from prematurely navigating to /discover or / before DB onboarding check completes
+  const holdNavigationOnSetActive = async ({
+    session,
+    redirectUrl,
+  }: {
+    session?: { currentTask?: unknown } | null
+    redirectUrl?: string
+  }) => {
+    if (session?.currentTask && redirectUrl && typeof window !== 'undefined') {
+      window.location.assign(redirectUrl)
+    }
+  }
 
   // 5. Deterministic OAuth/CAPTCHA callback lifecycle observer & watchdog:
   // @clerk/react's <AuthenticateWithRedirectCallback /> invokes clerk.handleRedirectCallback(...).catch(() => {}),
@@ -245,6 +269,7 @@ export default function SSOCallbackPage() {
             continueSignUpUrl: '/login',
             signInUrl: '/login',
             signUpUrl: '/login',
+            __internal_navigateOnSetActive: holdNavigationOnSetActive,
           })
         ).catch((err: any) => {
           if (hasRedirectedRef.current) return
@@ -352,6 +377,7 @@ export default function SSOCallbackPage() {
         continueSignUpUrl="/login"
         signInUrl="/login"
         signUpUrl="/login"
+        {...({ __internal_navigateOnSetActive: holdNavigationOnSetActive } as any)}
       />
     </div>
   )
