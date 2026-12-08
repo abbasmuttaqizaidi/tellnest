@@ -118,7 +118,7 @@ export function GoogleOneTapPrompt() {
     <GoogleOneTap
       signInForceRedirectUrl="/sso-callback"
       signUpForceRedirectUrl="/sso-callback"
-      cancelOnTapOutside
+      cancelOnTapOutside={false}
       itpSupport
       fedCmSupport
     />
