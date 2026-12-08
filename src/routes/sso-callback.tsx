@@ -97,6 +97,7 @@ export default function SSOCallbackPage() {
   // 4. Complete progress and trigger immediate transition once Clerk confirms signed-in session
   useEffect(() => {
     if (isLoaded && isSignedIn && user) {
+      setCallbackStalled(false)
       setProgress(100)
       setStatusText('Ready. Opening your reading desk...')
 
@@ -173,11 +174,21 @@ export default function SSOCallbackPage() {
 
     const getClerkCallbackError = (): string | null => {
       const clerkAny = clerk as any
+      if (clerkAny?.session || clerkAny?.user) return null
+
+      const firstFactorStatus = clerkAny?.client?.signIn?.firstFactorVerification?.status
+      // Active sign-up transfer is still in progress (including CAPTCHA), not a terminal failure
+      if (firstFactorStatus === 'transferable') return null
+
+      const signUpExternalStatus = clerkAny?.client?.signUp?.verifications?.externalAccount?.status
       const signUpErr = clerkAny?.client?.signUp?.verifications?.externalAccount?.error
-      if (signUpErr?.longMessage || signUpErr?.message) {
+      if (
+        (signUpExternalStatus === 'failed' || signUpExternalStatus === 'expired') &&
+        (signUpErr?.longMessage || signUpErr?.message)
+      ) {
         return signUpErr.longMessage || signUpErr.message
       }
-      const firstFactorStatus = clerkAny?.client?.signIn?.firstFactorVerification?.status
+
       const signInErr = clerkAny?.client?.signIn?.firstFactorVerification?.error
       if (
         (firstFactorStatus === 'failed' || firstFactorStatus === 'expired') &&
@@ -278,6 +289,8 @@ export default function SSOCallbackPage() {
     return () => clearTimeout(hardNetworkTimer)
   }, [isLoaded, clerk, clerk?.loaded, isSignedIn])
 
+  const showStalledUI = callbackStalled && !isSignedIn && !(clerk as any)?.session
+
   return (
     <div className="fixed inset-0 z-50 bg-[var(--bg-canvas)] flex flex-col items-center justify-center px-6 selection:bg-transparent">
       {/* ─── Literary Branded Transition ─── */}
@@ -290,14 +303,14 @@ export default function SSOCallbackPage() {
         {/* Quiet, Bookish Messaging */}
         <div className="flex flex-col items-center space-y-1.5">
           <h2 className="font-serif text-xl sm:text-2xl font-medium tracking-tight text-[var(--ink-primary)]">
-            {callbackStalled ? 'Sign-In Incomplete' : 'Preparing your reading desk...'}
+            {showStalledUI ? 'Sign-In Incomplete' : 'Preparing your reading desk...'}
           </h2>
           <p className="font-serif italic text-xs sm:text-sm text-[var(--ink-muted)] min-h-[20px] transition-all duration-300">
             {statusText}
           </p>
         </div>
 
-        {callbackStalled ? (
+        {showStalledUI ? (
           <div className="flex flex-col items-center gap-3 w-full pt-2">
             <Link
               to="/login"

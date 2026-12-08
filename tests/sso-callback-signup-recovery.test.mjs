@@ -25,8 +25,14 @@ test('SSO Callback deterministically observes Clerk redirect callback, CAPTCHA s
     'sso-callback must extend watchdog timer while Clerk CAPTCHA / Turnstile verification is active'
   )
   assert.ok(
-    ssoCode.includes('getClerkCallbackError'),
-    'sso-callback must surface Clerk verification error messages immediately when present'
+    ssoCode.includes('getClerkCallbackError') &&
+      ssoCode.includes("signUpExternalStatus === 'failed' || signUpExternalStatus === 'expired'"),
+    'sso-callback must surface Clerk verification error messages only for failed/expired states'
+  )
+  assert.ok(
+    ssoCode.includes('setCallbackStalled(false)') &&
+      ssoCode.includes('const showStalledUI = callbackStalled && !isSignedIn'),
+    'sso-callback must clear and hide stalled error UI the moment Clerk confirms an active session'
   )
 })
 
