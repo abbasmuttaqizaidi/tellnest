@@ -39,6 +39,12 @@ test('SSO Callback deterministically observes Clerk redirect callback, CAPTCHA s
       ssoCode.includes('Promise.allSettled'),
     'sso-callback must suppress premature Clerk setActive route jumps so /discover or / never flickers before onboarding redirect'
   )
+  assert.ok(
+    ssoCode.includes('const shouldProcessClerkRedirect') &&
+      ssoCode.includes('!(clerk as any)?.session') &&
+      ssoCode.includes('shouldProcessClerkRedirect ? ('),
+    'sso-callback must skip AuthenticateWithRedirectCallback when an active session already exists (One Tap) so Clerk does not fallback-redirect to /login'
+  )
 })
 
 test('Login page resumes pending Clerk OAuth requirements and contest modal avoids auth routes', () => {

@@ -315,6 +315,15 @@ export default function SSOCallbackPage() {
   }, [isLoaded, clerk, clerk?.loaded, isSignedIn])
 
   const showStalledUI = callbackStalled && !isSignedIn && !(clerk as any)?.session
+  // Do NOT invoke <AuthenticateWithRedirectCallback /> when a session is already active (e.g. Google One Tap):
+  // Clerk clears client.sign_in to null once sign-in completes, so running handleRedirectCallback after One Tap
+  // causes Clerk's fallback branch to navigate an already signed-in user to signInUrl ("/login").
+  const shouldProcessClerkRedirect =
+    isLoaded &&
+    Boolean(clerk?.loaded) &&
+    !isSignedIn &&
+    !(clerk as any)?.session &&
+    !(clerk as any)?.user
 
   return (
     <div className="fixed inset-0 z-50 bg-[var(--bg-canvas)] flex flex-col items-center justify-center px-6 selection:bg-transparent">
@@ -370,15 +379,17 @@ export default function SSOCallbackPage() {
         <div id="clerk-captcha" className="w-full flex justify-center" />
       </div>
 
-      {/* Headless Clerk Token Processing */}
-      <AuthenticateWithRedirectCallback
-        signInForceRedirectUrl="/"
-        signUpFallbackRedirectUrl={getTargetDestination()}
-        continueSignUpUrl="/login"
-        signInUrl="/login"
-        signUpUrl="/login"
-        {...({ __internal_navigateOnSetActive: holdNavigationOnSetActive } as any)}
-      />
+      {/* Headless Clerk Token Processing (only when no active session exists yet) */}
+      {shouldProcessClerkRedirect ? (
+        <AuthenticateWithRedirectCallback
+          signInForceRedirectUrl="/"
+          signUpFallbackRedirectUrl={getTargetDestination()}
+          continueSignUpUrl="/login"
+          signInUrl="/login"
+          signUpUrl="/login"
+          {...({ __internal_navigateOnSetActive: holdNavigationOnSetActive } as any)}
+        />
+      ) : null}
     </div>
   )
 }

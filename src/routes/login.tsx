@@ -7,6 +7,7 @@ import { generateMeta } from '../lib/seo'
 import { markClientSessionActive, markOAuthInFlight } from '../lib/authSession'
 import { clearCompanySignupContext } from '../lib/companyAuthContext'
 import { getUserOnboardingStatusServerFn } from '../server/authors'
+import { clearClientAuthUserCache } from './__root'
 import {
   getFunnelAttribution,
   saveFunnelAttribution,
@@ -90,6 +91,7 @@ export default function LoginPage() {
       try {
         sessionStorage.removeItem('hatchpen_just_logged_out')
       } catch {}
+      clearClientAuthUserCache()
       markClientSessionActive()
 
       const shouldAutoRedirect =
