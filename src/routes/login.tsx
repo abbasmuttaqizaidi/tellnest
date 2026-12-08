@@ -43,6 +43,7 @@ export default function LoginPage() {
   const [isGoogleLoading, setIsGoogleLoading] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const isFormSubmittedRef = useRef(false)
+  const wasSignedOutOnLoginRef = useRef(false)
 
   const sanitizeTargetPath = (url?: string | null): string => {
     if (!url) return '/'
@@ -76,10 +77,23 @@ export default function LoginPage() {
     }
   }, [targetPath])
 
-  // Navigate to target destination only when explicit returnUrl is provided or active submission just completed
+  // Track whether visitor arrived on /login signed out so One Tap sign-in on /login redirects cleanly
+  useEffect(() => {
+    if (isLoaded && !isSignedIn) {
+      wasSignedOutOnLoginRef.current = true
+    }
+  }, [isLoaded, isSignedIn])
+
+  // Navigate to target destination when explicit returnUrl is provided or user just signed in on /login (OAuth or One Tap)
   useEffect(() => {
     if (isLoaded && isSignedIn && user) {
+      try {
+        sessionStorage.removeItem('hatchpen_just_logged_out')
+      } catch {}
       markClientSessionActive()
+
+      const shouldAutoRedirect =
+        hasExplicitDestination || isFormSubmittedRef.current || wasSignedOutOnLoginRef.current
 
       const checkOnboardingAndRedirect = async () => {
         try {
@@ -88,7 +102,7 @@ export default function LoginPage() {
             if (typeof window !== 'undefined') {
               localStorage.setItem(`hatchpen_onboarding_completed_${user.id}`, 'true')
             }
-            if (hasExplicitDestination || isFormSubmittedRef.current) {
+            if (shouldAutoRedirect) {
               navigate({ to: targetPath as any, replace: true })
             }
             return
@@ -111,11 +125,11 @@ export default function LoginPage() {
             return
           }
 
-          if (hasExplicitDestination || isFormSubmittedRef.current) {
+          if (shouldAutoRedirect) {
             navigate({ to: targetPath as any, replace: true })
           }
         } catch {
-          if (hasExplicitDestination || isFormSubmittedRef.current) {
+          if (shouldAutoRedirect) {
             navigate({ to: targetPath as any, replace: true })
           }
         }
@@ -301,9 +315,20 @@ export default function LoginPage() {
           </p>
         </div>
 
-        {/* State A: User is already signed in */}
+        {/* State A: Completing active sign-in OR visitor already signed in */}
         {isLoaded && isSignedIn && user ? (
-          <div className="space-y-6 pt-2">
+          wasSignedOutOnLoginRef.current || isFormSubmittedRef.current || hasExplicitDestination ? (
+            <div className="py-8 flex flex-col items-center justify-center text-center space-y-3">
+              <Loader2 className="h-6 w-6 animate-spin text-[var(--ink-primary)]" />
+              <p className="text-xs sm:text-sm font-medium text-[var(--ink-primary)]">
+                Signing you in to HatchPen...
+              </p>
+              <p className="text-[11px] text-[var(--ink-muted)]">
+                Opening your reading desk
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-6 pt-2">
             <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4 flex items-start gap-3">
               <CheckCircle2 className="h-5 w-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
               <div className="text-xs sm:text-sm">
@@ -353,6 +378,7 @@ export default function LoginPage() {
               </button>
             </div>
           </div>
+          )
         ) : (
           /* State B: Visitor sign-in form */
           <div className="space-y-6 pt-2">

@@ -101,6 +101,9 @@ test('Google One Tap Architecture & Invariants: lazy mount in __root.tsx, prompt
   assert.ok(
     promptCode.includes('signInForceRedirectUrl="/sso-callback"') &&
       promptCode.includes('signUpForceRedirectUrl="/sso-callback"') &&
+      promptCode.includes('signInFallbackRedirectUrl="/sso-callback"') &&
+      promptCode.includes('signUpFallbackRedirectUrl="/sso-callback"') &&
+      promptCode.includes('cancelOnTapOutside={false}') &&
       promptCode.includes('itpSupport') &&
       promptCode.includes('fedCmSupport'),
     'GoogleOneTapPrompt must render <GoogleOneTap /> routing through /sso-callback with ITP & FedCM support'
@@ -114,6 +117,12 @@ test('Google One Tap Architecture & Invariants: lazy mount in __root.tsx, prompt
       promptCode.includes('wasSignedOutRef') &&
       promptCode.includes('markClientSessionActive()'),
     'GoogleOneTapPrompt must settle on /read/* routes before opening and sync in-place sign-in transitions'
+  )
+
+  const loginCode = fs.readFileSync(path.resolve('src/routes/login.tsx'), 'utf-8')
+  assert.ok(
+    loginCode.includes('wasSignedOutOnLoginRef') && loginCode.includes('Signing you in to HatchPen...'),
+    'login.tsx must detect One Tap sign-ins from signed-out state and redirect instead of showing already-signed-in card'
   )
 
   // 3. sso-callback clears logout marker & authUser cache on confirmed sign-in and consumes returnUrl except /onboarding

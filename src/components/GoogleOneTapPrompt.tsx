@@ -50,7 +50,7 @@ export function GoogleOneTapPrompt() {
 
   const isClientClerkLoaded = Boolean(clerk?.loaded) && isUserLoaded
 
-  // Handle in-place One Tap sign-in (if Clerk resolves session without leaving current route)
+  // Handle One Tap sign-in without racing Clerk's own navigation to /sso-callback
   useEffect(() => {
     if (!isClientClerkLoaded) return
     if (!isSignedIn) {
@@ -61,9 +61,27 @@ export function GoogleOneTapPrompt() {
       wasSignedOutRef.current = false
       try {
         sessionStorage.removeItem('hatchpen_just_logged_out')
+        window.dispatchEvent(new CustomEvent('hatchpen:logged-in'))
       } catch {}
       markClientSessionActive()
-      router.invalidate()
+
+      // Defer router.invalidate() briefly so Clerk's push to /sso-callback completes uninterrupted.
+      // /sso-callback, /onboarding, and /login each run their own authoritative destination redirect.
+      const settleTimer = setTimeout(() => {
+        if (typeof window === 'undefined') return
+        const current = window.location.pathname
+        if (
+          current === '/sso-callback' ||
+          current.startsWith('/onboarding') ||
+          current === '/login' ||
+          current.startsWith('/login/')
+        ) {
+          return
+        }
+        router.invalidate()
+      }, 250)
+
+      return () => clearTimeout(settleTimer)
     }
   }, [isClientClerkLoaded, isSignedIn, router])
 
@@ -118,6 +136,8 @@ export function GoogleOneTapPrompt() {
     <GoogleOneTap
       signInForceRedirectUrl="/sso-callback"
       signUpForceRedirectUrl="/sso-callback"
+      signInFallbackRedirectUrl="/sso-callback"
+      signUpFallbackRedirectUrl="/sso-callback"
       cancelOnTapOutside={false}
       itpSupport
       fedCmSupport
