@@ -139,19 +139,19 @@ function WriterStudioPage() {
     <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--ink-primary)] pb-16 selection:bg-[var(--ink-primary)] selection:text-[var(--accent-contrast)]">
       {/* Studio Header: Clean, Writer-First */}
       <header className="border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/80 backdrop-blur-md sticky top-0 z-20">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 sm:py-4 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <span className="flex items-center justify-center h-7 w-7 rounded-lg bg-black text-white dark:bg-white dark:text-black shadow-xs">
-              <PenLine className="h-4 w-4" />
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-2.5 sm:py-4 flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+            <span className="flex items-center justify-center h-6 w-6 sm:h-7 sm:w-7 rounded-lg bg-black text-white dark:bg-white dark:text-black shadow-xs shrink-0">
+              <PenLine className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
             </span>
-            <div>
-              <h1 className="font-serif text-lg sm:text-xl font-semibold tracking-tight text-[var(--ink-primary)]">
+            <div className="min-w-0">
+              <h1 className="font-serif text-base sm:text-xl font-semibold tracking-tight text-[var(--ink-primary)] truncate">
                 Stories
               </h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-2.5">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -161,17 +161,17 @@ function WriterStudioPage() {
                 openImportModal()
               }}
               title="Import manuscript from PDF"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[var(--ink-primary)] px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1 sm:gap-1.5 rounded-lg sm:rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[var(--ink-primary)] px-2 py-1 sm:px-3.5 sm:py-2 text-[11px] sm:text-xs font-semibold shadow-2xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
-              <FileUp className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
+              <FileUp className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-[var(--ink-muted)] shrink-0" />
               <span>Import manuscript</span>
             </button>
 
             <Link
               to="/write/new"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-black hover:bg-stone-800 text-white px-3.5 py-1.5 sm:px-4 sm:py-2 text-xs font-semibold shadow-xs transition-colors no-underline cursor-pointer"
+              className="inline-flex items-center gap-1 sm:gap-1.5 rounded-lg sm:rounded-xl bg-black hover:bg-stone-800 text-white px-2.5 py-1 sm:px-4 sm:py-2 text-[11px] sm:text-xs font-semibold shadow-xs transition-colors no-underline cursor-pointer whitespace-nowrap shrink-0"
             >
-              <Plus className="h-4 w-4 text-white" strokeWidth={2.2} />
+              <Plus className="h-3 w-3 sm:h-4 sm:w-4 text-white shrink-0" strokeWidth={2.2} />
               <span>New Story</span>
             </Link>
           </div>
@@ -204,10 +204,10 @@ function WriterStudioPage() {
 
               <Link
                 to="/writing-contests"
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--ink-primary)] text-[var(--accent-contrast)] text-xs font-semibold hover:opacity-90 transition-opacity no-underline shrink-0 shadow-xs"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-lg sm:rounded-xl bg-[var(--ink-primary)] text-[var(--accent-contrast)] text-[11px] sm:text-xs font-semibold hover:opacity-90 transition-opacity no-underline self-start sm:self-auto shrink-0 shadow-xs"
               >
                 <span>Live Leaderboard</span>
-                <ArrowRight className="w-3.5 h-3.5" />
+                <ArrowRight className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
               </Link>
             </div>
 
@@ -280,11 +280,11 @@ function WriterStudioPage() {
             <button
               type="button"
               onClick={() => setIsContestModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--ink-primary)] text-[var(--accent-contrast)] text-xs font-semibold hover:opacity-90 transition-opacity shrink-0 cursor-pointer shadow-xs"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg sm:rounded-xl bg-[var(--ink-primary)] text-[var(--accent-contrast)] text-[11px] sm:text-xs font-semibold hover:opacity-90 transition-opacity shrink-0 cursor-pointer shadow-xs"
             >
-              <Trophy className="w-3.5 h-3.5" />
+              <Trophy className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
               <span>Enter Monthly Contest</span>
-              <ArrowRight className="w-3.5 h-3.5" />
+              <ArrowRight className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
             </button>
           </div>
         )}
@@ -404,9 +404,9 @@ function WriterStudioPage() {
             ) : (
               <Link
                 to="/write/new"
-                className="inline-flex items-center gap-1.5 rounded-xl bg-black text-white px-4 py-2 text-xs font-semibold shadow-xs hover:bg-stone-800 transition-colors no-underline"
+                className="inline-flex items-center gap-1.5 rounded-lg sm:rounded-xl bg-black text-white px-3 py-1.5 sm:px-4 sm:py-2 text-[11px] sm:text-xs font-semibold shadow-xs hover:bg-stone-800 transition-colors no-underline"
               >
-                <Plus className="h-3.5 w-3.5 text-white" />
+                <Plus className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-white" />
                 <span>Create New Story</span>
               </Link>
             )}
@@ -509,11 +509,11 @@ function WriterStudioPage() {
                     </div>
 
                     {/* Action Buttons Row */}
-                    <div className="pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
+                    <div className="pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-1.5 sm:gap-2">
                       <Link
                         to="/write/manage/$workId"
                         params={{ workId: work.id }}
-                        className="flex-1 text-center py-1.5 px-2 rounded-lg bg-[var(--bg-subtle)] hover:bg-[var(--border-subtle)] text-[var(--ink-primary)] text-xs font-medium transition-colors no-underline cursor-pointer"
+                        className="flex-1 text-center py-1 sm:py-1.5 px-2 rounded-md sm:rounded-lg bg-[var(--bg-subtle)] hover:bg-[var(--border-subtle)] text-[var(--ink-primary)] text-[11px] sm:text-xs font-medium transition-colors no-underline cursor-pointer"
                       >
                         Manage
                       </Link>
@@ -521,7 +521,7 @@ function WriterStudioPage() {
                       <Link
                         to="/write/editor/$workId/$chapterId"
                         params={{ workId: work.id, chapterId: firstChapterId }}
-                        className="flex-1 text-center py-1.5 px-2 rounded-lg bg-black hover:bg-stone-800 text-white text-xs font-semibold transition-colors no-underline shadow-2xs cursor-pointer"
+                        className="flex-1 text-center py-1 sm:py-1.5 px-2 rounded-md sm:rounded-lg bg-black hover:bg-stone-800 text-white text-[11px] sm:text-xs font-semibold transition-colors no-underline shadow-2xs cursor-pointer"
                       >
                         Write
                       </Link>
@@ -535,19 +535,19 @@ function WriterStudioPage() {
                               'error'
                             )
                           }
-                          className="p-1.5 rounded-lg text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 transition-colors cursor-pointer shrink-0"
+                          className="p-1 sm:p-1.5 rounded-md sm:rounded-lg text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 transition-colors cursor-pointer shrink-0"
                           title={`Contest Locked: Cannot delete "${work.title}"`}
                         >
-                          <Lock className="h-4 w-4" />
+                          <Lock className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
                         </button>
                       ) : (
                         <button
                           type="button"
                           onClick={() => setDeleteWorkTarget(work)}
-                          className="p-1.5 rounded-lg text-[var(--ink-muted)] hover:text-red-600 hover:bg-red-500/10 transition-colors cursor-pointer shrink-0"
+                          className="p-1 sm:p-1.5 rounded-md sm:rounded-lg text-[var(--ink-muted)] hover:text-red-600 hover:bg-red-500/10 transition-colors cursor-pointer shrink-0"
                           title="Delete Story"
                         >
-                          <Trash2 className="h-4 w-4" />
+                          <Trash2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
                         </button>
                       )}
                     </div>
@@ -610,7 +610,7 @@ function WriterStudioPage() {
                 type="button"
                 disabled={isDeletingWork}
                 onClick={() => setDeleteWorkTarget(null)}
-                className="px-4 py-2 rounded-lg text-xs font-medium text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
+                className="px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg text-[11px] sm:text-xs font-medium text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
               >
                 {deleteWorkTarget.isContestLocked ? 'Close' : 'Cancel'}
               </button>
@@ -619,9 +619,9 @@ function WriterStudioPage() {
                   type="button"
                   disabled={isDeletingWork}
                   onClick={handleConfirmDeleteWork}
-                  className="rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700 shadow-xs transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+                  className="rounded-lg bg-red-600 px-3 py-1.5 sm:px-4 sm:py-2 text-[11px] sm:text-xs font-semibold text-white hover:bg-red-700 shadow-xs transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
                 >
-                  {isDeletingWork && <span className="h-3.5 w-3.5 rounded-full border-2 border-white border-t-transparent animate-spin shrink-0" />}
+                  {isDeletingWork && <span className="h-3 w-3 sm:h-3.5 sm:w-3.5 rounded-full border-2 border-white border-t-transparent animate-spin shrink-0" />}
                   <span>{isDeletingWork ? 'Deleting...' : 'Permanently Delete'}</span>
                 </button>
               )}

@@ -396,7 +396,7 @@ function WorkManagementPage() {
     try {
       setIsSavingMetadata(true)
       const isDefaultCover = !editCover || editCover === defaultBookCover || editCover.includes('default-book-cover')
-      const targetCover = isDefaultCover ? undefined : editCover.trim()
+      const targetCover = isDefaultCover ? '' : editCover.trim()
 
       await updateWriterWorkMetadataServerFn({
         data: {
@@ -428,10 +428,8 @@ function WorkManagementPage() {
       work.status = editStatus
       work.visibility = editVisibility
       work.isMature = editIsMature
-      if (targetCover) {
-        work.cover = targetCover
-        setCoverUrl(targetCover)
-      }
+      work.cover = targetCover || defaultBookCover
+      setCoverUrl(targetCover || defaultBookCover)
       setWorkStatus(editStatus)
       setVisibility(editVisibility)
 
@@ -448,7 +446,7 @@ function WorkManagementPage() {
         status: editStatus,
         visibility: editVisibility,
         isMature: editIsMature,
-        cover: targetCover || work.cover,
+        cover: targetCover || defaultBookCover,
       })
 
       await reloadWriterWorksFromDb?.()
@@ -3056,7 +3054,10 @@ function WorkManagementPage() {
                     label="Cover Artwork"
                     currentImageUrl={editCover}
                     onImageUploaded={(url) => setEditCover(url)}
-                    onImageRemoved={() => setEditCover(defaultBookCover)}
+                    onImageRemoved={() => {
+                      setEditCover('')
+                      showToast('Cover removed — upload custom art or restore default cover anytime.', 'info')
+                    }}
                     folder="covers"
                     recommendedDimensions="512 × 763 px"
                     aspectRatioHint="Portrait"
@@ -3064,21 +3065,25 @@ function WorkManagementPage() {
                     allowPlatformPicker={true}
                   />
 
-                  <div className="flex items-center justify-between text-[11px] font-mono text-[var(--ink-muted)] pt-1">
-                    {editCover === defaultBookCover || editCover.includes('default-book-cover') ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-[var(--ink-muted)] pt-1">
+                    {!editCover ? (
+                      <span className="text-[var(--ink-muted)]">
+                        No preview selected (default cover applies on save)
+                      </span>
+                    ) : editCover === defaultBookCover || editCover.includes('default-book-cover') ? (
                       <span className="text-emerald-600 dark:text-emerald-400 font-medium">
                         ✓ Default editorial cover active
                       </span>
                     ) : (
                       <span>Custom artwork selected</span>
                     )}
-                    {editCover !== defaultBookCover && !editCover.includes('default-book-cover') && (
+                    {(!editCover || (editCover !== defaultBookCover && !editCover.includes('default-book-cover'))) && (
                       <button
                         type="button"
                         onClick={() => setEditCover(defaultBookCover)}
                         className="text-[var(--ink-muted)] hover:text-[var(--ink-primary)] underline cursor-pointer"
                       >
-                        Reset to Default Cover
+                        {!editCover ? 'Use Default Cover' : 'Reset to Default Cover'}
                       </button>
                     )}
                   </div>
@@ -3089,8 +3094,8 @@ function WorkManagementPage() {
                     </label>
                     <input
                       type="text"
-                      value={editCover === defaultBookCover ? '' : editCover}
-                      onChange={(e) => setEditCover(e.target.value || defaultBookCover)}
+                      value={!editCover || editCover === defaultBookCover || editCover.includes('default-book-cover') ? '' : editCover}
+                      onChange={(e) => setEditCover(e.target.value)}
                       placeholder="https://..."
                       className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs font-mono text-[var(--ink-muted)] focus:outline-none focus:border-[var(--ink-primary)]"
                     />

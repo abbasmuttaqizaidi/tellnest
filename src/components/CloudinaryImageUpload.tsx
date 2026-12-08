@@ -86,7 +86,7 @@ export const CloudinaryImageUpload: React.FC<CloudinaryImageUploadProps> = ({
 
   return (
     <div className={`space-y-2 ${className}`}>
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-1">
         <label className="block text-[11px] font-mono text-[var(--ink-secondary)]">
           {label}
         </label>
@@ -99,7 +99,7 @@ export const CloudinaryImageUpload: React.FC<CloudinaryImageUploadProps> = ({
         <>
           <div
             className={`relative group overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] ${
-            isCover ? 'w-full max-w-[260px] mx-auto aspect-[512/763] shadow-md' : 'w-full'
+            isCover ? 'w-full max-w-[180px] sm:max-w-[260px] mx-auto aspect-[512/763] shadow-md' : 'w-full'
           }`}
         >
           <img
@@ -110,8 +110,9 @@ export const CloudinaryImageUpload: React.FC<CloudinaryImageUploadProps> = ({
               isCover ? 'h-full aspect-[512/763]' : 'h-32 sm:h-40'
             }`}
           />
+          {/* Desktop hover overlay only (mobile uses dedicated touch buttons below preview) */}
           <div
-            className={`absolute inset-0 bg-black/65 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity flex items-center justify-center p-4 ${
+            className={`hidden sm:flex absolute inset-0 bg-black/65 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity items-center justify-center p-4 ${
               isCover ? 'flex-col gap-2' : 'gap-2 flex-wrap'
             }`}
           >
@@ -152,14 +153,14 @@ export const CloudinaryImageUpload: React.FC<CloudinaryImageUploadProps> = ({
           </div>
         </div>
 
-        {/* Mobile / touch fallback buttons when hover is unavailable */}
-        <div className="flex sm:hidden items-center justify-center gap-2 pt-1 flex-wrap">
+        {/* Mobile / touch controls when hover is unavailable */}
+        <div className="flex sm:hidden items-center justify-center gap-1.5 pt-1.5 flex-wrap">
           {allowPlatformPicker && (
             <button
               type="button"
               onClick={() => setIsPickerOpen(true)}
               disabled={isUploading}
-              className="py-1 px-2.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] text-[11px] font-mono cursor-pointer"
+              className="py-1 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] text-[11px] font-mono cursor-pointer active:scale-95 transition-transform"
             >
               Choose Library
             </button>
@@ -168,16 +169,20 @@ export const CloudinaryImageUpload: React.FC<CloudinaryImageUploadProps> = ({
             type="button"
             onClick={() => fileInputRef.current?.click()}
             disabled={isUploading}
-            className="py-1 px-2.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] text-[11px] font-mono cursor-pointer"
+            className="py-1 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-secondary)] text-[11px] font-mono cursor-pointer active:scale-95 transition-transform"
           >
             Upload New
           </button>
           {onImageRemoved && (
             <button
               type="button"
-              onClick={onImageRemoved}
+              onClick={(e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                onImageRemoved()
+              }}
               disabled={isUploading}
-              className="py-1 px-2.5 rounded-md border border-rose-500/30 text-rose-500 text-[11px] font-mono cursor-pointer"
+              className="py-1 px-2.5 rounded-lg border border-rose-500/40 bg-rose-500/5 text-rose-600 dark:text-rose-400 text-[11px] font-mono font-medium cursor-pointer active:scale-95 transition-transform"
             >
               Remove
             </button>
@@ -194,8 +199,8 @@ export const CloudinaryImageUpload: React.FC<CloudinaryImageUploadProps> = ({
             onDragLeave={() => setDragOver(false)}
             onDrop={handleDrop}
             onClick={() => fileInputRef.current?.click()}
-            className={`flex flex-col items-center justify-center p-5 rounded-lg border-2 border-dashed transition-all cursor-pointer ${
-              isCover ? 'w-full max-w-[260px] mx-auto aspect-[512/763]' : ''
+            className={`flex flex-col items-center justify-center p-4 sm:p-5 rounded-lg border-2 border-dashed transition-all cursor-pointer ${
+              isCover ? 'w-full max-w-[180px] sm:max-w-[260px] mx-auto aspect-[512/763]' : ''
             } ${
               dragOver
                 ? 'border-[var(--ink-primary)] bg-[var(--bg-subtle)]'
@@ -225,12 +230,12 @@ export const CloudinaryImageUpload: React.FC<CloudinaryImageUploadProps> = ({
           </div>
 
           {allowPlatformPicker && (
-            <div className={`flex items-center justify-center ${isCover ? 'max-w-[260px] mx-auto' : ''}`}>
+            <div className={`flex items-center justify-center ${isCover ? 'max-w-[180px] sm:max-w-[260px] mx-auto' : ''}`}>
               <button
                 type="button"
                 onClick={() => setIsPickerOpen(true)}
                 disabled={isUploading}
-                className="w-full py-2 px-4 rounded-lg bg-white text-black border border-slate-200 hover:bg-slate-50 hover:border-slate-300 text-xs font-mono font-medium transition cursor-pointer shadow-xs text-center"
+                className="w-full py-1.5 sm:py-2 px-3 sm:px-4 rounded-lg bg-white text-black border border-slate-200 hover:bg-slate-50 hover:border-slate-300 text-[11px] sm:text-xs font-mono font-medium transition cursor-pointer shadow-xs text-center"
               >
                 Choose from Library
               </button>

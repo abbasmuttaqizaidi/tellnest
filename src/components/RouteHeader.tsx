@@ -173,18 +173,18 @@ export function RouteHeader({ title, subtitle, rightExtra, className = '' }: Rou
                 setRouteMenuOpen((prev) => !prev)
                 setDropdownOpen(false)
               }}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 -ml-1 rounded-lg text-sm sm:text-base font-serif font-bold text-[var(--ink-primary)] hover:bg-[var(--bg-surface)] hover:border-[var(--border-strong)] border border-transparent transition-all cursor-pointer select-none group ${
+              className={`inline-flex max-w-full items-center gap-1.5 px-2.5 py-1 -ml-1 rounded-lg text-sm sm:text-base font-serif font-bold text-[var(--ink-primary)] hover:bg-[var(--bg-surface)] hover:border-[var(--border-strong)] border border-transparent transition-all cursor-pointer select-none group ${
                 routeMenuOpen ? 'bg-[var(--bg-surface)] border-[var(--border-strong)] shadow-2xs' : 'hover:shadow-2xs'
               }`}
               aria-expanded={routeMenuOpen}
               aria-haspopup="true"
               title="Click to switch route"
             >
-              <span className="inline font-inherit text-inherit leading-none tracking-tight font-bold">
+              <span className="truncate font-inherit text-inherit leading-none tracking-tight font-bold">
                 {title}
               </span>
               <ChevronDown
-                className={`h-3.5 w-3.5 text-[var(--ink-muted)] group-hover:text-[var(--ink-primary)] transition-transform duration-200 ${
+                className={`h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)] group-hover:text-[var(--ink-primary)] transition-transform duration-200 ${
                   routeMenuOpen ? 'rotate-180' : ''
                 }`}
               />

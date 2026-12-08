@@ -18,6 +18,24 @@ const FAST_GPU_TRANSITION = {
   ease: 'easeOut' as const,
 }
 
+function ContestHowToWinBanner({ formattedMonth, prizeAmount }: { formattedMonth: string; prizeAmount: string }) {
+  return (
+    <div className="hidden sm:block rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-2 text-[11px] text-[var(--ink-secondary)] space-y-1">
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--ink-primary)]">
+          How to Win • {prizeAmount}
+        </span>
+        <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 font-semibold shrink-0">
+          100% Free
+        </span>
+      </div>
+      <p className="leading-snug font-sans">
+        Publish in {formattedMonth} • Collect verified reader likes • Top story wins {prizeAmount} via direct UPI.
+      </p>
+    </div>
+  )
+}
+
 export function ContestDetailsModal({ isOpen, onClose, initialData }: ContestDetailsModalProps) {
   const [data, setData] = useState<ContestPublicPageData | null>(initialData || null)
   const [isLoading, setIsLoading] = useState(false)
@@ -192,15 +210,8 @@ export function ContestDetailsModal({ isOpen, onClose, initialData }: ContestDet
                           </div>
                         </div>
 
-                        {/* Single-line How to Win */}
-                        <div className="text-[11px] text-[var(--ink-secondary)] bg-[var(--bg-subtle)] px-3 py-2 rounded-lg border border-[var(--border-subtle)] flex items-center justify-between gap-2">
-                          <p className="truncate">
-                            <strong className="text-[var(--ink-primary)]">How to Win:</strong> Publish in {formattedMonth}. Highest reader likes wins.
-                          </p>
-                          <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 font-semibold shrink-0">
-                            100% Free
-                          </span>
-                        </div>
+                        {/* Full readable How to Win Banner (no truncation on mobile) */}
+                        <ContestHowToWinBanner formattedMonth={formattedMonth} prizeAmount={prizeAmount} />
                       </motion.div>
                     ) : (
                       /* VIEW 2: SCALED-DOWN MINI-CARDS & ADMIN DETAILS */
@@ -252,10 +263,8 @@ export function ContestDetailsModal({ isOpen, onClose, initialData }: ContestDet
                           </div>
                         </div>
 
-                        {/* Single-line How to Win */}
-                        <p className="text-[11px] text-[var(--ink-secondary)] truncate font-sans px-0.5">
-                          <strong className="text-[var(--ink-primary)]">How to Win:</strong> Publish in {formattedMonth} with free entry • Max verified likes wins.
-                        </p>
+                        {/* Full readable How to Win Banner (no truncation on mobile) */}
+                        <ContestHowToWinBanner formattedMonth={formattedMonth} prizeAmount={prizeAmount} />
 
                         {/* Admin Decided Details Card with Genre Highlight */}
                         <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3 space-y-2">

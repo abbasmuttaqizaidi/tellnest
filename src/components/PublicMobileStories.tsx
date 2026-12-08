@@ -1769,7 +1769,7 @@ export function PublicMobileStories({
               className="flex items-center gap-2 py-1.5 px-2.5 rounded-lg text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] transition-colors"
             >
               <Trophy className="h-4 w-4 text-amber-500" />
-              <span>₹2,000 Writing Contest</span>
+              <span>Monthly Writing Contest</span>
             </Link>
 
             <button

@@ -940,3 +940,19 @@ test('Contest Client Refresh & Admin Form Sync Invariants', () => {
   assert.ok(adminCode.includes('contestEndDateInput'), 'Admin panel must allow editing contest end date')
   assert.ok(adminCode.includes('contestRulesInput'), 'Admin panel must allow editing contest rules_notes')
 })
+
+test('Mobile How-to-Win Banner Removal Invariants across Home, ContestDetailsModal, and /writing-contests', () => {
+  const bannerPath = path.join(rootDir, 'src/components/MobileContestBanner.tsx')
+  assert.equal(fs.existsSync(bannerPath), false, 'MobileContestBanner.tsx must be removed')
+  const loggedInHomeCode = fs.readFileSync(path.join(rootDir, 'src/components/home/LoggedInHome.tsx'), 'utf8')
+  const mobileStoriesCode = fs.readFileSync(path.join(rootDir, 'src/components/PublicMobileStories.tsx'), 'utf8')
+  const contestsPageCode = fs.readFileSync(path.join(rootDir, 'src/routes/writing-contests.tsx'), 'utf8')
+  const detailsModalCode = fs.readFileSync(path.join(rootDir, 'src/components/ContestDetailsModal.tsx'), 'utf8')
+  const announcementCode = fs.readFileSync(path.join(rootDir, 'src/components/MobileContestAnnouncementModal.tsx'), 'utf8')
+
+  assert.ok(!loggedInHomeCode.includes('MobileContestBanner'), 'LoggedInHome must not render MobileContestBanner')
+  assert.ok(!mobileStoriesCode.includes('MobileContestBanner'), 'PublicMobileStories must not render MobileContestBanner')
+  assert.ok(!contestsPageCode.includes('MobileContestBanner'), '/writing-contests must not render MobileContestBanner')
+  assert.ok(detailsModalCode.includes('hidden sm:block rounded-xl'), 'ContestDetailsModal must hide How to Win banner on mobile viewports')
+  assert.ok(!announcementCode.includes('How to Win:'), 'MobileContestAnnouncementModal must not render How to Win banner strip')
+})

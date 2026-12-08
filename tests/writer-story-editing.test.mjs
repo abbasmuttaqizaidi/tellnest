@@ -252,3 +252,59 @@ test('Writer Manuscript Editing UI Invariants: write.manage and write.new', asyn
     'getWriterWorkDetailsServerFn must fetch work_tags from database'
   )
 })
+
+test('Mobile Cover Removal & Bind Manuscript CTA Layout Invariants', () => {
+  const uploadCode = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/CloudinaryImageUpload.tsx'),
+    'utf-8'
+  )
+  const newWorkCode = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/routes/write.new.tsx'),
+    'utf-8'
+  )
+  const manageCode = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/routes/write.manage.$workId.tsx'),
+    'utf-8'
+  )
+
+  // 1. Desktop hover overlay must be hidden on mobile so touch buttons never get blocked
+  assert.ok(
+    uploadCode.includes('hidden sm:flex absolute inset-0'),
+    'CloudinaryImageUpload hover overlay must be desktop-only (hidden sm:flex)'
+  )
+  assert.ok(
+    uploadCode.includes('e.stopPropagation()'),
+    'Mobile Remove button must stop propagation cleanly'
+  )
+
+  // 2. Cover Artwork <aside> must only stick on desktop (lg:sticky lg:top-20) so mobile layout never overlaps
+  assert.ok(
+    newWorkCode.includes('lg:sticky lg:top-20'),
+    'write.new Cover Artwork aside must only use sticky positioning on lg+ screens'
+  )
+  assert.ok(
+    !newWorkCode.includes('xl:col-span-4 sticky top-20'),
+    'write.new Cover Artwork aside must NOT apply sticky top-20 on mobile viewports'
+  )
+
+  // 3. Remove button must actually clear cover state (instead of resetting to the identical defaultCover)
+  assert.ok(
+    newWorkCode.includes("setCover('')"),
+    'write.new onImageRemoved must clear cover state so Remove visibly updates UI'
+  )
+  assert.ok(
+    manageCode.includes("setEditCover('')"),
+    'write.manage onImageRemoved must clear editCover state so Remove visibly updates UI'
+  )
+
+  // 4. Bind Manuscript & Begin Chapter 1 button wraps cleanly on mobile without single-line truncation & Cancel Link is block w-full
+  assert.ok(
+    newWorkCode.includes('block w-full sm:w-auto shrink-0'),
+    'Cancel Link wrapper must fill width cleanly on mobile'
+  )
+  assert.ok(
+    newWorkCode.includes('whitespace-normal sm:whitespace-nowrap') &&
+      newWorkCode.includes('<span>Bind Manuscript &amp; Begin Chapter 1</span>'),
+    'Bind Manuscript button must allow clean mobile wrapping without truncation'
+  )
+})

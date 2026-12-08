@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { Trophy, X, ArrowRight } from 'lucide-react'
 import { Link, useRouterState } from '@tanstack/react-router'
 import { useScrollLock } from '../lib/scrollLock'
+import { getActiveContestServerFn, type ContestInfo } from '../server/contests'
 
 export const MOBILE_CONTEST_DISMISSAL_KEY = 'hatchpen_mobile_contest_modal_dismissed_at'
 export const MOBILE_CONTEST_COOLDOWN_MS = 48 * 60 * 60 * 1000 // 48 Hours
@@ -11,12 +12,28 @@ export const MOBILE_CONTEST_COOLDOWN_MS = 48 * 60 * 60 * 1000 // 48 Hours
 export function MobileContestAnnouncementModal() {
   const [isOpen, setIsOpen] = useState(false)
   const [mounted, setMounted] = useState(false)
+  const [activeContest, setActiveContest] = useState<ContestInfo | null>(null)
   const routerState = useRouterState()
   const currentPath = routerState?.location?.pathname || ''
 
   useEffect(() => {
     setMounted(true)
   }, [])
+
+  useEffect(() => {
+    if (!isOpen) return
+    let isMounted = true
+    getActiveContestServerFn({ data: 'monthly-indie-contest' })
+      .then((res) => {
+        if (isMounted && res?.contest) {
+          setActiveContest(res.contest)
+        }
+      })
+      .catch(() => {})
+    return () => {
+      isMounted = false
+    }
+  }, [isOpen])
 
   // Lock background scroll strictly when open
   useScrollLock(isOpen)
@@ -132,7 +149,7 @@ export function MobileContestAnnouncementModal() {
               id="mobile-contest-modal-title"
               className="font-serif text-lg font-bold text-[var(--ink-primary)] tracking-tight leading-snug mb-1.5"
             >
-              Win ₹2,000 Cash Prize
+              Win ₹{(activeContest?.prize_inr || 2000).toLocaleString()} Cash Prize
             </h3>
             <p className="text-xs text-[var(--ink-muted)] leading-relaxed mb-4">
               Publish your original story on HatchPen. Free entry for all writers • Winner decided by verified reader likes.
