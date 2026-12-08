@@ -15,6 +15,9 @@ import { hasActiveClientSession } from '../lib/authSession'
 // Code-split heavy interactive modals so they are never bundled into the public SSR/CWV critical path
 const AuthModal = React.lazy(() => import('../components/AuthModal').then((m) => ({ default: m.AuthModal })))
 const PublicWriteModal = React.lazy(() => import('../components/PublicWriteModal').then((m) => ({ default: m.PublicWriteModal })))
+const GoogleOneTapPrompt = React.lazy(() =>
+  import('../components/GoogleOneTapPrompt').then((m) => ({ default: m.GoogleOneTapPrompt }))
+)
 const MobileContestAnnouncementModal = React.lazy(() => import('../components/MobileContestAnnouncementModal').then((m) => ({ default: m.MobileContestAnnouncementModal })))
 const ManuscriptExtractedAlertModal = React.lazy(() =>
   import('../components/studio/ManuscriptExtractedAlertModal').then((m) => ({ default: m.ManuscriptExtractedAlertModal }))
@@ -495,6 +498,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
       <Suspense fallback={null}>
         <AuthModal />
         <PublicWriteModal />
+        {Boolean(CLERK_PUBLISHABLE_KEY) && !rootData?.isAuthenticated && <GoogleOneTapPrompt />}
         <MobileContestAnnouncementModal />
         <GlobalManuscriptModals />
       </Suspense>

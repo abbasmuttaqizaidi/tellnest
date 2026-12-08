@@ -243,11 +243,21 @@ export function AuthModal() {
     }
   }
 
+  const handleDismissModal = () => {
+    if (!authModalCanClose) return
+    try {
+      if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/read/')) {
+        sessionStorage.removeItem('hatchpen_auth_return_url')
+      }
+    } catch {}
+    closeAuthModal()
+  }
+
   return (
     <div
       className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs transition-opacity animate-in fade-in duration-200"
       onClick={(e) => {
-        if (authModalCanClose && e.target === e.currentTarget) closeAuthModal()
+        if (authModalCanClose && e.target === e.currentTarget) handleDismissModal()
       }}
     >
       <div className="relative w-full max-w-sm rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-2xl transition-all">
@@ -258,7 +268,7 @@ export function AuthModal() {
         {authModalCanClose && (
           <button
             type="button"
-            onClick={closeAuthModal}
+            onClick={handleDismissModal}
             aria-label="Close modal"
             className="absolute top-4 right-4 rounded-full p-1.5 text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)] transition-colors cursor-pointer"
           >

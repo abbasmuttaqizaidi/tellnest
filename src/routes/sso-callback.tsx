@@ -11,6 +11,7 @@ import {
   sanitizeInternalReturnUrl,
 } from '../lib/authSession'
 import { getUserOnboardingStatusServerFn } from '../server/authors'
+import { clearClientAuthUserCache } from './__root'
 
 export const Route = createFileRoute('/sso-callback')({
   head: () =>
@@ -71,6 +72,11 @@ export default function SSOCallbackPage() {
     hasRedirectedRef.current = true
     const finalDest = dest || getTargetDestination()
     clearOAuthInFlight()
+    if (finalDest !== '/onboarding') {
+      try {
+        sessionStorage.removeItem('hatchpen_auth_return_url')
+      } catch {}
+    }
     navigate({ to: (finalDest || '/') as any, replace: true })
   }
 
@@ -94,6 +100,10 @@ export default function SSOCallbackPage() {
       setProgress(100)
       setStatusText('Ready. Opening your reading desk...')
 
+      try {
+        sessionStorage.removeItem('hatchpen_just_logged_out')
+      } catch {}
+      clearClientAuthUserCache()
       markClientSessionActive()
       clearOAuthInFlight()
 

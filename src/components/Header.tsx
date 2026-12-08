@@ -66,15 +66,22 @@ export default function Header({ serverAuthenticated, serverUser }: HeaderProps 
     return false
   })
 
-  // Listen to cross-app logout event so Header instantly drops all auth UI in 0ms
+  // Listen to cross-app logout/login events so Header instantly updates auth UI in 0ms
   useEffect(() => {
     const handleLogout = () => {
       setOptimisticLoggedOut(true)
       setUserMenuOpen(false)
       setMobileDrawerOpen(false)
     }
+    const handleLogin = () => {
+      setOptimisticLoggedOut(false)
+    }
     window.addEventListener('hatchpen:logged-out', handleLogout)
-    return () => window.removeEventListener('hatchpen:logged-out', handleLogout)
+    window.addEventListener('hatchpen:logged-in', handleLogin)
+    return () => {
+      window.removeEventListener('hatchpen:logged-out', handleLogout)
+      window.removeEventListener('hatchpen:logged-in', handleLogin)
+    }
   }, [])
 
   const isExplicitlyLoggedOut =

@@ -148,11 +148,16 @@ function HomePage() {
     return typeof window !== 'undefined' && sessionStorage.getItem('hatchpen_just_logged_out') === 'true'
   })
 
-  // Hook 2: Logout event listener
+  // Hook 2: Logout & Login event listeners
   React.useEffect(() => {
     const handleLogout = () => setIsLoggedOut(true)
+    const handleLogin = () => setIsLoggedOut(false)
     window.addEventListener('hatchpen:logged-out', handleLogout)
-    return () => window.removeEventListener('hatchpen:logged-out', handleLogout)
+    window.addEventListener('hatchpen:logged-in', handleLogin)
+    return () => {
+      window.removeEventListener('hatchpen:logged-out', handleLogout)
+      window.removeEventListener('hatchpen:logged-in', handleLogin)
+    }
   }, [])
 
   // Hook 3: Session grace period expiration state

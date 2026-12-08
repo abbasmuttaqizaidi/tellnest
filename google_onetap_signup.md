@@ -107,11 +107,11 @@ Error 400: invalid_request
 
 ---
 
-## 5. Google One Tap App Integration
+## 5. Google One Tap App Integration (All Routes)
 
-The app now renders Clerk's **Google One Tap** prompt alongside the existing Google OAuth button. The prompt is limited to signed-out visitors on `/` and `/login`, and is hidden while an auth modal is open. Successful sign-in and sign-up use the app's existing `/sso-callback` flow, which resolves onboarding before navigating users.
+The app renders Clerk's **Google One Tap** prompt globally across all routes (excluding `/sso-callback` and `/onboarding`) for confirmed signed-out visitors, hidden whenever an auth or write modal (`isAuthModalOpen` / `isPublicWriteModalOpen`) is active or an OAuth/client session is already in progress. Successful sign-in and sign-up route through `/sso-callback`, which resolves DB onboarding, reader-gate return URLs, and company studio context cleanly.
 
-The implementation is in [`src/components/GoogleOneTapPrompt.tsx`](./src/components/GoogleOneTapPrompt.tsx) and is mounted from [`src/routes/__root.tsx`](./src/routes/__root.tsx). It uses the installed Clerk React package's `<GoogleOneTap />` export and sends both sign-in and sign-up through `/sso-callback` (not `/auth/callback`, which is not an app route here).
+The implementation lives in [`src/components/GoogleOneTapPrompt.tsx`](./src/components/GoogleOneTapPrompt.tsx) (backed by [`src/lib/googleOneTap.ts`](./src/lib/googleOneTap.ts)) and is lazy-mounted via `React.lazy` inside `<Suspense>` in [`src/routes/__root.tsx`](./src/routes/__root.tsx) whenever `CLERK_PUBLISHABLE_KEY` is configured and `!rootData?.isAuthenticated`.
 
 ### Available Props (Verified in Installed `@clerk/shared` Types)
 From `GoogleOneTapProps`:
@@ -135,13 +135,13 @@ From `GoogleOneTapProps`:
 ```
 
 ### Clerk Dashboard & Origin Checklist Before Production Use
-1. **Google Cloud Console -> Authorised JavaScript origins** must include every browser origin rendering `<GoogleOneTap />` (for example, `https://hatchpen.com`; add `http://localhost:3000` only if testing locally with custom credentials).
+1. **Google Cloud Console -> Authorised JavaScript origins** must include every browser origin rendering `<GoogleOneTap />` (for example, `https://hatchpen.com` and `https://www.hatchpen.com`; add `http://localhost:3000` only if testing locally with custom credentials).
 2. **Clerk Dashboard -> SSO connections -> Google** must have Google enabled with custom credentials in Production (One Tap reuses the same Google Client ID configured on your Clerk Google connection).
 3. Verify Content Security Policy (if any custom headers are added later) allows `https://accounts.google.com/gsi/client` script/iframe/connect sources and FedCM.
 
 ### Common Google One Tap Issues & Solutions
 - **`gsi_client: Invalid client_id or unauthorized origin`**:
-  - The current browser origin (`https://hatchpen.com` or `http://localhost:3000`) is missing from **Authorised JavaScript origins** in Google Cloud Console, or Clerk Production is missing custom Google credentials.
+  - The current browser origin (`https://hatchpen.com`, `https://www.hatchpen.com`, or `http://localhost:3000`) is missing from **Authorised JavaScript origins** in Google Cloud Console, or Clerk Production is missing custom Google credentials.
 - **Prompt Does Not Appear During Testing**:
   - User is already signed into Clerk on that browser.
   - User dismissed the One Tap prompt recently (Google's SDK enforces an exponential cooldown period per origin).
@@ -150,11 +150,12 @@ From `GoogleOneTapProps`:
 
 ---
 
-## 6. Post-Setup Verification Checklist
+## 6. Post-Setup Verification Checklist (HatchPen Production)
 
-1. Open `https://www.usetherelay.com/signup` in a mobile browser or desktop Incognito window.
-2. Click **"Continue with Google"**.
-3. Confirm Google shows your branded consent screen (*"Sign in to continue to The Relay"*) instead of `Error 400: Missing required parameter: client_id`.
-4. Complete Google sign-in and confirm it redirects cleanly:
-   - `accounts.google.com` -> `https://clerk.usetherelay.com/v1/oauth_callback` -> `https://www.usetherelay.com/signup/sso-callback` -> `/auth/callback` -> `/get-started`.
-5. Confirm role selection (`Community Member` or `Verified Business`) on `/get-started` navigates directly to `/insights` or `/onboarding` without looping.
+1. Open `https://hatchpen.com` (and `/discover`, `/works/<slug>`, `/login`) in a mobile browser or desktop Incognito window signed into a Google account.
+2. Confirm the Google One Tap prompt appears without `[GSI_LOGGER]` or `Error 400: Missing required parameter: client_id` console errors.
+3. Complete sign-in with a **new** Google account and confirm redirect flow:
+   - `/sso-callback` -> `/onboarding` -> returns to your original route (or `/`).
+4. Sign out, test in a fresh Incognito window with an **existing** onboarded account, and confirm redirect flow:
+   - `/sso-callback` -> returns directly to your original route (or `/`) without onboarding loops.
+5. Verify One Tap stays hidden when already signed in, on `/sso-callback`, on `/onboarding`, and while `AuthModal` is open (e.g., on gated `/read/<work>/<chapter-2>`).
