@@ -545,6 +545,7 @@ function WorkDetailPage() {
     return Number(work?.totalSaves ?? (work as any)?.save_count ?? 0)
   })
   const [isHeartSubmitting, setIsHeartSubmitting] = useState<boolean>(false)
+  const [isSaveSubmitting, setIsSaveSubmitting] = useState<boolean>(false)
   const [isHeartBouncing, setIsHeartBouncing] = useState<boolean>(false)
   const [showHeartBurst, setShowHeartBurst] = useState<boolean>(false)
   const [authorModalOpen, setAuthorModalOpen] = useState<boolean>(false)
@@ -685,12 +686,27 @@ function WorkDetailPage() {
   }, [work?.id, user?.id])
 
   // Toggle Save Work
-  const handleToggleSave = () => {
-    if (!work?.id) return
+  const handleToggleSave = async () => {
+    if (!work?.id || isSaveSubmitting) return
+    if (!user) {
+      void toggleSaveWork(work.id)
+      return
+    }
     const currentlySaved = isWorkSaved(work.id)
-    toggleSaveWork(work.id)
-    if (user) {
-      setWorkSaveCount((prev) => Math.max(0, currentlySaved ? prev - 1 : prev + 1))
+    const prevCount = workSaveCount
+    setIsSaveSubmitting(true)
+    setWorkSaveCount((prev) => Math.max(0, currentlySaved ? prev - 1 : prev + 1))
+    try {
+      const res = await toggleSaveWork(work.id)
+      if (res && typeof res.saveCount === 'number') {
+        setWorkSaveCount(res.saveCount)
+      } else if (res && res.success === false) {
+        setWorkSaveCount(prevCount)
+      }
+    } catch {
+      setWorkSaveCount(prevCount)
+    } finally {
+      setIsSaveSubmitting(false)
     }
   }
 

@@ -1,10 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 import {
   projectToCompactLibraryWork,
   executeGetCompactLibraryWorks,
   executeGetLibraryWorkDetail,
 } from '../src/server/library.ts'
+import { executeToggleBookmark } from '../src/server/works.ts'
 
 test('Library Backend: projectToCompactLibraryWork strictly retains only required compact fields', () => {
   const rawData = {
@@ -160,4 +163,174 @@ test('Library Backend: executeGetLibraryWorkDetail falls back gracefully to cata
   assert.equal(detail.title, 'A Winter in Kyoto')
   assert.ok(detail.author.name, 'Author name present')
   assert.ok(detail.description, 'Description present')
+})
+
+test('Story Save Audit: executeToggleBookmark enforces auth, resolves slug to UUID, and updates save_count cleanly', async () => {
+  await assert.rejects(
+    async () => {
+      await executeToggleBookmark({ workId: '58640adb-e096-4a54-9bb7-de238b2a41ff' }, {
+        getAuthState: async () => ({ userId: null }),
+      })
+    },
+    { message: /Authentication required/ }
+  )
+
+  await assert.rejects(
+    async () => {
+      await executeToggleBookmark(
+        { clerkUserId: 'user_attacker', workId: '58640adb-e096-4a54-9bb7-de238b2a41ff' },
+        { getAuthState: async () => ({ userId: 'user_real' }) }
+      )
+    },
+    { message: /Unauthorized bookmark operation/ }
+  )
+
+  let insertedWorkId = null
+  let updatedSaveCount = null
+  let existingRow = null
+  let currentBookmarks = []
+
+  const mockAdmin = {
+    from(table) {
+      if (table === 'profiles') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({ data: { id: 'prof-1' }, error: null }),
+            }),
+          }),
+        }
+      }
+      if (table === 'works') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: {
+                  id: '58640adb-e096-4a54-9bb7-de238b2a41ff',
+                  slug: 'fatal-rose',
+                  save_count: updatedSaveCount ?? 5,
+                },
+                error: null,
+              }),
+            }),
+          }),
+          update: (payload) => ({
+            eq: async () => {
+              updatedSaveCount = payload.save_count
+              return { error: null }
+            },
+          }),
+        }
+      }
+      if (table === 'bookmarks') {
+        return {
+          select: (cols) => {
+            if (cols === 'work_id') {
+              return {
+                eq: () => ({
+                  order: async () => ({
+                    data: currentBookmarks.map((id) => ({ work_id: id })),
+                    error: null,
+                  }),
+                }),
+              }
+            }
+            return {
+              eq: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({ data: existingRow, error: null }),
+                }),
+              }),
+            }
+          },
+          insert: async (payload) => {
+            insertedWorkId = payload.work_id
+            existingRow = { id: 'bm-1' }
+            currentBookmarks = [payload.work_id]
+            return { error: null }
+          },
+          delete: () => ({
+            eq: () => ({
+              eq: () => ({
+                select: async () => {
+                  existingRow = null
+                  currentBookmarks = []
+                  return { data: [{ id: 'bm-1' }], error: null }
+                },
+              }),
+            }),
+          }),
+        }
+      }
+      throw new Error(`Unexpected table ${table}`)
+    },
+  }
+
+  // Save using slug -> resolves canonical UUID cleanly
+  const savedRes = await executeToggleBookmark(
+    { clerkUserId: 'user_real', workId: 'fatal-rose' },
+    {
+      getAuthState: async () => ({ userId: 'user_real' }),
+      createAdminClient: () => mockAdmin,
+    }
+  )
+  assert.equal(savedRes.success, true)
+  assert.equal(savedRes.isSaved, true)
+  assert.equal(insertedWorkId, '58640adb-e096-4a54-9bb7-de238b2a41ff')
+  assert.equal(savedRes.saveCount, 6)
+  assert.deepEqual(savedRes.bookmarkIds, ['58640adb-e096-4a54-9bb7-de238b2a41ff'])
+
+  // Unsave using UUID -> decrements cleanly back to 5
+  const unsavedRes = await executeToggleBookmark(
+    { clerkUserId: 'user_real', workId: '58640adb-e096-4a54-9bb7-de238b2a41ff' },
+    {
+      getAuthState: async () => ({ userId: 'user_real' }),
+      createAdminClient: () => mockAdmin,
+    }
+  )
+  assert.equal(unsavedRes.success, true)
+  assert.equal(unsavedRes.isSaved, false)
+  assert.equal(unsavedRes.saveCount, 5)
+  assert.deepEqual(unsavedRes.bookmarkIds, [])
+})
+
+test('Story Save Audit: executeToggleBookmark absorbs duplicate 23505 races without double-incrementing and checks UI concurrency guards', async () => {
+  let saveCountWrites = 0
+  const raceAdmin = {
+    from(table) {
+      if (table === 'profiles') {
+        return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { id: 'p1' }, error: null }) }) }) }
+      }
+      if (table === 'works') {
+        return {
+          select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { id: '58640adb-e096-4a54-9bb7-de238b2a41ff', slug: 's', save_count: 10 }, error: null }) }) }),
+          update: () => ({ eq: async () => { saveCountWrites++; return { error: null } } }),
+        }
+      }
+      if (table === 'bookmarks') {
+        return {
+          select: (cols) =>
+            cols === 'work_id'
+              ? { eq: () => ({ order: async () => ({ data: [{ work_id: '58640adb-e096-4a54-9bb7-de238b2a41ff' }], error: null }) }) }
+              : { eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }) },
+          insert: async () => ({ error: { code: '23505', message: 'duplicate key value violates unique constraint' } }),
+        }
+      }
+      throw new Error(`Unexpected table ${table}`)
+    },
+  }
+
+  const raceRes = await executeToggleBookmark(
+    { workId: '58640adb-e096-4a54-9bb7-de238b2a41ff' },
+    { getAuthState: async () => ({ userId: 'u1' }), createAdminClient: () => raceAdmin }
+  )
+  assert.equal(raceRes.isSaved, true)
+  assert.equal(raceRes.saveCount, 10)
+  assert.equal(saveCountWrites, 0, 'Duplicate key race must NOT increment save_count twice')
+
+  const appCtx = fs.readFileSync(path.resolve('src/context/AppContext.tsx'), 'utf8')
+  const workRoute = fs.readFileSync(path.resolve('src/routes/works.$workId.tsx'), 'utf8')
+  assert.ok(appCtx.includes('pendingBookmarkWorkIdsRef') && appCtx.includes('persistBookmarksCache'), 'AppContext must guard rapid toggles and sync hatchpen_cached_bookmarks')
+  assert.ok(workRoute.includes('isSaveSubmitting') && workRoute.includes('setWorkSaveCount(prevCount)'), 'works.$workId must lock rapid clicks and roll back save count on error')
 })

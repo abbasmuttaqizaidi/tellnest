@@ -138,15 +138,18 @@ export async function executeGetCompactLibraryWorks(dependencies: {
         const { data: supaRows, error: supaErr } = await query
 
         if (!supaErr && Array.isArray(supaRows) && supaRows.length > 0) {
-          rows = supaRows.map((r: any) => ({
-            id: r.id,
-            slug: r.slug,
-            title: r.title,
-            cover: r.cover_image_path || '/default-book-cover.webp',
-            chaptersCount: r.chapter_count || 1,
-            authorName: r.profiles?.display_name || r.profiles?.username || 'Author',
-            genre: r.work_genres?.[0]?.genres?.name || 'Fiction',
-          }))
+          rows = supaRows.map((r: any) => {
+            const prof = Array.isArray(r.profiles) ? r.profiles[0] : r.profiles
+            return {
+              id: r.id,
+              slug: r.slug,
+              title: r.title,
+              cover: r.cover_image_path || '/default-book-cover.webp',
+              chaptersCount: Number(r.chapter_count ?? 1),
+              authorName: prof?.display_name || prof?.username || 'Author',
+              genre: r.work_genres?.[0]?.genres?.name || 'Fiction',
+            }
+          })
         }
       } catch (supaEx) {
         console.warn('[executeGetCompactLibraryWorks] Supabase REST query exception:', supaEx)

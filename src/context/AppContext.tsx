@@ -84,7 +84,7 @@ interface AppContextType {
 
   // Library & Reading
   savedWorkIds: string[]
-  toggleSaveWork: (workId: string) => void
+  toggleSaveWork: (workId: string) => void | Promise<{ success: boolean; isSaved?: boolean; saveCount?: number } | void>
   isWorkSaved: (workId: string) => boolean
   readingProgress: Record<string, ReadingProgress>
   isReadingProgressLoading: boolean
@@ -266,6 +266,7 @@ export function AppProvider({ children, initialAuthUser }: AppProviderProps) {
   const [writerWorksError, setWriterWorksError] = useState<string | null>(null)
   const writerWorksReqSeqRef = React.useRef(0)
   const autoLoadedWriterUserRef = React.useRef<string | null>(null)
+  const pendingBookmarkWorkIdsRef = React.useRef<Set<string>>(new Set())
   const currentPathname = useRouterState({ select: (s) => s.location.pathname })
   const [writerTotalReads, setWriterTotalReads] = useState(0)
   const [writerTotalSaves, setWriterTotalSaves] = useState(0)
@@ -1230,8 +1231,24 @@ export function AppProvider({ children, initialAuthUser }: AppProviderProps) {
     })
   }
 
-  const toggleSaveWork = (workId: string) => {
-    const targetWork = getWorkById(workId)
+  const persistBookmarksCache = (ids: string[]): string[] => {
+    const deduped = Array.from(new Set(ids.filter(Boolean)))
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('hatchpen_cached_bookmarks', JSON.stringify(deduped))
+      } catch (e) {}
+    }
+    return deduped
+  }
+
+  const toggleSaveWork = async (
+    workId: string
+  ): Promise<{ success: boolean; isSaved?: boolean; saveCount?: number } | void> => {
+    const cleanWorkId = typeof workId === 'string' ? workId.trim() : ''
+    if (!cleanWorkId) return
+
+    const targetWork = getWorkById(cleanWorkId)
+    const resolvedWorkId = targetWork?.id || cleanWorkId
 
     // 1. Strict Requirement: If user is not signed in, show Sign In / Sign Up modal immediately
     if (!isSignedIn || !user) {
@@ -1253,46 +1270,85 @@ export function AppProvider({ children, initialAuthUser }: AppProviderProps) {
       return
     }
 
-    // 2. Optimistic UI update
-    const currentlySaved = savedWorkIds.includes(workId)
-    setSavedWorkIds(prev => {
-      if (currentlySaved) {
-        showToast('Removed from Library')
-        return prev.filter(id => id !== workId)
-      } else {
-        showToast('Saved to your Library')
-        return [...prev, workId]
-      }
-    })
+    // 2. Per-work in-flight lock prevents rapid double-click DB/state races
+    if (pendingBookmarkWorkIdsRef.current.has(resolvedWorkId)) {
+      return
+    }
+    pendingBookmarkWorkIdsRef.current.add(resolvedWorkId)
 
-    // 3. Strict Requirement: Persist directly to PostgreSQL database (no localStorage)
-    toggleBookmarkServerFn({
-      data: {
-        clerkUserId: user.id,
-        workId,
-      },
-    })
-      .then((res) => {
-        if (res && Array.isArray(res.bookmarkIds)) {
-          setSavedWorkIds(res.bookmarkIds)
-        }
-        if (res?.success && res?.isSaved === true) {
-          const workForAnalytics = targetWork || getWorkById(workId) || { id: workId }
-          trackAnalyticsEvent(
-            'story_bookmark',
-            buildStoryAnalyticsParams(workForAnalytics, true),
-            { dedupeKey: `story_bookmark:${workId}`, dedupeWindowMs: 1000 }
+    // 3. Optimistic UI + localStorage cache + catalog save count update
+    const currentlySaved =
+      savedWorkIds.includes(resolvedWorkId) || savedWorkIds.includes(cleanWorkId)
+    const previousSavedIds = savedWorkIds
+    const nextOptimisticIds = currentlySaved
+      ? previousSavedIds.filter((id) => id !== resolvedWorkId && id !== cleanWorkId)
+      : [...previousSavedIds, resolvedWorkId]
+
+    setSavedWorkIds(persistBookmarksCache(nextOptimisticIds))
+    showToast(currentlySaved ? 'Removed from Library' : 'Saved to your Library')
+
+    setAllWorks((prev) =>
+      prev.map((w) =>
+        w.id === resolvedWorkId
+          ? {
+              ...w,
+              totalSaves: Math.max(0, Number(w.totalSaves || 0) + (currentlySaved ? -1 : 1)),
+            }
+          : w
+      )
+    )
+
+    // 4. Persist directly to PostgreSQL DB and reconcile canonical state
+    try {
+      const res: any = await toggleBookmarkServerFn({
+        data: {
+          clerkUserId: user.id,
+          workId: resolvedWorkId,
+        },
+      })
+
+      if (res && Array.isArray(res.bookmarkIds)) {
+        setSavedWorkIds(persistBookmarksCache(res.bookmarkIds))
+      }
+      if (res && typeof res.saveCount === 'number') {
+        const canonicalWorkId = res.workId || resolvedWorkId
+        setAllWorks((prev) =>
+          prev.map((w) =>
+            w.id === canonicalWorkId ? { ...w, totalSaves: res.saveCount } : w
           )
-        }
-      })
-      .catch((err) => {
-        console.error('[AppContext] Failed to update bookmark in DB:', err)
-        showToast('Failed to save bookmark. Please try again.')
-        // Rollback on failure
-        setSavedWorkIds(prev =>
-          currentlySaved ? [...prev, workId] : prev.filter(id => id !== workId)
         )
-      })
+      }
+      if (res?.success && res?.isSaved === true) {
+        const workForAnalytics = targetWork || getWorkById(resolvedWorkId) || { id: resolvedWorkId }
+        trackAnalyticsEvent(
+          'story_bookmark',
+          buildStoryAnalyticsParams(workForAnalytics, true),
+          { dedupeKey: `story_bookmark:${resolvedWorkId}`, dedupeWindowMs: 1000 }
+        )
+      }
+      return {
+        success: true,
+        isSaved: Boolean(res?.isSaved),
+        saveCount: typeof res?.saveCount === 'number' ? res.saveCount : undefined,
+      }
+    } catch (err) {
+      console.error('[AppContext] Failed to update bookmark in DB:', err)
+      showToast('Failed to save bookmark. Please try again.')
+      setSavedWorkIds(persistBookmarksCache(previousSavedIds))
+      setAllWorks((prev) =>
+        prev.map((w) =>
+          w.id === resolvedWorkId
+            ? {
+                ...w,
+                totalSaves: Math.max(0, Number(w.totalSaves || 0) + (currentlySaved ? 1 : -1)),
+              }
+            : w
+        )
+      )
+      return { success: false }
+    } finally {
+      pendingBookmarkWorkIdsRef.current.delete(resolvedWorkId)
+    }
   }
 
   const isWorkSaved = (workId: string) => savedWorkIds.includes(workId)

@@ -2845,115 +2845,202 @@ export const getUserBookmarksServerFn = createServerFn({ method: 'GET' })
     }
   })
 
+export interface ToggleBookmarkDependencies {
+  createAdminClient?: () => any
+  getAuthState?: () => Promise<{ userId?: string | null } | null>
+}
+
+const BOOKMARK_UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/**
+ * Core business logic: Toggle bookmark (add/remove) in PostgreSQL DB for authenticated user.
+ * Resolves canonical work UUID, verifies authenticated session, checks DB mutation errors,
+ * handles concurrent duplicate requests cleanly, updates works.save_count, and clears stale caches.
+ */
+export async function executeToggleBookmark(
+  rawParams: { clerkUserId?: string; workId: string },
+  deps: ToggleBookmarkDependencies = {}
+) {
+  const rawWorkId = typeof rawParams?.workId === 'string' ? rawParams.workId.trim() : ''
+  if (!rawWorkId) {
+    throw new Error('Valid workId is required')
+  }
+
+  const getAuthFn =
+    deps.getAuthState ||
+    (async () => {
+      const { auth } = await import('@clerk/tanstack-react-start/server')
+      return await auth()
+    })
+  const authState = await getAuthFn()
+  const serverUserId = authState?.userId?.trim() || ''
+  const passedClerkId = typeof rawParams?.clerkUserId === 'string' ? rawParams.clerkUserId.trim() : ''
+
+  if (!serverUserId) {
+    throw new Error('Authentication required to save stories')
+  }
+  if (passedClerkId && passedClerkId !== serverUserId) {
+    throw new Error('Unauthorized bookmark operation')
+  }
+
+  const clerkUserId = serverUserId
+  const admin = deps.createAdminClient ? deps.createAdminClient() : createAdminClient()
+
+  // 1. Resolve user profile ID
+  let { data: profile, error: profErr } = await admin
+    .from('profiles')
+    .select('id')
+    .eq('clerk_user_id', clerkUserId)
+    .maybeSingle()
+
+  if (profErr) {
+    throw new Error(`Failed to resolve user profile: ${profErr.message}`)
+  }
+
+  if (!profile?.id) {
+    const minimalUsername = `user_${clerkUserId.slice(0, 8)}`
+    const { data: newProfile, error: createErr } = await admin
+      .from('profiles')
+      .upsert(
+        {
+          clerk_user_id: clerkUserId,
+          username: minimalUsername,
+          display_name: 'HatchPen Reader',
+          is_public: true,
+        },
+        { onConflict: 'clerk_user_id' }
+      )
+      .select('id')
+      .single()
+
+    if (createErr || !newProfile) {
+      throw new Error(`Failed to resolve user profile: ${createErr?.message}`)
+    }
+    profile = newProfile
+  }
+
+  // 2. Resolve canonical target work row (UUID or slug) before writing to bookmarks UUID FK
+  const isUuid = BOOKMARK_UUID_REGEX.test(rawWorkId)
+  const { data: workRow, error: workLookupErr } = isUuid
+    ? await admin.from('works').select('id, slug, save_count').eq('id', rawWorkId).maybeSingle()
+    : await admin.from('works').select('id, slug, save_count').eq('slug', rawWorkId.toLowerCase()).maybeSingle()
+
+  if (workLookupErr) {
+    throw new Error(`Failed to look up story: ${workLookupErr.message}`)
+  }
+  if (!workRow?.id) {
+    throw new Error('Story could not be found')
+  }
+
+  const targetWorkId = workRow.id
+  let updatedSaveCount = Math.max(0, Number(workRow.save_count || 0))
+
+  // 3. Check if already bookmarked in DB
+  const { data: existing, error: existingErr } = await admin
+    .from('bookmarks')
+    .select('id')
+    .eq('user_id', profile.id)
+    .eq('work_id', targetWorkId)
+    .maybeSingle()
+
+  if (existingErr) {
+    throw new Error(`Failed to check bookmark status: ${existingErr.message}`)
+  }
+
+  let isSaved = false
+
+  if (existing?.id) {
+    const { data: deletedRows, error: deleteErr } = await admin
+      .from('bookmarks')
+      .delete()
+      .eq('user_id', profile.id)
+      .eq('work_id', targetWorkId)
+      .select('id')
+
+    if (deleteErr) {
+      throw new Error(`Failed to remove bookmark: ${deleteErr.message}`)
+    }
+    isSaved = false
+
+    if (Array.isArray(deletedRows) && deletedRows.length > 0) {
+      updatedSaveCount = Math.max(0, updatedSaveCount - deletedRows.length)
+      const { error: countErr } = await admin
+        .from('works')
+        .update({ save_count: updatedSaveCount })
+        .eq('id', targetWorkId)
+      if (countErr) {
+        console.warn('[executeToggleBookmark] Failed to decrement save_count:', countErr.message)
+      } else {
+        clearPublicWorkCache(targetWorkId)
+        if (workRow.slug) clearPublicWorkCache(workRow.slug)
+        clearPlatformWorksCache()
+      }
+    }
+  } else {
+    const { error: insertErr } = await admin.from('bookmarks').insert({
+      user_id: profile.id,
+      work_id: targetWorkId,
+    })
+
+    if (insertErr) {
+      if (insertErr.code === '23505' || insertErr.message?.toLowerCase().includes('duplicate key')) {
+        // Concurrent request already saved this bookmark — keep count intact
+        isSaved = true
+      } else {
+        throw new Error(`Failed to save bookmark: ${insertErr.message}`)
+      }
+    } else {
+      isSaved = true
+      updatedSaveCount = updatedSaveCount + 1
+      const { error: countErr } = await admin
+        .from('works')
+        .update({ save_count: updatedSaveCount })
+        .eq('id', targetWorkId)
+      if (countErr) {
+        console.warn('[executeToggleBookmark] Failed to increment save_count:', countErr.message)
+      } else {
+        clearPublicWorkCache(targetWorkId)
+        if (workRow.slug) clearPublicWorkCache(workRow.slug)
+        clearPlatformWorksCache()
+      }
+    }
+  }
+
+  // 4. Return authoritative ordered bookmark IDs for this user
+  const { data: allUserBookmarks, error: listErr } = await admin
+    .from('bookmarks')
+    .select('work_id')
+    .eq('user_id', profile.id)
+    .order('created_at', { ascending: false })
+
+  if (listErr) {
+    throw new Error(`Failed to refresh bookmarks list: ${listErr.message}`)
+  }
+
+  return {
+    success: true,
+    isSaved,
+    workId: targetWorkId,
+    saveCount: updatedSaveCount,
+    bookmarkIds: (allUserBookmarks || []).map((b: any) => b.work_id),
+  }
+}
+
 /**
  * Server Function: Toggle bookmark (add/remove) in PostgreSQL DB for authenticated user.
  */
 export const toggleBookmarkServerFn = createServerFn({ method: 'POST' })
-  .validator((params: { clerkUserId: string; workId: string }) => {
-    if (!params.clerkUserId || typeof params.clerkUserId !== 'string') {
-      throw new Error('Valid clerkUserId is required')
-    }
-    if (!params.workId || typeof params.workId !== 'string') {
+  .validator((params: { clerkUserId?: string; workId: string }) => {
+    if (!params?.workId || typeof params.workId !== 'string' || !params.workId.trim()) {
       throw new Error('Valid workId is required')
     }
     return {
-      clerkUserId: params.clerkUserId.trim(),
+      clerkUserId: typeof params.clerkUserId === 'string' ? params.clerkUserId.trim() : '',
       workId: params.workId.trim(),
     }
   })
   .handler(async ({ data }) => {
-    const { createAdminClient } = await import('../lib/supabase/server')
-    const admin = createAdminClient()
-
-    // 1. Resolve user profile ID
-    let { data: profile } = await admin
-      .from('profiles')
-      .select('id')
-      .eq('clerk_user_id', data.clerkUserId)
-      .maybeSingle()
-
-    if (!profile?.id) {
-      // Auto-create/upsert minimal profile if not yet created
-      const minimalUsername = `user_${data.clerkUserId.slice(0, 8)}`
-      const { data: newProfile, error: createErr } = await admin
-        .from('profiles')
-        .upsert(
-          {
-            clerk_user_id: data.clerkUserId,
-            username: minimalUsername,
-            display_name: 'HatchPen Reader',
-            is_public: true,
-          },
-          { onConflict: 'clerk_user_id' }
-        )
-        .select('id')
-        .single()
-
-      if (createErr || !newProfile) {
-        throw new Error(`Failed to resolve user profile: ${createErr?.message}`)
-      }
-      profile = newProfile
-    }
-
-    // 2. Check if already bookmarked in DB
-    const { data: existing } = await admin
-      .from('bookmarks')
-      .select('id')
-      .eq('user_id', profile.id)
-      .eq('work_id', data.workId)
-      .maybeSingle()
-
-    let isSaved = false
-
-    if (existing) {
-      // Remove bookmark from DB
-      await admin
-        .from('bookmarks')
-        .delete()
-        .eq('user_id', profile.id)
-        .eq('work_id', data.workId)
-      isSaved = false
-
-      // Decrement work save_count safely if work is a DB UUID
-      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(data.workId)
-      if (isUuid) {
-        const { data: workRow } = await admin.from('works').select('save_count').eq('id', data.workId).maybeSingle()
-        if (workRow) {
-          const newCount = Math.max(0, (workRow.save_count || 0) - 1)
-          await admin.from('works').update({ save_count: newCount }).eq('id', data.workId)
-        }
-      }
-    } else {
-      // Add bookmark to DB
-      await admin.from('bookmarks').insert({
-        user_id: profile.id,
-        work_id: data.workId,
-      })
-      isSaved = true
-
-      // Increment work save_count safely if work is a DB UUID
-      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(data.workId)
-      if (isUuid) {
-        const { data: workRow } = await admin.from('works').select('save_count').eq('id', data.workId).maybeSingle()
-        if (workRow) {
-          const newCount = (workRow.save_count || 0) + 1
-          await admin.from('works').update({ save_count: newCount }).eq('id', data.workId)
-        }
-      }
-    }
-
-    // Return updated list of bookmark IDs for this user
-    const { data: allUserBookmarks } = await admin
-      .from('bookmarks')
-      .select('work_id')
-      .eq('user_id', profile.id)
-      .order('created_at', { ascending: false })
-
-    return {
-      success: true,
-      isSaved,
-      bookmarkIds: (allUserBookmarks || []).map((b) => b.work_id),
-    }
+    return executeToggleBookmark(data)
   })
 
 // Server in-memory cache for Cloudinary platform assets (1 hour TTL)
