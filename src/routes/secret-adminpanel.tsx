@@ -50,7 +50,10 @@ import { Badge, Button, Modal } from '../design-system'
 import { UnisexAvatar } from '../components/UnisexAvatar'
 import { HeartsBreakdownModal } from '../components/HeartsBreakdownModal'
 import { SavesAdjustmentModal } from '../components/SavesAdjustmentModal'
+import { ImpressionsAdjustmentModal } from '../components/ImpressionsAdjustmentModal'
+import { AdminWorkDetailsModal } from '../components/AdminWorkDetailsModal'
 import { CloudinaryImageUpload } from '../components/CloudinaryImageUpload'
+import { formatAdminDateTime, formatRelativeTimeShort } from '../lib/adminWorkHelpers'
 import {
   ShieldAlert,
   Trash2,
@@ -99,6 +102,9 @@ import {
   Trophy,
   Flame,
   Building2,
+  FileSearch,
+  BarChart3,
+  Edit3,
 } from 'lucide-react'
 
 import { generateMeta } from '../lib/seo'
@@ -200,6 +206,8 @@ function SecretAdminPanelPage() {
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [selectedWorkForHearts, setSelectedWorkForHearts] = useState<any | null>(null)
   const [selectedWorkForSaves, setSelectedWorkForSaves] = useState<any | null>(null)
+  const [selectedWorkForImpressions, setSelectedWorkForImpressions] = useState<any | null>(null)
+  const [selectedWorkForDetails, setSelectedWorkForDetails] = useState<AdminWorkRow | null>(null)
 
   // Contests Administration State
   const [adminContestData, setAdminContestData] = useState<{ contest: any; entries: any[] } | null>(null)
@@ -254,6 +262,11 @@ function SecretAdminPanelPage() {
   const [loadingWorks, setLoadingWorks] = useState(false)
   const [worksSearchQuery, setWorksSearchQuery] = useState('')
   const [worksFilter, setWorksFilter] = useState<'all' | 'real' | 'mock'>('all')
+  const [worksVisibilityFilter, setWorksVisibilityFilter] = useState<'all' | 'public' | 'unlisted' | 'draft'>('all')
+  const [worksStatusFilter, setWorksStatusFilter] = useState<'all' | 'ongoing' | 'completed'>('all')
+  const [worksSortBy, setWorksSortBy] = useState<
+    'default' | 'published_desc' | 'edited_desc' | 'views_desc' | 'impressions_desc' | 'saves_desc' | 'hearts_desc'
+  >('default')
 
   // Acts Views Analytics Popup State
   const [selectedWorkForActs, setSelectedWorkForActs] = useState<AdminWorkRow | null>(null)
@@ -1200,6 +1213,19 @@ function SecretAdminPanelPage() {
           isMock: true,
         },
         postedAt: w.createdAt,
+        createdAt: w.createdAt,
+        publishedAt: (w as any).publishedAt || null,
+        lastPublishedAt: (w as any).lastPublishedAt || null,
+        lastEditedAt: (w as any).lastEditedAt || (w as any).updatedAt || w.createdAt,
+        lastEditSummary: null,
+        isPublished: (w.visibility || 'Public').toLowerCase() !== 'draft',
+        visibility: (w.visibility || 'public').toLowerCase(),
+        publicationStatus: ((w as any).publicationStatus || ((w.visibility || '').toLowerCase() === 'draft' ? 'draft' : 'published')).toLowerCase(),
+        wordCount: Number((w as any).wordCount ?? (w as any).word_count ?? 0),
+        chapterCount: Array.isArray(w.chapters) ? w.chapters.length : 0,
+        categoryName: w.category || null,
+        contentRating: (w as any).isMature ? 'mature' : 'general',
+        contentWarningRequired: Boolean((w as any).isMature),
         viewCount: parsedViews,
         impressionCount,
         likeCount: Number((w as any).likeCount ?? (w as any).like_count ?? 0),
@@ -1225,28 +1251,78 @@ function SecretAdminPanelPage() {
     return [...adminWorks, ...uniqueMockRows]
   }, [adminWorks, allWorks])
 
-  // Filtered and searched works (for Works Directory table)
+  // Filtered, searched, and sorted works (for Works Directory table)
   const filteredAdminWorks = useMemo(() => {
-    return combinedAdminWorks.filter((w) => {
+    const filtered = combinedAdminWorks.filter((w) => {
       const q = worksSearchQuery.toLowerCase().trim()
       const matchesSearch =
         !q ||
         w.title.toLowerCase().includes(q) ||
+        w.id.toLowerCase().includes(q) ||
+        (w.slug || '').toLowerCase().includes(q) ||
+        (w.categoryName || '').toLowerCase().includes(q) ||
         w.author.name.toLowerCase().includes(q) ||
         w.author.handle.toLowerCase().includes(q) ||
         w.status.toLowerCase().includes(q)
 
       if (!matchesSearch) return false
 
-      if (worksFilter === 'real') {
-        return !w.author.isMock
+      if (worksFilter === 'real' && w.author.isMock) {
+        return false
       }
-      if (worksFilter === 'mock') {
-        return Boolean(w.author.isMock)
+      if (worksFilter === 'mock' && !w.author.isMock) {
+        return false
+      }
+      if (worksVisibilityFilter !== 'all') {
+        const vis = (w.visibility || 'public').toLowerCase()
+        if (vis !== worksVisibilityFilter) return false
+      }
+      if (worksStatusFilter !== 'all') {
+        const st = (w.status || 'ongoing').toLowerCase()
+        if (st !== worksStatusFilter) return false
       }
       return true
     })
-  }, [combinedAdminWorks, worksSearchQuery, worksFilter])
+
+    if (worksSortBy === 'default') return filtered
+
+    const ts = (iso?: string | null) => {
+      if (!iso) return 0
+      const ms = new Date(iso).getTime()
+      return Number.isFinite(ms) ? ms : 0
+    }
+
+    return [...filtered].sort((a, b) => {
+      switch (worksSortBy) {
+        case 'published_desc':
+          return ts(b.publishedAt || b.postedAt) - ts(a.publishedAt || a.postedAt)
+        case 'edited_desc':
+          return ts(b.lastEditedAt || b.postedAt) - ts(a.lastEditedAt || a.postedAt)
+        case 'views_desc':
+          return (b.viewCount || 0) - (a.viewCount || 0)
+        case 'impressions_desc':
+          return (b.impressionCount || 0) - (a.impressionCount || 0)
+        case 'saves_desc':
+          return (b.saveCount || 0) - (a.saveCount || 0)
+        case 'hearts_desc':
+          return (b.likeCount || 0) - (a.likeCount || 0)
+        default:
+          return 0
+      }
+    })
+  }, [combinedAdminWorks, worksSearchQuery, worksFilter, worksVisibilityFilter, worksStatusFilter, worksSortBy])
+
+  const worksDirectorySummary = useMemo(() => {
+    const publicCount = combinedAdminWorks.filter((w) => (w.visibility || 'public').toLowerCase() === 'public').length
+    const draftCount = combinedAdminWorks.filter((w) => (w.visibility || '').toLowerCase() === 'draft' || !w.publishedAt).length
+    const totalReads = combinedAdminWorks.reduce((s, w) => s + (w.viewCount || 0), 0)
+    const totalImpr = combinedAdminWorks.reduce((s, w) => s + (w.impressionCount || 0), 0)
+    const totalHearts = combinedAdminWorks.reduce((s, w) => s + (w.likeCount || 0), 0)
+    const totalSaves = combinedAdminWorks.reduce((s, w) => s + (w.saveCount || 0), 0)
+    const pinnedCount = combinedAdminWorks.filter((w) => w.trendingMarkedByAdmin).length
+    const hitsCount = combinedAdminWorks.filter((w) => w.isHatchpenHit).length
+    return { publicCount, draftCount, totalReads, totalImpr, totalHearts, totalSaves, pinnedCount, hitsCount }
+  }, [combinedAdminWorks])
 
   // Candidate Authors for Manuscript Reassignment
   const candidateAuthors = useMemo(() => {
@@ -2396,253 +2472,465 @@ function SecretAdminPanelPage() {
       {/* SECTION CONTENT: WORKS DIRECTORY TABLE vs USERS LIST */}
       {activeAdminSection === 'works' ? (
         <section className="space-y-4">
-          {/* Controls: Search, Story Origin Filter, & Refresh */}
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4">
-            <div className="flex flex-wrap items-center gap-3 flex-1">
-              <div className="relative flex-1 min-w-[240px] max-w-md">
+          {/* Works Directory Summary KPI Strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 shadow-2xs">
+              <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-[var(--ink-muted)]">
+                <span>Catalog Scope</span>
+                <BookOpen className="h-3.5 w-3.5 text-[var(--ink-faint)]" />
+              </div>
+              <div className="mt-1 flex items-baseline gap-2">
+                <span className="text-xl font-mono font-bold text-[var(--ink-primary)]">
+                  {(worksTotalCount || combinedAdminWorks.length).toLocaleString()}
+                </span>
+                <span className="text-[11px] font-mono text-[var(--ink-muted)]">manuscripts</span>
+              </div>
+              <div className="mt-1 text-[10px] font-mono text-[var(--ink-muted)]">
+                {worksDirectorySummary.publicCount} public • {worksDirectorySummary.draftCount} draft
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 shadow-2xs">
+              <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-[var(--ink-muted)]">
+                <span>Loaded Reach</span>
+                <BarChart3 className="h-3.5 w-3.5 text-amber-500" />
+              </div>
+              <div className="mt-1 flex items-baseline gap-2">
+                <span className="text-xl font-mono font-bold text-[var(--ink-primary)]">
+                  {worksDirectorySummary.totalReads.toLocaleString()}
+                </span>
+                <span className="text-[11px] font-mono text-[var(--ink-muted)]">reads</span>
+              </div>
+              <div className="mt-1 text-[10px] font-mono text-[var(--ink-muted)]">
+                {worksDirectorySummary.totalImpr.toLocaleString()} impressions
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 shadow-2xs">
+              <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-[var(--ink-muted)]">
+                <span>Reader Signals</span>
+                <Heart className="h-3.5 w-3.5 text-rose-500" />
+              </div>
+              <div className="mt-1 flex items-baseline gap-2">
+                <span className="text-xl font-mono font-bold text-[var(--ink-primary)]">
+                  {formatHeartCount(worksDirectorySummary.totalHearts, true)}
+                </span>
+                <span className="text-[11px] font-mono text-[var(--ink-muted)]">hearts</span>
+              </div>
+              <div className="mt-1 text-[10px] font-mono text-[var(--ink-muted)]">
+                {worksDirectorySummary.totalSaves.toLocaleString()} library saves
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 shadow-2xs">
+              <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-[var(--ink-muted)]">
+                <span>Editorial Curation</span>
+                <Flame className="h-3.5 w-3.5 text-amber-500" />
+              </div>
+              <div className="mt-1 flex items-baseline gap-2">
+                <span className="text-xl font-mono font-bold text-[var(--ink-primary)]">
+                  {worksDirectorySummary.pinnedCount}
+                </span>
+                <span className="text-[11px] font-mono text-[var(--ink-muted)]">trending pins</span>
+              </div>
+              <div className="mt-1 text-[10px] font-mono text-[var(--ink-muted)]">
+                {worksDirectorySummary.hitsCount} HatchPen Hits
+              </div>
+            </div>
+          </div>
+
+          {/* Unified Filter, Search & Sort Bar */}
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 shadow-2xs space-y-3">
+            <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+              <div className="relative flex-1">
                 <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--ink-muted)]" />
                 <input
                   type="text"
                   value={worksSearchQuery}
                   onChange={(e) => setWorksSearchQuery(e.target.value)}
-                  placeholder="Search works by title, author name or handle..."
-                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] pl-10 pr-4 py-2 text-xs text-[var(--ink-primary)] placeholder-[var(--ink-muted)] focus:outline-none focus:border-[var(--ink-primary)] transition-colors shadow-2xs"
+                  placeholder="Search by title, @handle, author, /slug, category, or UUID..."
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] pl-10 pr-9 py-2 text-xs text-[var(--ink-primary)] placeholder-[var(--ink-muted)] focus:outline-none focus:border-[var(--ink-primary)] transition-colors"
                 />
+                {worksSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setWorksSearchQuery('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded hover:bg-[var(--bg-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] cursor-pointer"
+                    title="Clear search"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
 
-              {/* Works Filter Buttons */}
-              <div className="flex items-center gap-1 bg-[var(--bg-subtle)] p-0.5 rounded-lg border border-[var(--border-subtle)]">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <select
+                  value={worksSortBy}
+                  onChange={(e) => setWorksSortBy(e.target.value as any)}
+                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs font-mono text-[var(--ink-primary)] focus:outline-none focus:border-[var(--ink-primary)] cursor-pointer"
+                  aria-label="Sort manuscripts"
+                >
+                  <option value="default">Sort: Default Order</option>
+                  <option value="published_desc">Sort: Latest Published</option>
+                  <option value="edited_desc">Sort: Recently Edited</option>
+                  <option value="views_desc">Sort: Highest Reads</option>
+                  <option value="impressions_desc">Sort: Highest Impressions</option>
+                  <option value="saves_desc">Sort: Highest Saves</option>
+                  <option value="hearts_desc">Sort: Highest Hearts</option>
+                </select>
+
+                <span className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[11px] font-mono text-[var(--ink-secondary)]">
+                  {filteredAdminWorks.length} / {combinedAdminWorks.length} shown
+                </span>
+
                 <button
                   type="button"
-                  onClick={() => setWorksFilter('all')}
-                  className={`px-2.5 py-1 rounded text-[11px] font-mono transition-all cursor-pointer ${
-                    worksFilter === 'all'
-                      ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] font-semibold shadow-2xs'
-                      : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                  }`}
+                  onClick={() => adminToken && fetchWorks(adminToken, worksPage)}
+                  disabled={loadingWorks}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs font-mono text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] transition-all cursor-pointer disabled:opacity-50"
+                  title="Reload works table"
                 >
-                  All Stories ({combinedAdminWorks.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setWorksFilter('real')}
-                  className={`px-2.5 py-1 rounded text-[11px] font-mono transition-all cursor-pointer ${
-                    worksFilter === 'real'
-                      ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] font-semibold shadow-2xs'
-                      : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                  }`}
-                >
-                  Real-User ({combinedAdminWorks.filter((w) => !w.author.isMock).length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setWorksFilter('mock')}
-                  className={`px-2.5 py-1 rounded text-[11px] font-mono transition-all cursor-pointer ${
-                    worksFilter === 'mock'
-                      ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] font-semibold shadow-2xs'
-                      : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                  }`}
-                >
-                  Mock-Author ({combinedAdminWorks.filter((w) => w.author.isMock).length})
+                  <RefreshCw className={`h-3.5 w-3.5 ${loadingWorks ? 'animate-spin' : ''}`} />
+                  <span>Reload</span>
                 </button>
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-mono text-[var(--ink-muted)]">
-                Showing {filteredAdminWorks.length} of {combinedAdminWorks.length} manuscripts
-              </span>
-              <button
-                onClick={() => adminToken && fetchWorks(adminToken, worksPage)}
-                disabled={loadingWorks}
-                className="inline-flex items-center gap-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-mono text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] transition-all cursor-pointer disabled:opacity-50"
-                title="Reload works table"
-              >
-                <RefreshCw className={`h-3 w-3 ${loadingWorks ? 'animate-spin' : ''}`} />
-                <span>Reload</span>
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)]">
+              <div className="flex flex-wrap items-center gap-2">
+                {/* Author Origin Filter */}
+                <div className="flex items-center gap-1 bg-[var(--bg-subtle)] p-0.5 rounded-lg border border-[var(--border-subtle)]">
+                  <button
+                    type="button"
+                    onClick={() => setWorksFilter('all')}
+                    className={`px-2.5 py-1 rounded text-[11px] font-mono transition-all cursor-pointer ${
+                      worksFilter === 'all'
+                        ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] font-semibold shadow-2xs'
+                        : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                    }`}
+                  >
+                    All ({combinedAdminWorks.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setWorksFilter('real')}
+                    className={`px-2.5 py-1 rounded text-[11px] font-mono transition-all cursor-pointer ${
+                      worksFilter === 'real'
+                        ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] font-semibold shadow-2xs'
+                        : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                    }`}
+                  >
+                    Real Users ({combinedAdminWorks.filter((w) => !w.author.isMock).length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setWorksFilter('mock')}
+                    className={`px-2.5 py-1 rounded text-[11px] font-mono transition-all cursor-pointer ${
+                      worksFilter === 'mock'
+                        ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] font-semibold shadow-2xs'
+                        : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                    }`}
+                  >
+                    Mock ({combinedAdminWorks.filter((w) => w.author.isMock).length})
+                  </button>
+                </div>
+
+                {/* Visibility Filter Pills */}
+                <div className="flex items-center gap-1 bg-[var(--bg-subtle)] p-0.5 rounded-lg border border-[var(--border-subtle)]">
+                  {(['all', 'public', 'unlisted', 'draft'] as const).map((vis) => (
+                    <button
+                      key={vis}
+                      type="button"
+                      onClick={() => setWorksVisibilityFilter(vis)}
+                      className={`px-2 py-1 rounded text-[11px] font-mono capitalize transition-all cursor-pointer ${
+                        worksVisibilityFilter === vis
+                          ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] font-semibold shadow-2xs'
+                          : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                      }`}
+                    >
+                      {vis === 'all' ? 'All Visibility' : vis}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Status Filter Pills */}
+                <div className="flex items-center gap-1 bg-[var(--bg-subtle)] p-0.5 rounded-lg border border-[var(--border-subtle)]">
+                  {(['all', 'ongoing', 'completed'] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setWorksStatusFilter(st)}
+                      className={`px-2 py-1 rounded text-[11px] font-mono capitalize transition-all cursor-pointer ${
+                        worksStatusFilter === st
+                          ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] font-semibold shadow-2xs'
+                          : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                      }`}
+                    >
+                      {st === 'all' ? 'All Status' : st}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {(worksSearchQuery ||
+                worksFilter !== 'all' ||
+                worksVisibilityFilter !== 'all' ||
+                worksStatusFilter !== 'all' ||
+                worksSortBy !== 'default') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWorksSearchQuery('')
+                    setWorksFilter('all')
+                    setWorksVisibilityFilter('all')
+                    setWorksStatusFilter('all')
+                    setWorksSortBy('default')
+                  }}
+                  className="text-[11px] font-mono text-[var(--ink-muted)] hover:text-[var(--ink-primary)] underline cursor-pointer"
+                >
+                  Reset Filters
+                </button>
+              )}
             </div>
           </div>
 
-          {/* Lightweight Works Table (50 per page: Title, Author, Posted, Views) */}
+          {/* Clean 6-Column Works Directory Table */}
           <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xs">
-            <table className="w-full text-left border-collapse min-w-[1240px]">
+            <table className="w-full text-left border-collapse min-w-[1060px]">
               <thead>
-                <tr className="sticky top-0 z-10 border-b border-[var(--border-strong)] bg-[var(--bg-subtle)] text-[11px] font-mono uppercase tracking-wider text-[var(--ink-secondary)] shadow-2xs">
-                  <th className="py-3 px-4 font-semibold min-w-[340px] w-[35%]">Title &amp; Manuscript</th>
-                  <th className="py-3 px-4 font-semibold min-w-[180px]">Author</th>
-                  <th className="py-3 px-4 font-semibold min-w-[110px] whitespace-nowrap">Posted</th>
-                  <th className="py-3 px-4 font-semibold text-right min-w-[125px]">No. of Views</th>
-                  <th className="py-3 px-4 font-semibold text-right min-w-[105px]">Hearts</th>
-                  <th className="py-3 px-4 font-semibold text-right min-w-[105px]">Saves</th>
-                  <th className="py-3 px-4 font-semibold text-center min-w-[155px]">Pin / Hit</th>
-                  <th className="py-3 px-4 font-semibold text-center min-w-[100px]">Status</th>
-                  <th className="py-3 px-4 font-semibold text-right min-w-[230px]">Actions</th>
+                <tr className="sticky top-0 z-10 border-b border-[var(--border-strong)] bg-[var(--bg-subtle)] text-[10px] font-mono uppercase tracking-wider text-[var(--ink-secondary)] shadow-2xs">
+                  <th className="py-3 px-4 font-semibold min-w-[290px] w-[31%]">Manuscript</th>
+                  <th className="py-3 px-4 font-semibold min-w-[165px]">Author</th>
+                  <th className="py-3 px-4 font-semibold min-w-[195px]">Published / Last Edit</th>
+                  <th className="py-3 px-4 font-semibold text-right min-w-[155px]">Reach (Reads / Impr)</th>
+                  <th className="py-3 px-4 font-semibold text-right min-w-[145px]">Engagement</th>
+                  <th className="py-3 px-4 font-semibold text-right min-w-[235px]">Curation &amp; Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)] text-xs font-mono">
                 {loadingWorks ? (
                   <tr>
-                    <td colSpan={9} className="py-16 text-center text-[var(--ink-muted)] font-mono">
+                    <td colSpan={6} className="py-16 text-center text-[var(--ink-muted)] font-mono">
                       <RefreshCw className="h-6 w-6 mx-auto mb-2 animate-spin text-[var(--ink-faint)]" />
-                      Loading works (50 per page)...
+                      Loading manuscripts...
                     </td>
                   </tr>
                 ) : filteredAdminWorks.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="py-12 text-center text-[var(--ink-muted)] font-mono">
-                      No works found in database.
+                    <td colSpan={6} className="py-12 text-center text-[var(--ink-muted)] font-mono">
+                      No manuscripts match the current filters.
                     </td>
                   </tr>
                 ) : (
-                  filteredAdminWorks.map((work) => (
-                    <tr
-                      key={work.id}
-                      className="hover:bg-[var(--bg-subtle)]/70 transition-colors"
-                    >
-                      {/* 1. Title + Cover */}
-                      <td className="py-3.5 px-4 font-serif text-sm font-semibold text-[var(--ink-primary)] min-w-[340px] w-[35%]">
-                        <div className="flex items-start gap-3.5">
-                          <button
-                            type="button"
-                            onClick={() => openChangeCoverModal(work)}
-                            className="relative h-12 w-9 shrink-0 rounded-md overflow-hidden border border-[var(--border-subtle)] hover:border-[var(--ink-primary)] transition-all group/cover cursor-pointer bg-[var(--bg-subtle)] shadow-2xs mt-0.5"
-                            title="Click to change story cover image"
-                          >
-                            {work.cover ? (
-                              <img
-                                src={work.cover}
-                                alt=""
-                                className="h-full w-full object-cover group-hover/cover:scale-105 transition-transform"
-                              />
-                            ) : (
-                              <div className="h-full w-full flex items-center justify-center text-[var(--ink-muted)]">
-                                <BookOpen className="h-3.5 w-3.5" />
-                              </div>
-                            )}
-                            <div className="absolute inset-0 bg-black/40 opacity-0 group-hover/cover:opacity-100 transition-opacity flex items-center justify-center text-white">
-                              <Camera className="h-3.5 w-3.5" />
-                            </div>
-                          </button>
+                  filteredAdminWorks.map((work) => {
+                    const matchedMock = allWorks.find(
+                      (m) =>
+                        m.id === work.id ||
+                        m.title?.toLowerCase().trim() === work.title?.toLowerCase().trim()
+                    )
+                    const effectiveSaves = Math.max(
+                      0,
+                      Number(
+                        work.saveCount ??
+                          (work as any).totalSaves ??
+                          (work as any).save_count ??
+                          matchedMock?.totalSaves ??
+                          (matchedMock as any)?.saveCount ??
+                          0
+                      )
+                    )
+                    const visibilityLabel = (work.visibility || 'public').toLowerCase()
 
-                          <div className="min-w-0 flex-1 space-y-1">
-                            <Link
-                              to="/admin-work-editor/$workId"
-                              params={{ workId: work.id }}
-                              className="block hover:underline text-[var(--ink-primary)] font-serif text-sm font-semibold leading-snug cursor-pointer"
-                              title={`Open Admin Manuscript Editor for "${work.title}"`}
+                    return (
+                      <tr
+                        key={work.id}
+                        className="hover:bg-[var(--bg-subtle)]/55 transition-colors align-top"
+                      >
+                        {/* 1. Manuscript Identity & Taxonomic Badges */}
+                        <td className="py-3.5 px-4 font-serif text-sm text-[var(--ink-primary)] min-w-[290px]">
+                          <div className="flex items-start gap-3">
+                            <button
+                              type="button"
+                              onClick={() => openChangeCoverModal(work)}
+                              className="relative h-14 w-10 shrink-0 rounded-md overflow-hidden border border-[var(--border-subtle)] hover:border-[var(--ink-primary)] transition-all group/cover cursor-pointer bg-[var(--bg-subtle)] shadow-2xs mt-0.5"
+                              title="Click to change cover image"
                             >
-                              <span className="line-clamp-2">{work.title}</span>
-                            </Link>
-                            <div className="flex items-center gap-2 text-[10px] font-mono text-[var(--ink-muted)]">
-                              <span className="truncate max-w-[220px]" title={work.slug || work.id}>
+                              {work.cover ? (
+                                <img
+                                  src={work.cover}
+                                  alt=""
+                                  className="h-full w-full object-cover group-hover/cover:scale-105 transition-transform"
+                                />
+                              ) : (
+                                <div className="h-full w-full flex items-center justify-center text-[var(--ink-muted)]">
+                                  <BookOpen className="h-4 w-4" />
+                                </div>
+                              )}
+                              <div className="absolute inset-0 bg-black/45 opacity-0 group-hover/cover:opacity-100 transition-opacity flex items-center justify-center text-white">
+                                <Camera className="h-3.5 w-3.5" />
+                              </div>
+                            </button>
+
+                            <div className="min-w-0 flex-1 space-y-1.5">
+                              <Link
+                                to="/admin-work-editor/$workId"
+                                params={{ workId: work.id }}
+                                className="block hover:underline text-[var(--ink-primary)] font-serif text-sm font-semibold leading-snug cursor-pointer"
+                                title={`Open Editor for "${work.title}"`}
+                              >
+                                <span className="line-clamp-1">{work.title}</span>
+                              </Link>
+
+                              <div className="text-[10px] font-mono text-[var(--ink-muted)] truncate" title={work.slug || work.id}>
                                 /{work.slug || work.id}
-                              </span>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-1 text-[9px] font-mono">
+                                <span
+                                  className={`px-1.5 py-0.5 rounded border uppercase font-semibold ${
+                                    visibilityLabel === 'public'
+                                      ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
+                                      : visibilityLabel === 'draft'
+                                        ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/20'
+                                        : 'bg-[var(--bg-subtle)] text-[var(--ink-muted)] border-[var(--border-subtle)]'
+                                  }`}
+                                >
+                                  {visibilityLabel}
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--ink-secondary)] uppercase">
+                                  {work.status}
+                                </span>
+                                {work.categoryName && (
+                                  <span className="px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--ink-muted)]">
+                                    {work.categoryName}
+                                  </span>
+                                )}
+                                <span className="px-1.5 py-0.5 text-[var(--ink-faint)]">
+                                  {work.chapterCount || 0} ch · {(work.wordCount || 0).toLocaleString()} w
+                                </span>
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      </td>
+                        </td>
 
-                      {/* 2. Author */}
-                      <td className="py-3.5 px-4 text-[var(--ink-primary)] min-w-[180px]">
-                        <div className="flex items-center gap-2.5">
-                          <UnisexAvatar
-                            src={work.author.avatar || undefined}
-                            name={work.author.name}
-                            size="sm"
-                          />
-                          <div className="min-w-0">
-                            <div className="font-medium text-xs text-[var(--ink-primary)] leading-tight flex items-center gap-1.5 truncate">
-                              <span className="truncate">{work.author.name}</span>
-                              {work.author.isMock && (
-                                <span className="inline-block px-1 rounded text-[9px] font-mono font-semibold bg-purple-100 text-purple-700 dark:bg-purple-950/50 dark:text-purple-300 shrink-0">
-                                  Mock
+                        {/* 2. Author */}
+                        <td className="py-3.5 px-4 text-[var(--ink-primary)] min-w-[165px]">
+                          <div className="flex items-center gap-2.5 pt-0.5">
+                            <UnisexAvatar
+                              src={work.author.avatar || undefined}
+                              name={work.author.name}
+                              size="sm"
+                            />
+                            <div className="min-w-0">
+                              <div className="font-medium text-xs text-[var(--ink-primary)] leading-tight flex items-center gap-1.5 truncate">
+                                <span className="truncate">{work.author.name}</span>
+                                {work.author.isMock && (
+                                  <span className="inline-block px-1 rounded text-[9px] font-mono font-semibold bg-purple-100 text-purple-700 dark:bg-purple-950/50 dark:text-purple-300 shrink-0">
+                                    Mock
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[10px] text-[var(--ink-muted)] font-mono truncate">
+                                @{work.author.handle}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+
+                        {/* 3. Published & Last Editorial Edit */}
+                        <td className="py-3.5 px-4 text-[var(--ink-muted)] text-[11px] min-w-[195px]">
+                          <div className="space-y-1.5 leading-tight pt-0.5">
+                            <div
+                              className="flex items-center gap-1.5"
+                              title={`First Published: ${formatAdminDateTime(work.publishedAt)} | Last Published: ${formatAdminDateTime(work.lastPublishedAt)} | Created: ${formatAdminDateTime(work.createdAt || work.postedAt)}`}
+                            >
+                              <Globe className={`h-3 w-3 shrink-0 ${work.publishedAt ? 'text-emerald-500' : 'text-amber-500'}`} />
+                              {work.publishedAt ? (
+                                <span className="text-[var(--ink-primary)] font-medium">
+                                  {formatAdminDateTime(work.publishedAt)}
+                                </span>
+                              ) : (
+                                <span className="inline-block px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-semibold">
+                                  Unpublished Draft
                                 </span>
                               )}
                             </div>
-                            <div className="text-[10px] text-[var(--ink-muted)] font-mono truncate">
-                              @{work.author.handle}
+
+                            <div
+                              className="flex items-start gap-1.5 text-[10px]"
+                              title={`Last Editorial Edit: ${formatAdminDateTime(work.lastEditedAt)}${work.lastEditSummary ? ` (${work.lastEditSummary})` : ''}`}
+                            >
+                              <Edit3 className="h-3 w-3 shrink-0 text-amber-500 mt-0.5" />
+                              <div className="min-w-0">
+                                <div className="text-[var(--ink-secondary)]">
+                                  {work.lastEditedAt
+                                    ? `${formatRelativeTimeShort(work.lastEditedAt)} · ${formatAdminDateTime(work.lastEditedAt)}`
+                                    : '—'}
+                                </div>
+                                {work.lastEditSummary && (
+                                  <div className="text-[9px] text-[var(--ink-faint)] truncate max-w-[170px]">
+                                    {work.lastEditSummary}
+                                  </div>
+                                )}
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      </td>
+                        </td>
 
-                      {/* 3. Posted */}
-                      <td className="py-3.5 px-4 text-[var(--ink-muted)] text-[11px] whitespace-nowrap min-w-[110px]">
-                        <div className="flex items-center gap-1.5">
-                          <Clock className="h-3 w-3 text-[var(--ink-faint)] shrink-0" />
-                          <span>
-                            {work.postedAt ? new Date(work.postedAt).toLocaleDateString('en-US', {
-                              year: 'numeric',
-                              month: 'short',
-                              day: 'numeric',
-                            }) : 'N/A'}
-                          </span>
-                        </div>
-                      </td>
+                        {/* 4. Reach (Reads + Editable Impressions) */}
+                        <td className="py-3.5 px-4 text-right min-w-[155px]">
+                          <div className="inline-flex flex-col items-stretch gap-1.5 w-[142px]">
+                            <button
+                              type="button"
+                              onClick={() => openActsAnalyticsModal(work)}
+                              className="flex items-center justify-between gap-2 px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold text-[var(--ink-primary)] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] hover:border-[var(--ink-primary)] hover:bg-[var(--bg-canvas)] transition cursor-pointer"
+                              title={`${work.viewCount.toLocaleString()} reads • Click for Acts & Chapters breakdown`}
+                            >
+                              <span className="inline-flex items-center gap-1 text-[var(--ink-muted)] font-normal text-[10px]">
+                                <Eye className="h-3 w-3" />
+                                Views
+                              </span>
+                              <span>{work.viewCount.toLocaleString()}</span>
+                            </button>
 
-                      {/* 4. No. of Views & Impressions (Interactive Trigger for Acts Breakdown Popup) */}
-                      <td className="py-3.5 px-4 text-right min-w-[125px]">
-                        <button
-                          type="button"
-                          onClick={() => openActsAnalyticsModal(work)}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[12px] font-mono font-semibold text-[var(--ink-primary)] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] hover:border-[var(--ink-primary)] hover:bg-[var(--bg-surface)] hover:shadow-xs transition-all cursor-pointer group"
-                          title={`${work.viewCount.toLocaleString()} reads • ${(work.impressionCount || 0).toLocaleString()} impressions • Click to view Acts & Chapters breakdown`}
-                        >
-                          <Eye className="h-3.5 w-3.5 text-[var(--ink-muted)] group-hover:text-[var(--ink-primary)] transition-colors shrink-0" />
-                          <div className="text-right leading-tight">
-                            <div>{work.viewCount.toLocaleString()} <span className="text-[9px] text-[var(--ink-faint)] font-sans">reads</span></div>
-                            <div className="text-[9px] text-[var(--ink-faint)] font-sans font-normal">{(work.impressionCount || 0).toLocaleString()} impr</div>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedWorkForImpressions(work)}
+                              className="flex items-center justify-between gap-2 px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold text-[var(--ink-primary)] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] hover:border-amber-500 hover:bg-[var(--bg-canvas)] transition cursor-pointer"
+                              title={`${(work.impressionCount || 0).toLocaleString()} impressions • Click to adjust impressions`}
+                            >
+                              <span className="inline-flex items-center gap-1 text-[var(--ink-muted)] font-normal text-[10px]">
+                                <BarChart3 className="h-3 w-3 text-amber-500" />
+                                Impr
+                              </span>
+                              <span>{(work.impressionCount || 0).toLocaleString()}</span>
+                            </button>
                           </div>
-                          <span className="text-[10px] text-[var(--ink-faint)] group-hover:text-[var(--ink-muted)] font-sans">
-                            ↗
-                          </span>
-                        </button>
-                      </td>
+                        </td>
 
-                      {/* 4.5. Hearts (Interactive Trigger for Hearts Breakdown Popup) */}
-                      <td className="py-3.5 px-4 text-right min-w-[105px]">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const matched = allWorks.find((w) => w.id === work.id) || {
-                              ...work,
-                              likeCount: work.likeCount || 0,
-                              chapters: [],
-                            }
-                            setSelectedWorkForHearts(matched)
-                          }}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[12px] font-mono font-semibold text-[var(--ink-primary)] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] hover:border-[var(--ink-primary)] hover:bg-[var(--bg-surface)] hover:shadow-xs transition-all cursor-pointer group"
-                          title={`${formatHeartCount(work.likeCount, false)} hearts • Click to adjust`}
-                        >
-                          <Heart className="h-3.5 w-3.5 fill-current text-[var(--ink-primary)] group-hover:scale-110 transition-transform shrink-0" />
-                          <span>{formatHeartCount(work.likeCount, true)}</span>
-                          <span className="text-[10px] text-[var(--ink-faint)] group-hover:text-[var(--ink-muted)] font-sans">
-                            adjust ↗
-                          </span>
-                        </button>
-                      </td>
+                        {/* 5. Engagement (Editable Hearts + Editable Saves) */}
+                        <td className="py-3.5 px-4 text-right min-w-[145px]">
+                          <div className="inline-flex flex-col items-stretch gap-1.5 w-[132px]">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const matched = allWorks.find((w) => w.id === work.id) || {
+                                  ...work,
+                                  likeCount: work.likeCount || 0,
+                                  chapters: [],
+                                }
+                                setSelectedWorkForHearts(matched)
+                              }}
+                              className="flex items-center justify-between gap-2 px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold text-[var(--ink-primary)] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] hover:border-[var(--ink-primary)] hover:bg-[var(--bg-canvas)] transition cursor-pointer"
+                              title={`${formatHeartCount(work.likeCount, false)} hearts • Click to adjust`}
+                            >
+                              <span className="inline-flex items-center gap-1 text-[var(--ink-muted)] font-normal text-[10px]">
+                                <Heart className="h-3 w-3 fill-current text-[var(--ink-primary)]" />
+                                Hearts
+                              </span>
+                              <span>{formatHeartCount(work.likeCount, true)}</span>
+                            </button>
 
-                      {/* 4.6. Saves (Interactive Trigger for Library Saves Adjustment Modal) */}
-                      <td className="py-3.5 px-4 text-right min-w-[105px]">
-                        {(() => {
-                          const matchedMock = allWorks.find(
-                            (m) =>
-                              m.id === work.id ||
-                              m.title?.toLowerCase().trim() === work.title?.toLowerCase().trim()
-                          )
-                          const effectiveSaves = Math.max(
-                            0,
-                            Number(
-                              work.saveCount ??
-                              (work as any).totalSaves ??
-                              (work as any).save_count ??
-                              matchedMock?.totalSaves ??
-                              (matchedMock as any)?.saveCount ??
-                              0
-                            )
-                          )
-                          return (
                             <button
                               type="button"
                               onClick={() => {
@@ -2656,127 +2944,123 @@ function SecretAdminPanelPage() {
                                   totalSaves: effectiveSaves,
                                 })
                               }}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[12px] font-mono font-semibold text-[var(--ink-primary)] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] hover:border-[var(--ink-primary)] hover:bg-[var(--bg-surface)] hover:shadow-xs transition-all cursor-pointer group"
+                              className="flex items-center justify-between gap-2 px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold text-[var(--ink-primary)] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] hover:border-[var(--ink-primary)] hover:bg-[var(--bg-canvas)] transition cursor-pointer"
                               title={`${effectiveSaves.toLocaleString()} library saves • Click to adjust`}
                             >
-                              <Bookmark className="h-3.5 w-3.5 fill-current text-[var(--ink-primary)] group-hover:scale-110 transition-transform shrink-0" />
-                              <span>{effectiveSaves.toLocaleString()}</span>
-                              <span className="text-[10px] text-[var(--ink-faint)] group-hover:text-[var(--ink-muted)] font-sans">
-                                adjust ↗
+                              <span className="inline-flex items-center gap-1 text-[var(--ink-muted)] font-normal text-[10px]">
+                                <Bookmark className="h-3 w-3 fill-current text-[var(--ink-primary)]" />
+                                Saves
                               </span>
+                              <span>{effectiveSaves.toLocaleString()}</span>
                             </button>
-                          )
-                        })()}
-                      </td>
+                          </div>
+                        </td>
 
-                      {/* 4.75. Trending Admin Pin & HatchPen Hit Override Toggles */}
-                      <td className="py-3.5 px-4 text-center min-w-[155px]">
-                        <div className="inline-flex items-center gap-1.5 justify-center">
-                          <button
-                            type="button"
-                            disabled={togglingTrendingWorkId === work.id}
-                            onClick={() => handleToggleTrending(work)}
-                            className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-mono transition-all cursor-pointer border ${
-                              work.trendingMarkedByAdmin
-                                ? 'bg-amber-500/15 text-amber-500 border-amber-500/40 hover:bg-amber-500/25 shadow-xs font-semibold'
-                                : 'bg-[var(--bg-subtle)] text-[var(--ink-muted)] border-[var(--border-subtle)] hover:text-[var(--ink-primary)] hover:border-[var(--border-strong)]'
-                            }`}
-                            title={
-                              work.trendingMarkedByAdmin
-                                ? `Pinned by Admin to Trending • Click to Unpin "${work.title}"`
-                                : `Click to Force Pin "${work.title}" to Trending (Bypasses all algorithmic checks)`
-                            }
-                          >
-                            <TrendingUp className={`h-3 w-3 ${work.trendingMarkedByAdmin ? 'text-amber-500' : 'text-[var(--ink-faint)]'}`} />
-                            <span>{work.trendingMarkedByAdmin ? 'Pinned' : 'Pin'}</span>
-                          </button>
+                        {/* 6. Curation & Actions */}
+                        <td className="py-3.5 px-4 text-right min-w-[235px]">
+                          <div className="inline-flex flex-col items-end gap-1.5">
+                            {/* Primary Actions Row */}
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedWorkForDetails(work)}
+                                className="inline-flex items-center gap-1 rounded-md bg-[var(--ink-primary)] text-[var(--accent-contrast)] px-2.5 py-1 text-[11px] font-mono font-semibold hover:opacity-90 cursor-pointer shadow-2xs"
+                                title={`Inspect full details, chapters, metrics & audit logs for "${work.title}"`}
+                              >
+                                <FileSearch className="h-3 w-3" />
+                                <span>Details</span>
+                              </button>
 
-                          <button
-                            type="button"
-                            disabled={togglingHitWorkId === work.id}
-                            onClick={() => handleToggleHatchpenHit(work)}
-                            className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-mono transition-all cursor-pointer border ${
-                              work.isHatchpenHit
-                                ? 'bg-rose-500/15 text-rose-500 border-rose-500/40 hover:bg-rose-500/25 shadow-xs font-semibold'
-                                : 'bg-[var(--bg-subtle)] text-[var(--ink-muted)] border-[var(--border-subtle)] hover:text-[var(--ink-primary)] hover:border-[var(--border-strong)]'
-                            }`}
-                            title={
-                              work.isHatchpenHit
-                                ? `Featured in HatchPen Hits • Click to remove "${work.title}"`
-                                : `Click to feature "${work.title}" in HatchPen Hits`
-                            }
-                          >
-                            <Flame className={`h-3 w-3 ${work.isHatchpenHit ? 'text-rose-500' : 'text-[var(--ink-faint)]'}`} />
-                            <span>{work.isHatchpenHit ? 'Hit' : 'Hit'}</span>
-                          </button>
-                        </div>
-                      </td>
+                              <Link
+                                to="/admin-work-editor/$workId"
+                                params={{ workId: work.id }}
+                                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-mono font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] no-underline cursor-pointer"
+                                title="Edit manuscript fields, acts, and chapters"
+                              >
+                                <Edit className="h-3 w-3" />
+                                <span>Edit</span>
+                              </Link>
 
-                      {/* 5. Status */}
-                      <td className="py-3.5 px-4 text-center min-w-[100px]">
-                        <Badge
-                          variant="outline"
-                          size="sm"
-                          className="font-mono text-[9px] uppercase tracking-wider"
-                        >
-                          {work.status}
-                        </Badge>
-                      </td>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openPostChapterModal(
+                                    { id: work.id, title: work.title },
+                                    work.author.name
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-1 text-[11px] font-mono font-medium text-[var(--ink-primary)] hover:border-[var(--ink-primary)] cursor-pointer"
+                                title={`Add chapter to ${work.title}`}
+                              >
+                                <Plus className="h-3 w-3" />
+                                <span>Part</span>
+                              </button>
+                            </div>
 
-                      {/* 6. Action */}
-                      <td className="py-3.5 px-4 text-right min-w-[230px]">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <Link
-                            to="/admin-work-editor/$workId"
-                            params={{ workId: work.id }}
-                            className="inline-flex items-center gap-1 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-mono font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] no-underline cursor-pointer shadow-2xs"
-                            title="Edit manuscript fields, acts, and chapters"
-                          >
-                            <Edit className="h-3 w-3" />
-                            <span>Edit Folio</span>
-                          </Link>
+                            {/* Quick Curation & Utility Toggles Row */}
+                            <div className="flex items-center justify-end gap-1">
+                              <button
+                                type="button"
+                                disabled={togglingTrendingWorkId === work.id}
+                                onClick={() => handleToggleTrending(work)}
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono transition-all cursor-pointer border ${
+                                  work.trendingMarkedByAdmin
+                                    ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/40 font-semibold'
+                                    : 'bg-[var(--bg-subtle)] text-[var(--ink-muted)] border-[var(--border-subtle)] hover:text-[var(--ink-primary)]'
+                                }`}
+                                title={
+                                  work.trendingMarkedByAdmin
+                                    ? `Pinned to Trending • Click to unpin`
+                                    : `Pin "${work.title}" to Trending`
+                                }
+                              >
+                                <TrendingUp className="h-2.5 w-2.5" />
+                                <span>{work.trendingMarkedByAdmin ? 'Pinned' : 'Pin'}</span>
+                              </button>
 
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            leftIcon={<Plus className="h-3 w-3" />}
-                            onClick={() => {
-                              openPostChapterModal(
-                                {
-                                  id: work.id,
-                                  title: work.title,
-                                },
-                                work.author.name
-                              )
-                            }}
-                            className="h-7 px-2 text-[10px]"
-                            title={`Add chapter to ${work.title}`}
-                          >
-                            Part
-                          </Button>
+                              <button
+                                type="button"
+                                disabled={togglingHitWorkId === work.id}
+                                onClick={() => handleToggleHatchpenHit(work)}
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono transition-all cursor-pointer border ${
+                                  work.isHatchpenHit
+                                    ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/40 font-semibold'
+                                    : 'bg-[var(--bg-subtle)] text-[var(--ink-muted)] border-[var(--border-subtle)] hover:text-[var(--ink-primary)]'
+                                }`}
+                                title={
+                                  work.isHatchpenHit
+                                    ? `Featured in HatchPen Hits • Click to remove`
+                                    : `Feature "${work.title}" in HatchPen Hits`
+                                }
+                              >
+                                <Flame className="h-2.5 w-2.5" />
+                                <span>Hit</span>
+                              </button>
 
-                          <button
-                            type="button"
-                            onClick={() => openChangeCoverModal(work)}
-                            className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-mono font-medium text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:border-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
-                            title={`Change cover image for "${work.title}"`}
-                          >
-                            <Camera className="h-3 w-3" />
-                            <span>Cover</span>
-                          </button>
+                              <button
+                                type="button"
+                                onClick={() => openChangeCoverModal(work)}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[10px] font-mono text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:border-[var(--ink-primary)] cursor-pointer"
+                                title={`Change cover for "${work.title}"`}
+                              >
+                                <Camera className="h-2.5 w-2.5" />
+                                <span>Cover</span>
+                              </button>
 
-                          <button
-                            type="button"
-                            onClick={() => openReassignModal(work)}
-                            className="inline-flex items-center gap-1 rounded border border-purple-500/30 bg-purple-500/10 px-2 py-1 text-[11px] font-mono font-medium text-purple-400 hover:bg-purple-500/20 hover:border-purple-500/50 cursor-pointer"
-                            title={`Reassign ownership of "${work.title}" to another author`}
-                          >
-                            <UserCheck className="h-3 w-3" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
+                              <button
+                                type="button"
+                                onClick={() => openReassignModal(work)}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-purple-500/30 bg-purple-500/10 text-[10px] font-mono text-purple-500 hover:bg-purple-500/20 cursor-pointer"
+                                title={`Reassign ownership of "${work.title}"`}
+                              >
+                                <UserCheck className="h-2.5 w-2.5" />
+                              </button>
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })
                 )}
               </tbody>
             </table>
@@ -7191,6 +7475,53 @@ function SecretAdminPanelPage() {
           }}
         />
       )}
+
+      {/* IMPRESSIONS ADJUSTMENT MODAL */}
+      {selectedWorkForImpressions && (
+        <ImpressionsAdjustmentModal
+          isOpen={Boolean(selectedWorkForImpressions)}
+          onClose={() => setSelectedWorkForImpressions(null)}
+          work={selectedWorkForImpressions}
+          adminToken={adminToken}
+          onImpressionsUpdated={(newTotal) => {
+            setAdminWorks((prev) =>
+              prev.map((row) =>
+                row.id === selectedWorkForImpressions.id
+                  ? { ...row, impressionCount: newTotal }
+                  : row
+              )
+            )
+            if (adminToken) {
+              fetchDashboard(adminToken, true)
+              fetchWorks(adminToken, worksPage)
+            }
+            reloadWorksFromDb()
+            showToast(`Story impressions updated to ${newTotal.toLocaleString()}!`)
+          }}
+        />
+      )}
+
+      {/* FULL WORK DETAILS INSPECTOR MODAL */}
+      <AdminWorkDetailsModal
+        isOpen={Boolean(selectedWorkForDetails)}
+        onClose={() => setSelectedWorkForDetails(null)}
+        workId={selectedWorkForDetails?.id || null}
+        adminToken={adminToken}
+        initialSummary={selectedWorkForDetails}
+        onOpenImpressionsAdjust={(details) => {
+          setSelectedWorkForImpressions({
+            id: details.id,
+            title: details.title,
+            cover: details.cover,
+            author: {
+              name: details.author.name,
+              handle: details.author.handle,
+            },
+            impressionCount: details.metrics.impressionCount,
+            viewCount: details.metrics.viewCount,
+          })
+        }}
+      />
 
       {/* EMAIL SENDING FORMATS & DELIVERABILITY GUIDE MODAL */}
       <Modal

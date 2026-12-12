@@ -12,6 +12,12 @@ import {
   type LoreEntity,
 } from '../lib/lore/loreParser.ts'
 import { parseLoreCsv } from '../lib/lore/csvLoreParser.ts'
+import {
+  maskUpiId,
+  resolvePublishAndEditDates,
+  computeWorkReconciliations,
+  type CounterReconciliationItem,
+} from '../lib/adminWorkHelpers.ts'
 
 const ADMIN_SECRET =
   (typeof process !== 'undefined' && (process.env.ADMIN_SECRET_KEY || process.env.ADMIN_PASSWORD)) ||
@@ -1560,6 +1566,12 @@ export const adminUpdateChapterServerFn = createServerFn({ method: 'POST' })
       }
 
       // 1. Update chapter in Supabase
+      const { data: existingChapterRow } = await admin
+        .from('chapters')
+        .select('published_at, status')
+        .eq('id', data.chapterId)
+        .maybeSingle()
+
       const updateData: Record<string, any> = {
         title: data.title.trim(),
         subtitle: data.subtitle?.trim() || null,
@@ -1570,6 +1582,9 @@ export const adminUpdateChapterServerFn = createServerFn({ method: 'POST' })
         status,
         is_indexable: isIndexable,
         updated_at: nowIso,
+      }
+      if (status === 'published' && !existingChapterRow?.published_at) {
+        updateData.published_at = nowIso
       }
       if (data.bannerImagePath !== undefined) {
         updateData.banner_image_path = data.bannerImagePath?.trim() || null
@@ -2323,6 +2338,24 @@ export interface AdminWorkRow {
     isMock: boolean
   }
   postedAt: string
+  createdAt?: string
+  publishedAt?: string | null
+  lastPublishedAt?: string | null
+  lastEditedAt?: string | null
+  lastEditSummary?: string | null
+  isPublished?: boolean
+  visibility?: string
+  publicationStatus?: string
+  isIndexable?: boolean
+  language?: string
+  wordCount?: number
+  chapterCount?: number
+  readingTimeMinutes?: number
+  commentCount?: number
+  contentRating?: string
+  contentWarningRequired?: boolean
+  categoryName?: string | null
+  curatedCollections?: string[]
   viewCount: number
   impressionCount?: number
   likeCount: number
@@ -2363,34 +2396,61 @@ export const getAdminWorksServerFn = createServerFn({ method: 'GET' })
     const toIndex = fromIndex + pageSize - 1
 
     try {
-      // Query ONLY the requested columns: id, title, published_at, created_at, view_count, status,
-      // and join profiles to get author display_name, username, avatar_path
-      const { data: dbWorks, count, error } = await admin
-        .from('works')
-        .select(`
+      const baseColumns = `
+        id,
+        title,
+        slug,
+        cover_image_path,
+        published_at,
+        last_published_at,
+        created_at,
+        updated_at,
+        last_activity_at,
+        last_activity_type,
+        last_activity_detail,
+        visibility,
+        publication_status,
+        is_indexable,
+        language,
+        word_count,
+        chapter_count,
+        reading_time_minutes,
+        comment_count,
+        content_rating,
+        content_warning_required,
+        view_count,
+        impression_count,
+        like_count,
+        save_count,
+        status,
+        trending_marked_by_admin,
+        curated_collections,
+        category:categories(id, name, slug),
+        author:profiles(
           id,
-          title,
-          slug,
-          cover_image_path,
-          published_at,
-          created_at,
-          view_count,
-          impression_count,
-          like_count,
-          save_count,
-          status,
-          trending_marked_by_admin,
-          curated_collections,
-          author:profiles(
-            id,
-            display_name,
-            username,
-            avatar_path,
-            is_mock
-          )
-        `, { count: 'exact' })
+          display_name,
+          username,
+          avatar_path,
+          is_mock
+        )
+      `
+
+      let queryRes = await admin
+        .from('works')
+        .select(`${baseColumns}, last_edited_at, last_edit_summary`, { count: 'exact' })
         .order('created_at', { ascending: false })
         .range(fromIndex, toIndex)
+
+      // Graceful fallback if migration 20261213000040 columns are not applied yet
+      if (queryRes.error && /last_edited_at|last_edit_summary/i.test(queryRes.error.message || '')) {
+        queryRes = await admin
+          .from('works')
+          .select(baseColumns, { count: 'exact' })
+          .order('created_at', { ascending: false })
+          .range(fromIndex, toIndex)
+      }
+
+      const { data: dbWorks, count, error } = queryRes
 
       if (error) {
         console.error('[getAdminWorksServerFn] Query error:', error.message)
@@ -2418,6 +2478,7 @@ export const getAdminWorksServerFn = createServerFn({ method: 'GET' })
 
       const rows: AdminWorkRow[] = (dbWorks || []).map((w: any) => {
         const authorProfile = Array.isArray(w.author) ? w.author[0] : w.author
+        const categoryRow = Array.isArray(w.category) ? w.category[0] : w.category
         const viewCount = Number(w.view_count || 0)
 
         // Find matching canonical/mock work by ID, slug, or title
@@ -2440,6 +2501,8 @@ export const getAdminWorksServerFn = createServerFn({ method: 'GET' })
         const mockSaves = Number(matchedMock?.totalSaves || 0)
         const saveCount = dbSaves > 0 ? dbSaves : Math.max(actualBookmarks, mockSaves)
 
+        const lifecycle = resolvePublishAndEditDates(w)
+
         return {
           id: w.id,
           title: w.title,
@@ -2452,7 +2515,25 @@ export const getAdminWorksServerFn = createServerFn({ method: 'GET' })
             avatar: authorProfile?.avatar_path || null,
             isMock: Boolean(authorProfile?.is_mock),
           },
-          postedAt: w.published_at || w.created_at || new Date().toISOString(),
+          postedAt: lifecycle.publishedAt || lifecycle.createdAt,
+          createdAt: lifecycle.createdAt,
+          publishedAt: lifecycle.publishedAt,
+          lastPublishedAt: lifecycle.lastPublishedAt,
+          lastEditedAt: lifecycle.lastEditedAt,
+          lastEditSummary: lifecycle.lastEditSummary,
+          isPublished: lifecycle.isPublished,
+          visibility: w.visibility || 'public',
+          publicationStatus: w.publication_status || (lifecycle.publishedAt ? 'published' : 'draft'),
+          isIndexable: w.is_indexable !== false,
+          language: w.language || 'en',
+          wordCount: Number(w.word_count || 0),
+          chapterCount: Number(w.chapter_count || 0),
+          readingTimeMinutes: Number(w.reading_time_minutes || 0),
+          commentCount: Number(w.comment_count || 0),
+          contentRating: w.content_rating || 'general',
+          contentWarningRequired: Boolean(w.content_warning_required),
+          categoryName: categoryRow?.name || null,
+          curatedCollections: Array.isArray(w.curated_collections) ? w.curated_collections : [],
           viewCount,
           impressionCount,
           likeCount: Number(w.like_count || 0),
@@ -2575,7 +2656,11 @@ export const getAdminWorkActsAnalyticsServerFn = createServerFn({ method: 'GET' 
       if (actsList.length > 0) {
         const acts: WorkActAnalytics[] = actsList.map((act) => {
           const actChapters = chaptersList.filter((ch) => ch.act_id === act.id)
-          const actViews = Math.round(totalViews / Math.max(1, actsList.length))
+          const realChaptersViewsSum = actChapters.reduce((acc, c) => acc + Number(c.view_count || 0), 0)
+          const actViews =
+            realChaptersViewsSum > 0
+              ? realChaptersViewsSum
+              : Math.round(totalViews / Math.max(1, actsList.length))
           const actHearts = actChapters.reduce((acc, c) => acc + Number(c.like_count || 0), 0)
           return {
             id: act.id,
@@ -2693,7 +2778,7 @@ export const adminUpdateWorkServerFn = createServerFn({ method: 'POST' })
 
       let query = admin
         .from('works')
-        .select('id, author_id, slug, title')
+        .select('id, author_id, slug, title, published_at, publication_status')
 
       if (isUuid) {
         query = query.or(`id.eq.${clean},slug.eq.${clean}`)
@@ -2779,34 +2864,41 @@ export const adminUpdateWorkServerFn = createServerFn({ method: 'POST' })
 
       const isReassigned = Boolean(targetAuthorProfile && targetAuthorProfile.id !== dbWork.author_id)
 
+      const isPublishedVisibility = mappedVisibility === 'public' || mappedVisibility === 'unlisted'
+      const updatePayload: Record<string, any> = {
+        title: workData.title.trim(),
+        slug: finalSlug,
+        description: workData.synopsis.trim(),
+        cover_image_path: workData.cover?.trim() || null,
+        category_id: categoryId,
+        status: mappedStatus,
+        visibility: mappedVisibility,
+        publication_status: isPublishedVisibility ? 'published' : 'draft',
+        ...(isPublishedVisibility && !(dbWork as any).published_at ? { published_at: nowIso } : {}),
+        ...(isPublishedVisibility ? { last_published_at: nowIso } : {}),
+        ...(isReassigned && targetAuthorProfile ? { author_id: targetAuthorProfile.id } : {}),
+        last_activity_at: nowIso,
+        last_activity_type: 'work_metadata_updated',
+        last_activity_detail: {
+          updatedAt: nowIso,
+          title: workData.title.trim(),
+          subtitle: workData.subtitle?.trim() || '',
+          summaryText: isReassigned
+            ? `Manuscript reassigned to @${targetAuthorProfile?.username} by administrator`
+            : 'Manuscript details updated by administrator',
+          ...(isReassigned && targetAuthorProfile ? {
+            action: 'work_reassigned',
+            previousAuthorId: dbWork.author_id,
+            newAuthorId: targetAuthorProfile.id,
+            newAuthorUsername: targetAuthorProfile.username,
+          } : {}),
+        },
+        updated_at: nowIso,
+      }
+
       const { error: updateErr } = await admin
         .from('works')
-        .update({
-          title: workData.title.trim(),
-          slug: finalSlug,
-          description: workData.synopsis.trim(),
-          cover_image_path: workData.cover?.trim() || null,
-          category_id: categoryId,
-          status: mappedStatus,
-          visibility: mappedVisibility,
-          ...(isReassigned && targetAuthorProfile ? { author_id: targetAuthorProfile.id } : {}),
-          last_activity_at: nowIso,
-          last_activity_type: 'work_metadata_updated',
-          last_activity_detail: {
-            updatedAt: nowIso,
-            title: workData.title.trim(),
-            summaryText: isReassigned
-              ? `Manuscript reassigned to @${targetAuthorProfile?.username} by administrator`
-              : 'Manuscript details updated by administrator',
-            ...(isReassigned && targetAuthorProfile ? {
-              action: 'work_reassigned',
-              previousAuthorId: dbWork.author_id,
-              newAuthorId: targetAuthorProfile.id,
-              newAuthorUsername: targetAuthorProfile.username,
-            } : {}),
-          },
-          updated_at: nowIso,
-        })
+        .update(updatePayload)
         .eq('id', dbWork.id)
 
       if (updateErr) {
@@ -3883,6 +3975,786 @@ export const adminReassignWorkServerFn = createServerFn({ method: 'POST' })
   .handler(async ({ data }) => {
     return executeAdminReassignWork(data)
   })
+
+// ==========================================
+// 15. ADMIN WORK FULL DETAILS INSPECTOR & IMPRESSIONS ADJUSTMENT
+// ==========================================
+
+export interface AdminWorkDetailChapter {
+  id: string
+  actId: string | null
+  chapterNumber: number
+  title: string
+  subtitle: string | null
+  slug: string
+  excerpt: string | null
+  content: string
+  wordCount: number
+  readingTimeMinutes: number
+  status: string
+  isIndexable: boolean
+  viewCount: number
+  likeCount: number
+  publishedAt: string | null
+  lastEditedAt: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AdminWorkDetailAct {
+  id: string
+  actNumber: number
+  title: string
+  slug: string
+  description: string | null
+  status: string
+  displayOrder: number
+  viewCount: number
+  likeCount: number
+  wordCount: number
+  createdAt: string
+  updatedAt: string
+  chapters: AdminWorkDetailChapter[]
+}
+
+export interface AdminWorkContestEntryDetail {
+  id: string
+  contestId: string
+  contestTitle: string
+  contestSlug: string
+  contestStatus: string
+  startDate: string | null
+  endDate: string | null
+  status: string
+  submittedAt: string
+  upiIdMasked: string | null
+  upiIdRaw: string | null
+}
+
+export interface AdminWorkModerationReportDetail {
+  id: string
+  targetType: string
+  targetId: string
+  reason: string
+  description: string | null
+  status: string
+  resolution: string | null
+  createdAt: string
+  reviewedAt: string | null
+}
+
+export interface AdminWorkAuditLogDetail {
+  id: string
+  source: 'audit_log' | 'moderation_action'
+  action: string
+  actorId: string | null
+  reason?: string | null
+  metadata: Record<string, any>
+  createdAt: string
+}
+
+export interface AdminWorkLoreEntityDetail {
+  id: string
+  name: string
+  entityType: string
+  description: string
+  updatedAt: string
+}
+
+export interface AdminWorkFullDetails {
+  found: boolean
+  isMockOnly?: boolean
+  id: string
+  title: string
+  subtitle: string | null
+  slug: string
+  description: string | null
+  cover: string | null
+  language: string
+  status: string
+  visibility: string
+  publicationStatus: string
+  isIndexable: boolean
+  contentRating: string
+  contentWarningRequired: boolean
+  contentWarningText: string | null
+  contentWarningTags: { id: string; name: string; slug: string; description?: string | null }[]
+  category: { id: string; name: string; slug: string } | null
+  genres: { id: string; name: string; slug: string; genreGroup?: string | null }[]
+  tags: { id: string; name: string; slug: string }[]
+  curatedCollections: string[]
+  trendingMarkedByAdmin: boolean
+  isHatchpenHit: boolean
+  author: {
+    id: string
+    clerkUserId?: string | null
+    name: string
+    handle: string
+    avatar: string | null
+    bio: string | null
+    location: string | null
+    websiteUrl: string | null
+    isPublic: boolean
+    isVerified: boolean
+    isUsernameVerified: boolean
+    accountStatus: string
+    isMock: boolean
+    lastSeenAt: string | null
+    createdAt: string | null
+  }
+  lifecycle: {
+    createdAt: string
+    updatedAt: string
+    publishedAt: string | null
+    lastPublishedAt: string | null
+    lastEditedAt: string | null
+    lastEditSummary: string | null
+    lastActivityAt: string | null
+    lastActivityType: string | null
+    lastActivityDetail: Record<string, any> | null
+    isPublished: boolean
+  }
+  metrics: {
+    wordCount: number
+    chapterCountStored: number
+    chapterCountTotal: number
+    publishedChapterCount: number
+    draftChapterCount: number
+    readingTimeMinutes: number
+    viewCount: number
+    impressionCount: number
+    likeCount: number
+    saveCount: number
+    commentCount: number
+    readingHistoryReadersCount: number | null
+    uniqueViewsTableCount: number | null
+    uniqueImpressionsTableCount: number | null
+    bookmarksTableCount: number | null
+    commentsTableCount: number | null
+    backingLikesCount: number | null
+    chapterViewsSum: number
+    chapterLikesSum: number
+    chapterWordsSum: number
+  }
+  reconciliations: CounterReconciliationItem[]
+  acts: AdminWorkDetailAct[]
+  unassignedChapters: AdminWorkDetailChapter[]
+  loreEntities: AdminWorkLoreEntityDetail[]
+  contestEntries: AdminWorkContestEntryDetail[]
+  moderationReports: AdminWorkModerationReportDetail[]
+  auditLogs: AdminWorkAuditLogDetail[]
+}
+
+async function resolveAdminWorkByIdOrSlug(admin: ReturnType<typeof createAdminClient>, workIdOrSlug: string) {
+  const clean = workIdOrSlug.trim()
+  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(clean)
+  const db = admin as any
+
+  let q = db
+    .from('works')
+    .select(`
+      *,
+      category:categories(*),
+      author:profiles(*)
+    `)
+
+  if (isUuid) {
+    q = q.or(`id.eq.${clean},slug.eq.${clean.toLowerCase()}`)
+  } else {
+    q = q.eq('slug', clean.toLowerCase())
+  }
+
+  return q.maybeSingle() as Promise<{ data: any; error: any }>
+}
+
+export async function executeGetAdminWorkFullDetails(params: {
+  adminToken: string
+  workId: string
+}): Promise<AdminWorkFullDetails> {
+  if (!isValidAdminToken(params.adminToken)) {
+    throw new Error('Unauthorized: Invalid or expired administration key')
+  }
+  if (!params.workId?.trim()) {
+    throw new Error('Work ID is required')
+  }
+
+  const admin = createAdminClient()
+  const db = admin as any
+  const { data: w, error: workErr } = await resolveAdminWorkByIdOrSlug(admin, params.workId)
+
+  if (workErr) {
+    throw new Error(`Failed to fetch work details: ${workErr.message}`)
+  }
+
+  if (!w) {
+    throw new Error(`Manuscript "${params.workId}" not found in database`)
+  }
+
+  const workUuid = w.id
+  const authorRow = Array.isArray(w.author) ? w.author[0] : w.author
+  const categoryRow = Array.isArray(w.category) ? w.category[0] : w.category
+
+  const safeQuery = async <T>(fn: () => PromiseLike<T>, fallback: T): Promise<T> => {
+    try {
+      return await fn()
+    } catch {
+      return fallback
+    }
+  }
+
+  const safeExactCount = async (
+    table: string,
+    build: (q: any) => any
+  ): Promise<number | null> => {
+    try {
+      const q = build(db.from(table).select('*', { count: 'exact', head: true }))
+      const { count, error } = await q
+      if (error) return null
+      return typeof count === 'number' ? count : 0
+    } catch {
+      return null
+    }
+  }
+
+  const [
+    genresRes,
+    tagsRes,
+    warningsRes,
+    actsRes,
+    chaptersRes,
+    loreRes,
+    contestEntriesRes,
+    uniqueViewsCount,
+    uniqueImpressionsCount,
+    bookmarksCount,
+    commentsCount,
+    readingHistoryCount,
+    workLikesCount,
+    chapterLikesCount,
+    auditLogsRes,
+    moderationActionsRes,
+  ] = await Promise.all([
+    safeQuery<any>(
+      () =>
+        db
+          .from('work_genres')
+          .select('genre:genres(*)')
+          .eq('work_id', workUuid),
+      { data: [] as any[], error: null }
+    ),
+    safeQuery<any>(
+      () => db.from('work_tags').select('tag:tags(*)').eq('work_id', workUuid),
+      { data: [] as any[], error: null }
+    ),
+    safeQuery<any>(
+      () =>
+        db
+          .from('work_content_warnings')
+          .select('warning:content_warnings(*)')
+          .eq('work_id', workUuid),
+      { data: [] as any[], error: null }
+    ),
+    safeQuery<any>(
+      () => db.from('acts').select('*').eq('work_id', workUuid).order('act_number', { ascending: true }),
+      { data: [] as any[], error: null }
+    ),
+    safeQuery<any>(
+      () =>
+        db
+          .from('chapters')
+          .select('*')
+          .eq('work_id', workUuid)
+          .order('chapter_number', { ascending: true }),
+      { data: [] as any[], error: null }
+    ),
+    safeQuery<any>(
+      () =>
+        db
+          .from('story_lore_entities')
+          .select('id, name, entity_type, description, updated_at')
+          .eq('work_id', workUuid)
+          .order('name', { ascending: true }),
+      { data: [] as any[], error: null }
+    ),
+    safeQuery<any>(
+      () =>
+        db
+          .from('contest_entries')
+          .select('id, contest_id, status, submitted_at, upi_id, contest:contests(*)')
+          .eq('work_id', workUuid)
+          .order('submitted_at', { ascending: false }),
+      { data: [] as any[], error: null }
+    ),
+    safeExactCount('unique_views', (q) => q.eq('work_id', workUuid).eq('view_type', 'work')),
+    safeExactCount('unique_impressions', (q) => q.eq('work_id', workUuid)),
+    safeExactCount('bookmarks', (q) => q.eq('work_id', workUuid)),
+    safeExactCount('comments', (q) => q.eq('work_id', workUuid)),
+    safeExactCount('reading_history', (q) => q.eq('work_id', workUuid)),
+    safeExactCount('work_likes', (q) => q.eq('work_id', workUuid)),
+    safeExactCount('chapter_likes', (q) => q.eq('work_id', workUuid)),
+    safeQuery<any>(
+      () =>
+        db
+          .from('audit_logs')
+          .select('id, actor_id, action, metadata, created_at')
+          .eq('entity_type', 'work')
+          .eq('entity_id', workUuid)
+          .order('created_at', { ascending: false })
+          .limit(25),
+      { data: [] as any[], error: null }
+    ),
+    safeQuery<any>(
+      () =>
+        db
+          .from('moderation_actions')
+          .select('id, moderator_id, action_type, reason, metadata, created_at')
+          .eq('target_type', 'work')
+          .eq('target_id', workUuid)
+          .order('created_at', { ascending: false })
+          .limit(25),
+      { data: [] as any[], error: null }
+    ),
+  ])
+
+  const chaptersRaw: any[] = chaptersRes.data || []
+  const chapterIds = chaptersRaw.map((c) => c.id).filter(Boolean)
+  const moderationTargetIds = [workUuid, ...chapterIds]
+
+  const reportsRes = await safeQuery<any>(
+    () =>
+      db
+        .from('moderation_reports')
+        .select('id, target_type, target_id, reason, description, status, resolution, created_at, reviewed_at')
+        .in('target_id', moderationTargetIds)
+        .order('created_at', { ascending: false })
+        .limit(50),
+    { data: [] as any[], error: null }
+  )
+
+  const mappedChapters: AdminWorkDetailChapter[] = chaptersRaw.map((ch) => ({
+    id: ch.id,
+    actId: ch.act_id || null,
+    chapterNumber: Number(ch.chapter_number || 0),
+    title: ch.title || `Chapter ${ch.chapter_number || ''}`,
+    subtitle: ch.subtitle || null,
+    slug: ch.slug || '',
+    excerpt: ch.excerpt || null,
+    content: typeof ch.content === 'string' ? ch.content : '',
+    wordCount: Number(ch.word_count || 0),
+    readingTimeMinutes: Number(ch.reading_time_minutes || 0),
+    status: ch.status || 'draft',
+    isIndexable: ch.is_indexable !== false,
+    viewCount: Number(ch.view_count || 0),
+    likeCount: Number(ch.like_count || 0),
+    publishedAt: ch.published_at || null,
+    lastEditedAt: ch.last_edited_at || ch.updated_at || ch.published_at || ch.created_at || null,
+    createdAt: ch.created_at || new Date().toISOString(),
+    updatedAt: ch.updated_at || ch.created_at || new Date().toISOString(),
+  }))
+
+  const actsRaw: any[] = actsRes.data || []
+  const mappedActs: AdminWorkDetailAct[] = actsRaw.map((act) => {
+    const actChapters = mappedChapters.filter((ch) => ch.actId === act.id)
+    return {
+      id: act.id,
+      actNumber: Number(act.act_number || 1),
+      title: act.title || `Act ${act.act_number || 1}`,
+      slug: act.slug || `act-${act.act_number || 1}`,
+      description: act.description || null,
+      status: act.status || 'published',
+      displayOrder: Number(act.display_order || act.act_number || 1),
+      viewCount: actChapters.reduce((sum, c) => sum + c.viewCount, 0),
+      likeCount: actChapters.reduce((sum, c) => sum + c.likeCount, 0),
+      wordCount: actChapters.reduce((sum, c) => sum + c.wordCount, 0),
+      createdAt: act.created_at || new Date().toISOString(),
+      updatedAt: act.updated_at || act.created_at || new Date().toISOString(),
+      chapters: actChapters,
+    }
+  })
+
+  const actIdSet = new Set(mappedActs.map((a) => a.id))
+  const unassignedChapters = mappedChapters.filter((ch) => !ch.actId || !actIdSet.has(ch.actId))
+
+  const publishedChapterCount = mappedChapters.filter((c) => c.status === 'published').length
+  const draftChapterCount = mappedChapters.length - publishedChapterCount
+  const chapterViewsSum = mappedChapters.reduce((s, c) => s + c.viewCount, 0)
+  const chapterLikesSum = mappedChapters.reduce((s, c) => s + c.likeCount, 0)
+  const chapterWordsSum = mappedChapters.reduce((s, c) => s + c.wordCount, 0)
+
+  const backingLikesCount =
+    workLikesCount !== null || chapterLikesCount !== null
+      ? Number(workLikesCount || 0) + Number(chapterLikesCount || 0)
+      : null
+
+  const lifecycleDates = resolvePublishAndEditDates(w)
+  const activityDetailObj =
+    w.last_activity_detail && typeof w.last_activity_detail === 'object' ? w.last_activity_detail : null
+
+  const storedViews = Number(w.view_count || 0)
+  const storedImpressions = Number(w.impression_count || 0)
+  const storedLikes = Number(w.like_count || 0)
+  const storedSaves = Number(w.save_count || 0)
+  const storedComments = Number(w.comment_count || 0)
+
+  const reconciliations = computeWorkReconciliations({
+    storedViews,
+    uniqueViewsTableCount: uniqueViewsCount,
+    storedImpressions,
+    uniqueImpressionsTableCount: uniqueImpressionsCount,
+    storedLikes,
+    backingLikesCount,
+    storedSaves,
+    bookmarksTableCount: bookmarksCount,
+    storedComments,
+    commentsTableCount: commentsCount,
+  })
+
+  const curatedCollections = Array.isArray(w.curated_collections) ? w.curated_collections : []
+
+  const auditLogs: AdminWorkAuditLogDetail[] = [
+    ...((auditLogsRes.data || []) as any[]).map((row) => ({
+      id: row.id,
+      source: 'audit_log' as const,
+      action: row.action || 'audit_event',
+      actorId: row.actor_id || null,
+      reason: null,
+      metadata: row.metadata && typeof row.metadata === 'object' ? row.metadata : {},
+      createdAt: row.created_at,
+    })),
+    ...((moderationActionsRes.data || []) as any[]).map((row) => ({
+      id: row.id,
+      source: 'moderation_action' as const,
+      action: row.action_type || 'moderation_action',
+      actorId: row.moderator_id || null,
+      reason: row.reason || null,
+      metadata: row.metadata && typeof row.metadata === 'object' ? row.metadata : {},
+      createdAt: row.created_at,
+    })),
+  ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+
+  return {
+    found: true,
+    id: workUuid,
+    title: w.title || 'Untitled Manuscript',
+    subtitle: (activityDetailObj?.subtitle as string) || null,
+    slug: w.slug || '',
+    description: w.description || null,
+    cover: w.cover_image_path || null,
+    language: w.language || 'en',
+    status: w.status || 'ongoing',
+    visibility: w.visibility || 'draft',
+    publicationStatus: w.publication_status || 'draft',
+    isIndexable: w.is_indexable !== false,
+    contentRating: w.content_rating || 'general',
+    contentWarningRequired: Boolean(w.content_warning_required),
+    contentWarningText: w.content_warning_text || null,
+    contentWarningTags: (warningsRes.data || [])
+      .map((r: any) => (Array.isArray(r.warning) ? r.warning[0] : r.warning))
+      .filter(Boolean)
+      .map((cw: any) => ({
+        id: cw.id,
+        name: cw.name,
+        slug: cw.slug,
+        description: cw.description || null,
+      })),
+    category: categoryRow
+      ? { id: categoryRow.id, name: categoryRow.name, slug: categoryRow.slug }
+      : null,
+    genres: (genresRes.data || [])
+      .map((r: any) => (Array.isArray(r.genre) ? r.genre[0] : r.genre))
+      .filter(Boolean)
+      .map((g: any) => ({
+        id: g.id,
+        name: g.name,
+        slug: g.slug,
+        genreGroup: g.genre_group || null,
+      })),
+    tags: (tagsRes.data || [])
+      .map((r: any) => (Array.isArray(r.tag) ? r.tag[0] : r.tag))
+      .filter(Boolean)
+      .map((t: any) => ({
+        id: t.id,
+        name: t.name,
+        slug: t.slug,
+      })),
+    curatedCollections,
+    trendingMarkedByAdmin: Boolean(w.trending_marked_by_admin),
+    isHatchpenHit: curatedCollections.includes('hatchpen_hits'),
+    author: {
+      id: authorRow?.id || w.author_id || 'unknown',
+      clerkUserId: authorRow?.clerk_user_id || null,
+      name: authorRow?.display_name || authorRow?.username || 'Unknown Author',
+      handle: authorRow?.username || 'unknown',
+      avatar: authorRow?.avatar_path || null,
+      bio: authorRow?.bio || null,
+      location: authorRow?.location || null,
+      websiteUrl: authorRow?.website_url || null,
+      isPublic: authorRow?.is_public !== false,
+      isVerified: Boolean(authorRow?.is_verified),
+      isUsernameVerified: Boolean(authorRow?.is_username_verified),
+      accountStatus: authorRow?.account_status || 'active',
+      isMock: Boolean(authorRow?.is_mock),
+      lastSeenAt: authorRow?.last_seen_at || null,
+      createdAt: authorRow?.created_at || null,
+    },
+    lifecycle: {
+      createdAt: lifecycleDates.createdAt,
+      updatedAt: w.updated_at || lifecycleDates.createdAt,
+      publishedAt: lifecycleDates.publishedAt,
+      lastPublishedAt: lifecycleDates.lastPublishedAt,
+      lastEditedAt: lifecycleDates.lastEditedAt,
+      lastEditSummary: lifecycleDates.lastEditSummary,
+      lastActivityAt: w.last_activity_at || null,
+      lastActivityType: w.last_activity_type || null,
+      lastActivityDetail: activityDetailObj,
+      isPublished: lifecycleDates.isPublished,
+    },
+    metrics: {
+      wordCount: Number(w.word_count || 0),
+      chapterCountStored: Number(w.chapter_count || 0),
+      chapterCountTotal: mappedChapters.length,
+      publishedChapterCount,
+      draftChapterCount,
+      readingTimeMinutes: Number(w.reading_time_minutes || 0),
+      viewCount: storedViews,
+      impressionCount: storedImpressions,
+      likeCount: storedLikes,
+      saveCount: storedSaves,
+      commentCount: storedComments,
+      readingHistoryReadersCount: readingHistoryCount,
+      uniqueViewsTableCount: uniqueViewsCount,
+      uniqueImpressionsTableCount: uniqueImpressionsCount,
+      bookmarksTableCount: bookmarksCount,
+      commentsTableCount: commentsCount,
+      backingLikesCount,
+      chapterViewsSum,
+      chapterLikesSum,
+      chapterWordsSum,
+    },
+    reconciliations,
+    acts: mappedActs,
+    unassignedChapters,
+    loreEntities: (loreRes.data || []).map((le: any) => ({
+      id: le.id,
+      name: le.name,
+      entityType: le.entity_type || 'Character',
+      description: le.description || '',
+      updatedAt: le.updated_at,
+    })),
+    contestEntries: (contestEntriesRes.data || []).map((ce: any) => {
+      const c = Array.isArray(ce.contest) ? ce.contest[0] : ce.contest
+      return {
+        id: ce.id,
+        contestId: ce.contest_id,
+        contestTitle: c?.title || 'Contest',
+        contestSlug: c?.slug || '',
+        contestStatus: c?.status || 'unknown',
+        startDate: c?.start_date || null,
+        endDate: c?.end_date || null,
+        status: ce.status || 'accepted',
+        submittedAt: ce.submitted_at,
+        upiIdMasked: maskUpiId(ce.upi_id),
+        upiIdRaw: ce.upi_id || null,
+      }
+    }),
+    moderationReports: (reportsRes.data || []).map((rep: any) => ({
+      id: rep.id,
+      targetType: rep.target_type,
+      targetId: rep.target_id,
+      reason: rep.reason,
+      description: rep.description || null,
+      status: rep.status,
+      resolution: rep.resolution || null,
+      createdAt: rep.created_at,
+      reviewedAt: rep.reviewed_at || null,
+    })),
+    auditLogs,
+  }
+}
+
+export const getAdminWorkFullDetailsServerFn = createServerFn({ method: 'GET' })
+  .validator((params: { adminToken: string; workId: string }) => {
+    if (!params.adminToken) throw new Error('Admin token is required')
+    if (!params.workId?.trim()) throw new Error('Work ID is required')
+    return params
+  })
+  .handler(async ({ data }) => {
+    return executeGetAdminWorkFullDetails(data)
+  })
+
+/**
+ * Server Function: Fetch live impression count + unique_impressions table count for Admin adjustment.
+ */
+export async function executeGetAdminWorkImpressions(params: {
+  adminToken: string
+  workId: string
+}) {
+  if (!isValidAdminToken(params.adminToken)) {
+    throw new Error('Unauthorized: Invalid administration key')
+  }
+  if (!params.workId?.trim()) {
+    throw new Error('Work ID is required')
+  }
+
+  const admin = createAdminClient() as any
+  const clean = params.workId.trim()
+  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(clean)
+
+  let q = admin.from('works').select('id, title, slug, impression_count, view_count')
+  if (isUuid) {
+    q = q.or(`id.eq.${clean},slug.eq.${clean.toLowerCase()}`)
+  } else {
+    q = q.eq('slug', clean.toLowerCase())
+  }
+
+  const { data: workRow, error } = (await q.maybeSingle()) as { data: any; error: any }
+  if (error) {
+    throw new Error(`Failed to fetch work impressions: ${error.message}`)
+  }
+
+  let impressionCount = Number(workRow?.impression_count || 0)
+  const viewCount = Number(workRow?.view_count || 0)
+
+  let uniqueImpressionsTableCount: number | null = null
+  if (workRow?.id) {
+    try {
+      const { count } = await admin
+        .from('unique_impressions')
+        .select('*', { count: 'exact', head: true })
+        .eq('work_id', workRow.id)
+      if (typeof count === 'number') {
+        uniqueImpressionsTableCount = count
+      }
+    } catch {
+      // non-fatal
+    }
+  }
+
+  if (impressionCount === 0 && !workRow) {
+    const matchedMock = WORKS.find(
+      (m) => m.id === clean || (m.slug && m.slug === clean.toLowerCase())
+    )
+    if (matchedMock) {
+      impressionCount = Number((matchedMock as any).impressionCount || (matchedMock as any).impression_count || 0)
+    }
+  }
+
+  return {
+    success: true,
+    workId: workRow?.id || clean,
+    title: workRow?.title || '',
+    impressionCount,
+    viewCount,
+    uniqueImpressionsTableCount,
+  }
+}
+
+export const getAdminWorkImpressionsServerFn = createServerFn({ method: 'GET' })
+  .validator((params: { adminToken: string; workId: string }) => {
+    if (!params.adminToken) throw new Error('Admin token is required')
+    if (!params.workId?.trim()) throw new Error('Work ID is required')
+    return params
+  })
+  .handler(async ({ data }) => {
+    return executeGetAdminWorkImpressions(data)
+  })
+
+/**
+ * Server Function: Admin update work impressions count directly without modifying last_edited_at.
+ */
+export async function executeAdminUpdateWorkImpressions(params: {
+  adminToken: string
+  workId: string
+  impressionCount: number
+}) {
+  if (!isValidAdminToken(params.adminToken)) {
+    throw new Error('Unauthorized: Invalid administration key')
+  }
+  if (!params.workId?.trim()) {
+    throw new Error('Work ID is required')
+  }
+  if (typeof params.impressionCount !== 'number' || !Number.isFinite(params.impressionCount)) {
+    throw new Error('Impression count must be a valid number')
+  }
+
+  const admin = createAdminClient() as any
+  const finalImpressions = Math.max(0, Math.round(params.impressionCount))
+  const clean = params.workId.trim()
+  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(clean)
+
+  let q = admin.from('works').select('id, slug, title, impression_count')
+  if (isUuid) {
+    q = q.or(`id.eq.${clean},slug.eq.${clean.toLowerCase()}`)
+  } else {
+    q = q.eq('slug', clean.toLowerCase())
+  }
+
+  const { data: workRow, error: findErr } = (await q.maybeSingle()) as { data: any; error: any }
+  if (findErr) {
+    throw new Error(`Failed to resolve work for impressions update: ${findErr.message}`)
+  }
+  if (!workRow) {
+    throw new Error(`Manuscript "${clean}" not found in database`)
+  }
+
+  const previousImpressionCount = Number(workRow.impression_count || 0)
+
+  const { error: updateErr } = await admin
+    .from('works')
+    .update({ impression_count: finalImpressions })
+    .eq('id', workRow.id)
+
+  if (updateErr) {
+    throw new Error(`Failed to update work impressions: ${updateErr.message}`)
+  }
+
+  // Record non-editorial audit trail entry (best effort)
+  try {
+    await admin.from('audit_logs').insert({
+      actor_id: null,
+      action: 'admin_adjust_impressions',
+      entity_type: 'work',
+      entity_id: workRow.id,
+      metadata: {
+        workTitle: workRow.title,
+        previousImpressionCount,
+        newImpressionCount: finalImpressions,
+        delta: finalImpressions - previousImpressionCount,
+        adjustedAt: new Date().toISOString(),
+      },
+    })
+  } catch (auditErr: any) {
+    console.warn('[adminUpdateWorkImpressions] Audit log warning:', auditErr?.message)
+  }
+
+  clearPublicWorkCache(workRow.slug || workRow.id)
+
+  return {
+    success: true,
+    workId: workRow.id,
+    previousImpressionCount,
+    newImpressionCount: finalImpressions,
+    message: `Work impressions updated to ${finalImpressions.toLocaleString()} successfully`,
+  }
+}
+
+export const adminUpdateWorkImpressionsServerFn = createServerFn({ method: 'POST' })
+  .validator((params: {
+    adminToken: string
+    workId: string
+    impressionCount: number
+  }) => {
+    if (!params.adminToken) throw new Error('Admin authorization token is required')
+    if (!params.workId?.trim()) throw new Error('Work ID is required')
+    if (typeof params.impressionCount !== 'number' || !Number.isFinite(params.impressionCount)) {
+      throw new Error('Impression count must be a valid number')
+    }
+    return params
+  })
+  .handler(async ({ data }) => {
+    return executeAdminUpdateWorkImpressions(data)
+  })
+
 
 
 

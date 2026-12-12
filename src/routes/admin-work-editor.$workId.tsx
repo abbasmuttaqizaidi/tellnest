@@ -10,12 +10,14 @@ import {
   adminUpdateChapterServerFn,
   adminDeleteChapterServerFn,
   getAdminWorkActsAnalyticsServerFn,
+  getAdminWorkFullDetailsServerFn,
   getAdminUsersServerFn,
   adminBulkLinkLoreServerFn,
   adminBulkUnlinkLoreServerFn,
   adminDeleteLoreEntityServerFn,
   adminSyncAllStoryLoreServerFn,
   type WorkActAnalytics,
+  type AdminWorkFullDetails,
   type AdminUser,
 } from '../server/admin'
 import { getStoryLoreBibleServerFn } from '../server/writer'
@@ -53,6 +55,10 @@ import {
   UserCheck,
   Trash2,
   FileSpreadsheet,
+  BarChart3,
+  Globe,
+  Edit3,
+  Database,
 } from 'lucide-react'
 import { generateMeta } from '../lib/seo'
 import { getWorkSlug, type Work, type Act, type Chapter } from '../data/mockData'
@@ -60,6 +66,9 @@ import { CloudinaryImageUpload } from '../components/CloudinaryImageUpload'
 import { ViewsBreakdownModal } from '../components/ViewsBreakdownModal'
 import { HeartsBreakdownModal } from '../components/HeartsBreakdownModal'
 import { SavesAdjustmentModal } from '../components/SavesAdjustmentModal'
+import { ImpressionsAdjustmentModal } from '../components/ImpressionsAdjustmentModal'
+import { AdminWorkFullDetailsContent } from '../components/AdminWorkDetailsModal'
+import { formatAdminDateTime, formatRelativeTimeShort } from '../lib/adminWorkHelpers'
 import { formatViewCount, formatHeartCount } from '../lib/utils'
 
 import { getPublicWorkServerFn } from '../server/works'
@@ -200,8 +209,8 @@ function AdminWorkEditorPage() {
   const [selectedAuthorId, setSelectedAuthorId] = useState<string>(work?.author.id || '')
   const [availableAuthors, setAvailableAuthors] = useState<AdminUser[]>([])
 
-  // Tab Navigation: 'details' | 'acts' | 'chapters' | 'lore'
-  const [activeTab, setActiveTab] = useState<'details' | 'acts' | 'chapters' | 'lore'>('details')
+  // Tab Navigation: 'details' | 'acts' | 'chapters' | 'lore' | 'system'
+  const [activeTab, setActiveTab] = useState<'details' | 'acts' | 'chapters' | 'lore' | 'system'>('details')
 
   // Save State
   const [isSavingDetails, setIsSavingDetails] = useState(false)
@@ -242,6 +251,8 @@ function AdminWorkEditorPage() {
   const [showViewsModal, setShowViewsModal] = useState(false)
   const [showHeartsModal, setShowHeartsModal] = useState(false)
   const [showSavesModal, setShowSavesModal] = useState(false)
+  const [showImpressionsModal, setShowImpressionsModal] = useState(false)
+  const [systemFullDetails, setSystemFullDetails] = useState<AdminWorkFullDetails | null>(null)
 
   // 7. Delete Chapter Modal State
   const [chapterToDelete, setChapterToDelete] = useState<{ id: string; title: string; number?: number } | null>(null)
@@ -300,6 +311,13 @@ function AdminWorkEditorPage() {
         if (res.valid) {
           setIsAuthenticated(true)
           loadActsFromDb(adminToken)
+          if (work?.id) {
+            getAdminWorkFullDetailsServerFn({ data: { adminToken, workId: work.id } })
+              .then((full) => {
+                if (full) setSystemFullDetails(full)
+              })
+              .catch(() => {})
+          }
           // Also fetch platform authors to support ownership reassignment
           getAdminUsersServerFn({ data: { adminToken } })
             .then((uRes) => {
@@ -1147,6 +1165,62 @@ function AdminWorkEditorPage() {
                   <span>{formatViewCount(Number((localWorkOverride || work).totalSaves ?? (localWorkOverride || work as any).save_count) || 0, true)} Saves</span>
                   <span className="text-[9px] uppercase tracking-wider text-[var(--ink-muted)] font-semibold">(Adjust)</span>
                 </button>
+                <span>•</span>
+                <button
+                  type="button"
+                  onClick={() => setShowImpressionsModal(true)}
+                  className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded border border-[var(--border-subtle)] hover:border-amber-500 bg-[var(--bg-subtle)] hover:bg-[var(--bg-canvas)] text-[var(--ink-primary)] transition cursor-pointer font-bold text-[11px]"
+                  title="Click to inspect & adjust story impressions"
+                >
+                  <BarChart3 className="h-3 w-3 text-amber-500" />
+                  <span>
+                    {formatViewCount(
+                      Number(
+                        systemFullDetails?.metrics.impressionCount ??
+                        (localWorkOverride || work as any).impressionCount ??
+                        (localWorkOverride || work as any).impression_count ??
+                        0
+                      ),
+                      true
+                    )}{' '}
+                    Impr
+                  </span>
+                  <span className="text-[9px] uppercase tracking-wider text-amber-600 dark:text-amber-400 font-semibold">(Adjust)</span>
+                </button>
+              </div>
+
+              {/* Publish & Last Editorial Edit Lifecycle Strip */}
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-[11px] font-mono text-[var(--ink-muted)]">
+                <span className="inline-flex items-center gap-1">
+                  <Globe className={`h-3 w-3 ${systemFullDetails?.lifecycle.publishedAt || (work as any).publishedAt ? 'text-emerald-500' : 'text-amber-500'}`} />
+                  <span>Published:</span>
+                  <strong className="text-[var(--ink-primary)]">
+                    {systemFullDetails?.lifecycle.publishedAt
+                      ? formatAdminDateTime(systemFullDetails.lifecycle.publishedAt)
+                      : (work as any).publishedAt
+                        ? formatAdminDateTime((work as any).publishedAt)
+                        : 'Unpublished Draft'}
+                  </strong>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <Edit3 className="h-3 w-3 text-amber-500" />
+                  <span>Last Edit:</span>
+                  <strong className="text-[var(--ink-primary)]">
+                    {systemFullDetails?.lifecycle.lastEditedAt
+                      ? `${formatAdminDateTime(systemFullDetails.lifecycle.lastEditedAt)} (${formatRelativeTimeShort(systemFullDetails.lifecycle.lastEditedAt)})`
+                      : formatAdminDateTime((work as any).updatedAt)}
+                  </strong>
+                </span>
+                {systemFullDetails && (
+                  <>
+                    <span>
+                      Pub Status: <strong className="text-[var(--ink-primary)] uppercase">{systemFullDetails.publicationStatus}</strong>
+                    </span>
+                    <span>
+                      Rating: <strong className="text-[var(--ink-primary)] capitalize">{systemFullDetails.contentRating}</strong>
+                    </span>
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -1160,6 +1234,14 @@ function AdminWorkEditorPage() {
               onClick={() => setShowViewsModal(true)}
             >
               Adjust Views
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              leftIcon={<BarChart3 className="h-3.5 w-3.5 text-amber-500" />}
+              onClick={() => setShowImpressionsModal(true)}
+            >
+              Adjust Impressions
             </Button>
             <Button
               variant="outline"
@@ -1247,6 +1329,18 @@ function AdminWorkEditorPage() {
           >
             <Sparkles className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
             <span>Story Lore & Characters</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('system')}
+            className={`flex items-center gap-2 px-4 py-2.5 text-xs font-mono font-medium border-b-2 transition-all cursor-pointer ${
+              activeTab === 'system'
+                ? 'border-[var(--ink-primary)] text-[var(--ink-primary)] font-bold'
+                : 'border-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+            }`}
+          >
+            <Database className="h-3.5 w-3.5 text-emerald-500" />
+            <span>System Details & Audit</span>
           </button>
         </div>
       </section>
@@ -1745,12 +1839,22 @@ function AdminWorkEditorPage() {
                   <th className="py-3 px-4 font-semibold">Title</th>
                   <th className="py-3 px-4 font-semibold">Act</th>
                   <th className="py-3 px-4 font-semibold">Length</th>
+                  <th className="py-3 px-4 font-semibold text-right">Views / Hearts</th>
+                  <th className="py-3 px-4 font-semibold">Published / Last Edit</th>
                   <th className="py-3 px-4 font-semibold text-center">Status</th>
                   <th className="py-3 px-4 font-semibold text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)] text-xs font-mono">
-                {(work.chapters || []).map((ch) => (
+                {(work.chapters || []).map((ch) => {
+                  const fullCh =
+                    systemFullDetails?.acts.flatMap((a) => a.chapters).find((c) => c.id === ch.id) ||
+                    systemFullDetails?.unassignedChapters.find((c) => c.id === ch.id)
+                  const chViews = fullCh?.viewCount ?? Number((ch as any).viewCount ?? (ch as any).view_count ?? 0)
+                  const chHearts = fullCh?.likeCount ?? Number((ch as any).likeCount ?? (ch as any).like_count ?? 0)
+                  const chPub = fullCh?.publishedAt ?? (ch as any).publishedAt ?? null
+                  const chEdit = fullCh?.lastEditedAt ?? (ch as any).updatedAt ?? null
+                  return (
                   <tr key={ch.id} className="hover:bg-[var(--bg-subtle)]/60 transition-colors">
                     <td className="py-3 px-4 font-bold text-[var(--ink-faint)]">
                       {ch.number}
@@ -1768,6 +1872,14 @@ function AdminWorkEditorPage() {
                     </td>
                     <td className="py-3 px-4 text-[var(--ink-muted)]">
                       {Number(ch.wordCount ?? (ch as any).word_count ?? 0).toLocaleString()} w • {ch.readTimeMinutes ?? (ch as any).reading_time_minutes ?? 1} min
+                    </td>
+                    <td className="py-3 px-4 text-right text-[11px] text-[var(--ink-secondary)]">
+                      <div>{chViews.toLocaleString()} v</div>
+                      <div className="text-[10px] text-[var(--ink-muted)]">{chHearts.toLocaleString()} h</div>
+                    </td>
+                    <td className="py-3 px-4 text-[10px] text-[var(--ink-muted)]">
+                      <div>Pub: {chPub ? formatAdminDateTime(chPub) : 'Draft'}</div>
+                      <div>Edit: {formatAdminDateTime(chEdit)}</div>
                     </td>
                     <td className="py-3 px-4 text-center">
                       <Badge variant="outline" size="sm" className="font-mono text-[9px] uppercase">
@@ -1803,7 +1915,8 @@ function AdminWorkEditorPage() {
                       </div>
                     </td>
                   </tr>
-                ))}
+                  )
+                })}
               </tbody>
             </table>
           </div>
@@ -2101,6 +2214,18 @@ function AdminWorkEditorPage() {
               </table>
             </div>
           </div>
+        </section>
+      )}
+
+      {/* TAB 5: FULL SYSTEM DETAILS, RECONCILIATION & AUDIT */}
+      {activeTab === 'system' && (
+        <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden shadow-xs">
+          <AdminWorkFullDetailsContent
+            workId={work.id}
+            adminToken={adminToken}
+            isEmbedded={true}
+            onOpenImpressionsAdjust={() => setShowImpressionsModal(true)}
+          />
         </section>
       )}
 
@@ -2449,6 +2574,45 @@ function AdminWorkEditorPage() {
           })
           reloadWorksFromDb()
           showToast(`Story library saves updated to ${newTotalSaves.toLocaleString()}!`)
+        }}
+      />
+
+      {/* MODAL: IMPRESSIONS ADJUSTMENT WITH ADMIN INCREMENT / DECREMENT */}
+      <ImpressionsAdjustmentModal
+        isOpen={showImpressionsModal}
+        onClose={() => setShowImpressionsModal(false)}
+        work={{
+          ...(localWorkOverride || work),
+          impressionCount:
+            systemFullDetails?.metrics.impressionCount ??
+            Number((localWorkOverride || work as any).impressionCount ?? (localWorkOverride || work as any).impression_count ?? 0),
+          viewCount:
+            systemFullDetails?.metrics.viewCount ??
+            Number((localWorkOverride || work as any).view_count ?? 0),
+        }}
+        adminToken={adminToken}
+        onImpressionsUpdated={(newTotalImpressions) => {
+          setLocalWorkOverride((prev: any) => {
+            const base = prev || work
+            return {
+              ...base,
+              impressionCount: newTotalImpressions,
+              impression_count: newTotalImpressions,
+            }
+          })
+          setSystemFullDetails((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  metrics: {
+                    ...prev.metrics,
+                    impressionCount: newTotalImpressions,
+                  },
+                }
+              : prev
+          )
+          reloadWorksFromDb()
+          showToast(`Story impressions updated to ${newTotalImpressions.toLocaleString()}!`)
         }}
       />
 
