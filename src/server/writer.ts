@@ -5,7 +5,7 @@ import type { Database } from '../lib/supabase/types.ts'
 import type { Chapter } from '../data/mockData'
 import { notifySearchEngines } from './indexing.ts'
 import { slugify } from '../lib/taxonomy.ts'
-import { clearPublicWorkCache } from './works.ts'
+import { clearPublicWorkCache, clearPlatformWorksCache } from './works.ts'
 import {
   extractLoreEntities,
   countEntityMentions,
@@ -129,12 +129,16 @@ export interface WriterWorkListItem {
   chaptersCount: number
   totalReads: string
   totalSaves: number
+  likeCount?: number
   lastUpdated: string
   firstChapterId?: string
   activeChapterId?: string
   chapters?: Chapter[]
   isContestLocked?: boolean
   contestTitle?: string | null
+  visibility?: 'Public' | 'Unlisted' | 'Draft'
+  publicationStatus?: 'Published' | 'Draft' | 'Archived'
+  publishedAt?: string | null
 }
 
 export interface GetWriterWorksResponse {
@@ -144,159 +148,196 @@ export interface GetWriterWorksResponse {
   activeDraftsCount: number
 }
 
+export interface GetWriterWorksDependencies {
+  createAdminClient?: () => any
+  getAuthState?: () => Promise<{ userId?: string | null } | null>
+}
+
+/**
+ * Core business logic: Fetch writer's own manuscripts from PostgreSQL with lean chapter metadata.
+ */
+export async function executeGetWriterWorks(
+  rawClerkUserId?: string | null,
+  deps: GetWriterWorksDependencies = {}
+): Promise<GetWriterWorksResponse> {
+  let clerkUserId = typeof rawClerkUserId === 'string' ? rawClerkUserId.trim() : ''
+
+  if (!clerkUserId) {
+    const getAuthFn =
+      deps.getAuthState ||
+      (async () => {
+        const { auth } = await import('@clerk/tanstack-react-start/server')
+        return await auth()
+      })
+    const authState = await getAuthFn()
+    clerkUserId = authState?.userId?.trim() || ''
+  }
+
+  if (!clerkUserId) {
+    throw new Error('Authenticated user ID is required')
+  }
+
+  const admin = deps.createAdminClient ? deps.createAdminClient() : createAdminClient()
+  const profile = await resolveUserProfile(admin, clerkUserId)
+
+  // Lean query: omit full chapters.content prose so studio dashboard loads fast for all manuscript sizes
+  const { data: dbWorks, error } = await admin
+    .from('works')
+    .select(`
+      id,
+      title,
+      slug,
+      description,
+      cover_image_path,
+      status,
+      visibility,
+      publication_status,
+      published_at,
+      chapter_count,
+      word_count,
+      view_count,
+      impression_count,
+      save_count,
+      like_count,
+      created_at,
+      updated_at,
+      last_activity_at,
+      category:categories(id, name, slug),
+      chapters(
+        id,
+        chapter_number,
+        title,
+        subtitle,
+        word_count,
+        reading_time_minutes,
+        status,
+        updated_at
+      )
+    `)
+    .eq('author_id', profile.id)
+    .order('updated_at', { ascending: false })
+
+  if (error) {
+    console.error('[getWriterWorksServerFn] Error loading writer works:', error.message)
+    throw new Error(error.message)
+  }
+
+  // Query active contest submissions by this author to determine locked manuscripts
+  const contestWorkMap = new Map<string, { contestTitle: string; status: string }>()
+  try {
+    const { data: contestEntries } = await admin
+      .from('contest_entries')
+      .select('work_id, contest_id, status, contests:contest_id(title)')
+      .eq('author_id', profile.id)
+      .in('status', ['accepted', 'pending', 'winner'])
+
+    if (Array.isArray(contestEntries)) {
+      for (const ce of contestEntries) {
+        contestWorkMap.set(ce.work_id, {
+          contestTitle: (ce.contests as any)?.title || 'Writing Contest',
+          status: ce.status,
+        })
+      }
+    }
+  } catch {}
+
+  let aggregatedReads = 0
+  let aggregatedSaves = 0
+  let activeDraftsCount = 0
+
+  const works: WriterWorkListItem[] = (dbWorks || []).map((w: any) => {
+    const contestInfo = contestWorkMap.get(w.id)
+    const isContestLocked = Boolean(contestInfo)
+    const catObj = Array.isArray(w.category) ? w.category[0] : w.category
+    const viewCountNum = Number(w.view_count || 0)
+    const saveCountNum = Number(w.save_count || 0)
+    aggregatedReads += viewCountNum
+    aggregatedSaves += saveCountNum
+
+    // Canonical publication state: keep Writer Studio 100% synced with Public Catalog
+    let uiStatus: 'Published' | 'Draft' | 'Archived' = 'Draft'
+    if (w.publication_status === 'archived') {
+      uiStatus = 'Archived'
+    } else if (w.publication_status === 'published' && (w.visibility === 'public' || w.visibility === 'unlisted')) {
+      uiStatus = 'Published'
+    } else {
+      uiStatus = 'Draft'
+    }
+
+    if (uiStatus === 'Draft') {
+      activeDraftsCount++
+    }
+
+    const updatedDate = w.last_activity_at || w.updated_at || w.created_at
+    const formattedDate = updatedDate ? new Date(updatedDate).toLocaleDateString() : 'Recently'
+
+    const rawChapters = Array.isArray(w.chapters) ? w.chapters : []
+    const sortedChapters = [...rawChapters].sort(
+      (a: any, b: any) => (a.chapter_number || 0) - (b.chapter_number || 0)
+    )
+    const mappedChapters: Chapter[] = sortedChapters.map((ch: any) => ({
+      id: ch.id,
+      number: ch.chapter_number || 1,
+      title: ch.title || 'Untitled Chapter',
+      subtitle: ch.subtitle || '',
+      status: (ch.status === 'published' ? 'published' : 'draft') as 'published' | 'draft',
+      wordCount: ch.word_count || 0,
+      readTimeMinutes: ch.reading_time_minutes || 1,
+      content: '',
+      updatedAt: ch.updated_at || undefined,
+    }))
+
+    const firstChapterId = mappedChapters[0]?.id
+    const draftChapter = mappedChapters.find((c) => c.status === 'draft')
+    const activeChapterId = draftChapter?.id || mappedChapters[mappedChapters.length - 1]?.id || firstChapterId
+
+    const uiVisibility: 'Public' | 'Unlisted' | 'Draft' =
+      w.visibility === 'public' ? 'Public' : w.visibility === 'unlisted' ? 'Unlisted' : 'Draft'
+
+    return {
+      id: w.id,
+      title: w.title,
+      slug: w.slug,
+      cover: w.cover_image_path || '/default-book-cover.webp',
+      status: uiStatus,
+      visibility: uiVisibility,
+      publicationStatus: uiStatus,
+      publishedAt: w.published_at || null,
+      category: catObj?.name || 'Novels',
+      categorySlug: catObj?.slug || 'novels',
+      genre: 'Literary Fiction',
+      genreSlug: 'literary-fiction',
+      chaptersCount: mappedChapters.length || w.chapter_count || 0,
+      totalReads: viewCountNum.toLocaleString(),
+      totalSaves: saveCountNum,
+      likeCount: Number(w.like_count || 0),
+      lastUpdated: formattedDate,
+      firstChapterId,
+      activeChapterId,
+      chapters: mappedChapters,
+      isContestLocked,
+      contestTitle: contestInfo?.contestTitle || null,
+    }
+  })
+
+  return {
+    works,
+    totalReads: aggregatedReads,
+    totalSaves: aggregatedSaves,
+    activeDraftsCount,
+  }
+}
+
 /**
  * 1. Fetch writer's own manuscripts directly from PostgreSQL
  */
 export const getWriterWorksServerFn = createServerFn({ method: 'GET' })
-  .validator((params: { clerkUserId: string } | string) => {
+  .validator((params?: { clerkUserId?: string } | string) => {
     const clerkUserId = typeof params === 'string' ? params : params?.clerkUserId
-    if (!clerkUserId || typeof clerkUserId !== 'string') {
-      throw new Error('Authenticated user ID is required')
-    }
-    return { clerkUserId: clerkUserId.trim() }
+    return { clerkUserId: typeof clerkUserId === 'string' ? clerkUserId.trim() : '' }
   })
   .handler(async ({ data }): Promise<GetWriterWorksResponse> => {
-    const admin = createAdminClient()
-    const profile = await resolveUserProfile(admin, data.clerkUserId)
-
-    // Fetch works authored by this user
-    const { data: dbWorks, error } = await admin
-      .from('works')
-      .select(`
-        id,
-        title,
-        slug,
-        description,
-        cover_image_path,
-        status,
-        visibility,
-        publication_status,
-        chapter_count,
-        word_count,
-        view_count,
-        impression_count,
-        save_count,
-        created_at,
-        updated_at,
-        last_activity_at,
-        category:categories(id, name, slug),
-        chapters(
-          id,
-          chapter_number,
-          title,
-          subtitle,
-          content,
-          word_count,
-          reading_time_minutes,
-          status,
-          updated_at
-        )
-      `)
-      .eq('author_id', profile.id)
-      .order('updated_at', { ascending: false })
-
-    if (error) {
-      console.error('[getWriterWorksServerFn] Error loading writer works:', error.message)
-      throw new Error(error.message)
-    }
-
-    // Query active contest submissions by this author to determine locked manuscripts
-    const contestWorkMap = new Map<string, { contestTitle: string; status: string }>()
-    try {
-      const { data: contestEntries } = await admin
-        .from('contest_entries')
-        .select('work_id, contest_id, status, contests:contest_id(title)')
-        .eq('author_id', profile.id)
-        .in('status', ['accepted', 'pending', 'winner'])
-
-      if (Array.isArray(contestEntries)) {
-        for (const ce of contestEntries) {
-          contestWorkMap.set(ce.work_id, {
-            contestTitle: (ce.contests as any)?.title || 'Writing Contest',
-            status: ce.status,
-          })
-        }
-      }
-    } catch {}
-
-    let aggregatedReads = 0
-    let aggregatedSaves = 0
-    let activeDraftsCount = 0
-
-    const works: WriterWorkListItem[] = (dbWorks || []).map((w: any) => {
-      const contestInfo = contestWorkMap.get(w.id)
-      const isContestLocked = Boolean(contestInfo)
-      const catObj = Array.isArray(w.category) ? w.category[0] : w.category
-      const viewCountNum = Number(w.view_count || 0)
-      const saveCountNum = Number(w.save_count || 0)
-      aggregatedReads += viewCountNum
-      aggregatedSaves += saveCountNum
-
-      // Map status
-      let uiStatus: 'Published' | 'Draft' | 'Archived' = 'Draft'
-      if (w.publication_status === 'published' || w.visibility === 'public') {
-        uiStatus = 'Published'
-      } else if (w.publication_status === 'archived') {
-        uiStatus = 'Archived'
-      } else {
-        uiStatus = 'Draft'
-      }
-
-      if (uiStatus === 'Draft') {
-        activeDraftsCount++
-      }
-
-      const updatedDate = w.last_activity_at || w.updated_at || w.created_at
-      const formattedDate = updatedDate ? new Date(updatedDate).toLocaleDateString() : 'Recently'
-
-      const rawChapters = Array.isArray(w.chapters) ? w.chapters : []
-      const sortedChapters = [...rawChapters].sort(
-        (a: any, b: any) => (a.chapter_number || 0) - (b.chapter_number || 0)
-      )
-      const mappedChapters: Chapter[] = sortedChapters.map((ch: any) => ({
-        id: ch.id,
-        number: ch.chapter_number || 1,
-        title: ch.title || 'Untitled Chapter',
-        subtitle: ch.subtitle || '',
-        status: (ch.status === 'published' ? 'published' : 'draft') as 'published' | 'draft',
-        wordCount: ch.word_count || 0,
-        readTimeMinutes: ch.reading_time_minutes || 1,
-        content: ch.content || '',
-        updatedAt: ch.updated_at || undefined,
-      }))
-
-      const firstChapterId = mappedChapters[0]?.id
-      const draftChapter = mappedChapters.find((c) => c.status === 'draft')
-      const activeChapterId = draftChapter?.id || mappedChapters[mappedChapters.length - 1]?.id || firstChapterId
-
-      return {
-        id: w.id,
-        title: w.title,
-        slug: w.slug,
-        cover: w.cover_image_path || '/default-book-cover.webp',
-        status: uiStatus,
-        category: catObj?.name || 'Novels',
-        categorySlug: catObj?.slug || 'novels',
-        genre: 'Literary Fiction',
-        genreSlug: 'literary-fiction',
-        chaptersCount: mappedChapters.length || w.chapter_count || 0,
-        totalReads: viewCountNum.toLocaleString(),
-        totalSaves: saveCountNum,
-        lastUpdated: formattedDate,
-        firstChapterId,
-        activeChapterId,
-        chapters: mappedChapters,
-        isContestLocked,
-        contestTitle: contestInfo?.contestTitle || null,
-      }
-    })
-
-    return {
-      works,
-      totalReads: aggregatedReads,
-      totalSaves: aggregatedSaves,
-      activeDraftsCount,
-    }
+    return executeGetWriterWorks(data?.clerkUserId)
   })
 
 export interface CreateWriterWorkPayload {
@@ -750,6 +791,7 @@ export const getWriterWorkDetailsServerFn = createServerFn({ method: 'GET' })
         view_count,
         impression_count,
         save_count,
+        like_count,
         reading_time_minutes,
         content_rating,
         content_warning_required,
@@ -860,6 +902,7 @@ export const getWriterWorkDetailsServerFn = createServerFn({ method: 'GET' })
       totalReads: Number(dbWork.view_count || 0).toLocaleString(),
       impressionCount: Number(dbWork.impression_count || 0),
       totalSaves: Number(dbWork.save_count || 0),
+      likeCount: Number(dbWork.like_count || 0),
       ratingScore: 5.0,
       ratingCount: 1,
       createdAt: dbWork.created_at ? new Date(dbWork.created_at).toLocaleDateString() : 'Recently',
@@ -1140,6 +1183,8 @@ export async function executeSaveWriterChapter(data: SaveWriterChapterPayload, a
     clearPublicWorkCache(workSlug)
     clearStoryLoreBibleCache(workSlug)
   }
+  clearPlatformWorksCache()
+  void import('./contests.ts').then((m) => m.clearContestCaches?.()).catch(() => {})
 
   return JSON.parse(JSON.stringify({
     success: true,
@@ -1506,6 +1551,8 @@ export async function executeDeleteWriterWork(
     clearPublicWorkCache(workRow.slug)
     clearStoryLoreBibleCache(workRow.slug)
   }
+  clearPlatformWorksCache()
+  void import('./contests.ts').then((m) => m.clearContestCaches?.()).catch(() => {})
 
   return {
     success: true,
@@ -1936,6 +1983,8 @@ export async function executeWriterWorkPublication(
     clearPublicWorkCache(updatedWork.slug)
     clearStoryLoreBibleCache(updatedWork.slug)
   }
+  clearPlatformWorksCache()
+  void import('./contests.ts').then((m) => m.clearContestCaches?.()).catch(() => {})
 
   return {
     success: true,
@@ -2243,6 +2292,11 @@ export async function executeSaveWriterWorkMetadata(
     console.error('[executeSaveWriterWorkMetadata] Update error:', updateErr?.message)
     throw new Error(`Failed to update manuscript: ${updateErr?.message || 'Database update error'}`)
   }
+
+  clearPublicWorkCache(workUuid)
+  if (updatedWork.slug) clearPublicWorkCache(updatedWork.slug)
+  clearPlatformWorksCache()
+  void import('./contests.ts').then((m) => m.clearContestCaches?.()).catch(() => {})
 
   return {
     success: true,

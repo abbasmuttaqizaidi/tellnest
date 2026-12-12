@@ -13,11 +13,12 @@ import {
   Trash2,
   AlertTriangle,
   Trophy,
-  Heart,
   ArrowRight,
   Lock,
   FileUp,
+  RefreshCw,
 } from 'lucide-react'
+import { CompactContestBanner } from '../components/CompactContestBanner'
 import { deleteWriterWorkServerFn } from '../server/writer'
 import { getWriterContestStatusServerFn } from '../server/contests'
 import { getUserGeminiApiKeyStatusServerFn } from '../server/storyPdfImport'
@@ -43,7 +44,16 @@ export const Route = createFileRoute('/write/')({
 })
 
 function WriterStudioPage() {
-  const { writerWorks, isWriterWorksLoading, allWorks, showToast, reloadWriterWorksFromDb, openImportModal } = useApp()
+  const {
+    writerWorks,
+    isWriterWorksLoading,
+    hasLoadedWriterWorks,
+    writerWorksError,
+    allWorks,
+    showToast,
+    reloadWriterWorksFromDb,
+    openImportModal,
+  } = useApp()
   const { user, isLoaded, isSignedIn } = useUser()
 
   const [filterTab, setFilterTab] = useState<'all' | 'published' | 'draft'>('all')
@@ -77,10 +87,11 @@ function WriterStudioPage() {
 
   useEffect(() => {
     if (isLoaded && isSignedIn && user?.id) {
+      void reloadWriterWorksFromDb()
       loadContestStatus()
       checkGeminiKeyStatus()
     }
-  }, [isLoaded, isSignedIn, user?.id])
+  }, [isLoaded, isSignedIn, user?.id, reloadWriterWorksFromDb])
 
   const handleConfirmDeleteWork = async () => {
     if (!user?.id || !deleteWorkTarget?.id) return
@@ -179,80 +190,14 @@ function WriterStudioPage() {
       </header>
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
-        {/* Dedicated Monthly Contest Section (Active Entry) */}
+        {/* Compact Contest Participation Banner (Active Entry) */}
         {contestStatus?.entry && contestStatus.contest && (
-          <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-4 sm:p-5 shadow-xs space-y-3.5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-[var(--border-subtle)]">
-              <div className="flex items-start sm:items-center gap-3">
-                <div className="p-2.5 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 shrink-0">
-                  <Trophy className="w-5 h-5 stroke-[2]" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h2 className="font-serif text-base font-bold text-[var(--ink-primary)]">
-                      Monthly Contest Submission
-                    </h2>
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[10px] font-mono font-semibold">
-                      Active in Competition
-                    </span>
-                  </div>
-                  <p className="text-xs text-[var(--ink-muted)]">
-                    {contestStatus.contest.title} • ₹{contestStatus.contest.prize_inr.toLocaleString()} Cash Prize
-                  </p>
-                </div>
-              </div>
-
-              <Link
-                to="/writing-contests"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-lg sm:rounded-xl bg-[var(--ink-primary)] text-[var(--accent-contrast)] text-[11px] sm:text-xs font-semibold hover:opacity-90 transition-opacity no-underline self-start sm:self-auto shrink-0 shadow-xs"
-              >
-                <span>Live Leaderboard</span>
-                <ArrowRight className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-              </Link>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="p-3.5 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-subtle)] space-y-1">
-                <span className="text-[10px] font-mono uppercase tracking-wider text-[var(--ink-tertiary)] block">
-                  Participating Manuscript
-                </span>
-                <Link
-                  to={`/write/manage/${contestStatus.entry.workId}`}
-                  className="font-serif font-bold text-sm text-[var(--ink-primary)] hover:underline truncate block no-underline"
-                >
-                  {contestStatus.entry.title}
-                </Link>
-                <span className="text-[11px] text-[var(--ink-muted)] font-mono block">
-                  Submitted {new Date(contestStatus.entry.submitted_at).toLocaleDateString()}
-                </span>
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-subtle)] space-y-1">
-                <span className="text-[10px] font-mono uppercase tracking-wider text-[var(--ink-tertiary)] block">
-                  Reader Likes Collected
-                </span>
-                <div className="flex items-center gap-1.5 font-bold text-base text-[var(--ink-primary)]">
-                  <Heart className="w-4 h-4 fill-rose-500 text-rose-500" />
-                  <span>{contestStatus.entry.like_count.toLocaleString()}</span>
-                </div>
-                <span className="text-[10px] text-[var(--ink-muted)] block">
-                  Maximum reader likes wins ₹{contestStatus.contest.prize_inr.toLocaleString()}
-                </span>
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-subtle)] space-y-1">
-                <span className="text-[10px] font-mono uppercase tracking-wider text-[var(--ink-tertiary)] block">
-                  Contest Status &amp; Timeline
-                </span>
-                <p className="font-semibold text-xs text-[var(--ink-primary)]">
-                  {new Date(contestStatus.contest.start_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} – {new Date(contestStatus.contest.end_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
-                </p>
-                <span className="text-[10px] text-amber-600 dark:text-amber-400 font-medium block">
-                  Submission locked (1 entry per author)
-                </span>
-              </div>
-            </div>
-          </div>
+          <CompactContestBanner
+            storyTitle={contestStatus.entry.title}
+            workSlugOrId={contestStatus.entry.slug || contestStatus.entry.workId}
+            manageWorkId={contestStatus.entry.workId}
+            likeCount={contestStatus.entry.like_count}
+          />
         )}
 
         {/* Contest Eligible Opportunity Banner (If writer has eligible stories but hasn't entered yet) */}
@@ -378,7 +323,34 @@ function WriterStudioPage() {
         </div>
 
         {/* Stories Grid (Option A: Visual Cover Cards) */}
-        {filteredWorks.length === 0 ? (
+        {(isWriterWorksLoading || (!hasLoadedWriterWorks && !writerWorksError)) && writerWorks.length === 0 ? (
+          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-12 text-center space-y-3">
+            <RefreshCw className="h-6 w-6 mx-auto animate-spin text-[var(--ink-muted)]" />
+            <p className="font-serif text-sm text-[var(--ink-muted)]">
+              Loading your manuscripts...
+            </p>
+          </div>
+        ) : writerWorksError && writerWorks.length === 0 ? (
+          <div className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-10 text-center space-y-3">
+            <AlertTriangle className="h-6 w-6 mx-auto text-amber-600 dark:text-amber-400" />
+            <div>
+              <h3 className="font-serif text-base font-semibold text-[var(--ink-primary)]">
+                Could not load your manuscripts
+              </h3>
+              <p className="font-mono text-xs text-[var(--ink-muted)] mt-1">
+                {writerWorksError}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void reloadWriterWorksFromDb()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--ink-primary)] text-[var(--accent-contrast)] px-4 py-2 text-xs font-mono font-semibold hover:opacity-90 cursor-pointer"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>Retry</span>
+            </button>
+          </div>
+        ) : filteredWorks.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface)] p-12 text-center space-y-4">
             <div className="mx-auto h-12 w-12 rounded-full bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--ink-muted)]">
               <BookOpen className="h-6 w-6" />
@@ -637,7 +609,7 @@ function WriterStudioPage() {
           contest={contestStatus.contest}
           initialEnteredWork={contestStatus?.entry}
           onSuccess={async () => {
-            await loadContestStatus()
+            await Promise.all([loadContestStatus(), reloadWriterWorksFromDb()])
           }}
         />
       )}

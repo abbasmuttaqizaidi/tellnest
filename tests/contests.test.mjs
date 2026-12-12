@@ -9,6 +9,9 @@ import {
   executeSubmitContestEntry,
   executeSaveAdminContestConfig,
   executeGetEligibleUserWorksForContest,
+  executeGetWriterContestStatus,
+  executeGetAdminContestOverview,
+  isActiveContestParticipantEntry,
   clearContestEligibleWorksCache,
 } from '../src/server/contests.ts'
 
@@ -375,11 +378,11 @@ test('Contest SEO & Security Invariants: /writing-contests SSR, Schema.org Event
   assert.ok(routeCode.includes('writerEntry'), 'writing-contests.tsx must track writerEntry state')
   assert.ok(routeCode.includes('getWriterContestStatusServerFn'), 'writing-contests.tsx must call getWriterContestStatusServerFn')
 
-  // 7. Writer Studio Contest Discovery & Dedicated Section Invariant
+  // 7. Writer Studio Contest Discovery & Compact Active Banner Invariant
   const writeIndexCode = fs.readFileSync(path.join(rootDir, 'src/routes/write.index.tsx'), 'utf-8')
-  assert.ok(writeIndexCode.includes('Monthly Contest Submission'), 'Writer studio must have dedicated contest section')
+  assert.ok(writeIndexCode.includes('CompactContestBanner'), 'Writer studio must render CompactContestBanner when already entered')
   assert.ok(writeIndexCode.includes('getWriterContestStatusServerFn'), 'Writer studio must call getWriterContestStatusServerFn')
-  assert.ok(writeIndexCode.includes('Live Leaderboard'), 'Writer studio contest card must link to leaderboard')
+  assert.ok(!writeIndexCode.includes('Live Leaderboard'), 'Writer studio compact entered banner must not show Live Leaderboard CTA')
 
   const manageRoutePath = path.join(rootDir, 'src/routes/write.manage.$workId.tsx')
   assert.ok(fs.existsSync(manageRoutePath), 'write.manage route must exist')
@@ -955,4 +958,400 @@ test('Mobile How-to-Win Banner Removal Invariants across Home, ContestDetailsMod
   assert.ok(!contestsPageCode.includes('MobileContestBanner'), '/writing-contests must not render MobileContestBanner')
   assert.ok(detailsModalCode.includes('hidden sm:block rounded-xl'), 'ContestDetailsModal must hide How to Win banner on mobile viewports')
   assert.ok(!announcementCode.includes('How to Win:'), 'MobileContestAnnouncementModal must not render How to Win banner strip')
+})
+
+test('Contest Participation Spotlight: rank calculation & cross-app UI emphasis wiring', async () => {
+  const mockContest = {
+    id: 'contest-active-1',
+    title: 'The HatchPen Indie Writer Contest',
+    slug: 'monthly-indie-contest',
+    contest_type: 'monthly',
+    theme: 'Open',
+    category_restriction: null,
+    prize_inr: 2000,
+    start_date: '2026-12-01T00:00:00.000Z',
+    end_date: '2026-12-31T23:59:59.000Z',
+    status: 'active',
+  }
+
+  const createMockDb = () => ({
+    from(table) {
+      if (table === 'profiles') {
+        return {
+          select() { return this },
+          eq() { return this },
+          async maybeSingle() { return { data: { id: 'prof-author' }, error: null } },
+        }
+      }
+      if (table === 'contests') {
+        return {
+          select() { return this },
+          eq() { return this },
+          order() { return this },
+          limit() { return this },
+          async maybeSingle() { return { data: mockContest, error: null } },
+        }
+      }
+      if (table === 'contest_entries') {
+        let eqCalls = {}
+        const builder = {
+          select() { return builder },
+          eq(col, val) {
+            eqCalls[col] = val
+            return builder
+          },
+          async maybeSingle() {
+            return {
+              data: {
+                id: 'entry-1',
+                work_id: 'work-2',
+                submitted_at: '2026-12-10T10:00:00.000Z',
+                status: 'accepted',
+                works: {
+                  id: 'work-2',
+                  title: 'Test Book',
+                  slug: 'test-book',
+                  like_count: 15,
+                  published_at: '2026-12-05T10:00:00.000Z',
+                  cover_image_path: null,
+                },
+              },
+              error: null,
+            }
+          },
+          then(resolve) {
+            resolve({
+              data: [
+                { work_id: 'work-1', works: { like_count: 40, visibility: 'public', publication_status: 'published' } },
+                { work_id: 'work-2', works: { like_count: 15, visibility: 'public', publication_status: 'published' } },
+                { work_id: 'work-3', works: { like_count: 5, visibility: 'public', publication_status: 'published' } },
+              ],
+              error: null,
+            })
+          },
+        }
+        return builder
+      }
+      if (table === 'works') {
+        const b = {
+          select() { return b },
+          eq() { return b },
+          gte() { return b },
+          lte() { return b },
+          then(resolve) { resolve({ count: 1, error: null }) },
+        }
+        return b
+      }
+      throw new Error(`Unexpected table ${table}`)
+    },
+  })
+
+  const status = await executeGetWriterContestStatus({
+    getAuthState: async () => ({ userId: 'clerk-1' }),
+    createAdminClient: createMockDb,
+  })
+
+  assert.equal(status.entry?.workId, 'work-2')
+  assert.equal(status.entry?.rank, 2)
+  assert.equal(status.entry?.totalEntries, 3)
+  assert.equal(status.entry?.leaderLikes, 40)
+
+  const homeCode = fs.readFileSync(path.join(rootDir, 'src/components/home/LoggedInHome.tsx'), 'utf8')
+  const manageCode = fs.readFileSync(path.join(rootDir, 'src/routes/write.manage.$workId.tsx'), 'utf8')
+  const workPageCode = fs.readFileSync(path.join(rootDir, 'src/routes/works.$workId.tsx'), 'utf8')
+  const writeIndexCode = fs.readFileSync(path.join(rootDir, 'src/routes/write.index.tsx'), 'utf8')
+  const compactBannerCode = fs.readFileSync(path.join(rootDir, 'src/components/CompactContestBanner.tsx'), 'utf8')
+  const contestsPageCode = fs.readFileSync(path.join(rootDir, 'src/routes/writing-contests.tsx'), 'utf8')
+  const workCardCode = fs.readFileSync(path.join(rootDir, 'src/components/WorkCard.tsx'), 'utf8')
+  const homeCardCode = fs.readFileSync(path.join(rootDir, 'src/components/home/HomeStoryCard.tsx'), 'utf8')
+  const worksServerCode = fs.readFileSync(path.join(rootDir, 'src/server/works.ts'), 'utf8')
+
+  assert.ok(homeCode.includes('<CompactContestBanner'), 'LoggedInHome must render CompactContestBanner for the competing writer')
+  assert.ok(manageCode.includes('<CompactContestBanner'), 'write.manage.$workId must render CompactContestBanner for the competing writer')
+  assert.ok(writeIndexCode.includes('<CompactContestBanner'), 'write.index must render CompactContestBanner when story is already entered')
+  assert.ok(workPageCode.includes('isSelf && (work as any).contestEntry') && workPageCode.includes('<CompactContestBanner'), 'works.$workId must restrict compact contest banner strictly to the participating author (isSelf)')
+  assert.ok(compactBannerCode.includes('is participating in the contest'), 'CompactContestBanner must include clear participation title')
+  assert.ok(compactBannerCode.includes('Copy and share link to generate as many likes as possible on this story.'), 'CompactContestBanner must include copy and share link subheading')
+  assert.ok(compactBannerCode.includes('workSlugOrId') && compactBannerCode.includes('>Copy</span>'), 'CompactContestBanner must include Copy button for the specific work URL')
+  assert.ok(compactBannerCode.includes('parsedLikes') && compactBannerCode.includes('current likes'), 'CompactContestBanner must render compact current likes count')
+  assert.ok(compactBannerCode.includes('hidden sm:flex'), 'CompactContestBanner must hide left Trophy icon on mobile viewports')
+  assert.ok(compactBannerCode.includes('w-full font-serif') && compactBannerCode.includes('flex items-center justify-between'), 'CompactContestBanner must give the title full width and align likes/copy controls inline with the subheading')
+  assert.ok(compactBannerCode.includes('to="/write/manage/$workId"') && compactBannerCode.includes('params={{ workId: safeManageId }}'), 'CompactContestBanner must link book name directly to /write/manage/$workId')
+  assert.ok(homeCode.includes('likeCount={writerContestData.entry.like_count}'), 'LoggedInHome must pass entry.like_count to CompactContestBanner')
+  assert.ok(writeIndexCode.includes('likeCount={contestStatus.entry.like_count}'), 'write.index must pass entry.like_count to CompactContestBanner')
+  assert.ok(workPageCode.includes('likeCount={workHeartCount}'), 'works.$workId must pass live workHeartCount to CompactContestBanner')
+  assert.ok(compactBannerCode.includes('copyViaFallback') && compactBannerCode.includes('if (!safeSlugOrId) return'), 'CompactContestBanner must guard empty slug and support clipboard fallback')
+  assert.ok(homeCode.includes('setWriterContestData(null)'), 'LoggedInHome must clear stale writerContestData when entry/contest disappears')
+  assert.ok(!compactBannerCode.includes('Rank #'), 'CompactContestBanner must NOT display rank')
+  assert.ok(!compactBannerCode.includes('to="/writing-contests"') && !compactBannerCode.includes('Contest Hub'), 'CompactContestBanner must NOT include Contest Hub button')
+  assert.ok(!homeCode.includes('Contest Hub') && !homeCode.includes('Rank #'), 'LoggedInHome must NOT show Rank or Contest Hub CTA in active contest banner')
+  assert.ok(!manageCode.includes('Contest Hub'), 'write.manage.$workId must NOT show Contest Hub button in active contest banner')
+  assert.ok(contestsPageCode.includes('Share for Votes'), '/writing-contests must offer one-click share CTA for active entrants')
+  const activeContestsTop = contestsPageCode.split('Contest Leaderboard temporarily commented out')[0]
+  assert.ok(!activeContestsTop.includes('Rank #') && !activeContestsTop.includes('tie #1') && !activeContestsTop.includes('#1 spot'), '/writing-contests active section must NOT display rank or #1 comparisons')
+  assert.ok(!workCardCode.includes('Contest Entry'), 'WorkCard must NOT show public contest entry badges to general readers')
+  assert.ok(!homeCardCode.includes('contestEntry'), 'HomeStoryCard must NOT show public contest badges to general readers')
+  assert.ok(worksServerCode.includes('contestEntry:'), 'works.ts must expose contestEntry metadata cleanly')
+})
+
+test('Contest Participation Edge Case: rejected entries do not show active participation spotlight', async () => {
+  const mockDb = {
+    from(table) {
+      if (table === 'profiles') {
+        return { select() { return this }, eq() { return this }, async maybeSingle() { return { data: { id: 'prof-1' }, error: null } } }
+      }
+      if (table === 'contests') {
+        return {
+          select() { return this },
+          eq() { return this },
+          order() { return this },
+          limit() { return this },
+          async maybeSingle() {
+            return {
+              data: {
+                id: 'contest-1',
+                title: 'Contest',
+                slug: 'monthly-indie-contest',
+                contest_type: 'monthly',
+                prize_inr: 2000,
+                start_date: '2026-12-01T00:00:00Z',
+                end_date: '2026-12-31T23:59:59Z',
+                status: 'active',
+              },
+              error: null,
+            }
+          },
+        }
+      }
+      if (table === 'contest_entries') {
+        return {
+          select() { return this },
+          eq() { return this },
+          async maybeSingle() {
+            return {
+              data: {
+                id: 'entry-rej',
+                work_id: 'work-1',
+                status: 'rejected',
+                submitted_at: '2026-12-05T00:00:00Z',
+                works: { id: 'work-1', title: 'Rejected Story', slug: 'rejected-story', like_count: 5 },
+              },
+              error: null,
+            }
+          },
+        }
+      }
+      if (table === 'works') {
+        const b = { select() { return b }, eq() { return b }, gte() { return b }, lte() { return b }, then(r) { r({ count: 1, error: null }) } }
+        return b
+      }
+      throw new Error(`Unexpected table ${table}`)
+    },
+  }
+
+  const res = await executeGetWriterContestStatus({
+    getAuthState: async () => ({ userId: 'clerk-rej' }),
+    createAdminClient: () => mockDb,
+  })
+  assert.equal(res.entry, null, 'Rejected contest entries must NOT be returned as active participation')
+})
+
+test('Admin Contest Overview: computes exact activeParticipants vs boost & prefers active contest', async () => {
+  const mockActiveContest = {
+    id: 'contest-active-uuid',
+    title: 'Active Indie Contest',
+    slug: 'monthly-indie-contest',
+    status: 'active',
+    participant_boost_count: 134,
+  }
+
+  const mockEntries = [
+    {
+      id: 'e1',
+      work_id: 'w1',
+      status: 'accepted',
+      submitted_at: '2026-12-12T10:00:00Z',
+      upi_id: null,
+      author: { id: 'a1', username: 'yamevilzaidis', display_name: 'Yam Zaidi' },
+      work: {
+        id: 'w1',
+        title: 'Test Book',
+        slug: 'test-book',
+        like_count: 10,
+        visibility: 'public',
+        publication_status: 'published',
+        category: { id: 'c1', name: 'Novels' },
+      },
+    },
+    {
+      id: 'e2',
+      work_id: 'w2',
+      status: 'accepted',
+      submitted_at: '2026-12-11T10:00:00Z',
+      upi_id: null,
+      author: { id: 'a2', username: 'draftwriter', display_name: 'Draft Writer' },
+      work: {
+        id: 'w2',
+        title: 'Reverted Draft Story',
+        slug: 'draft-story',
+        like_count: 3,
+        visibility: 'draft',
+        publication_status: 'draft',
+        category: { id: 'c2', name: 'Poetry' },
+      },
+    },
+    {
+      id: 'e3',
+      work_id: 'w3',
+      status: 'disqualified',
+      submitted_at: '2026-12-10T10:00:00Z',
+      upi_id: null,
+      author: { id: 'a3', username: 'dqwriter', display_name: 'DQ Writer' },
+      work: {
+        id: 'w3',
+        title: 'DQ Story',
+        slug: 'dq-story',
+        like_count: 99,
+        visibility: 'public',
+        publication_status: 'published',
+        category: { id: 'c1', name: 'Novels' },
+      },
+    },
+  ]
+
+  const mockDb = () => ({
+    from(table) {
+      if (table === 'contests') {
+        return {
+          select: () => ({
+            eq: () => ({
+              order: () => ({
+                limit: () => ({
+                  maybeSingle: async () => ({ data: mockActiveContest, error: null }),
+                }),
+              }),
+            }),
+          }),
+        }
+      }
+      if (table === 'contest_entries') {
+        return {
+          select: () => ({
+            eq: () => ({
+              order: async () => ({ data: mockEntries, error: null }),
+            }),
+          }),
+        }
+      }
+      throw new Error(`Unexpected table ${table}`)
+    },
+  })
+
+  const overview = await executeGetAdminContestOverview('valid-admin-token', {
+    verifyAdminToken: () => true,
+    createAdminClient: mockDb,
+  })
+
+  assert.equal(overview.contest?.id, 'contest-active-uuid')
+  assert.equal(overview.activeEntriesCount, 1, 'Only accepted published+public entries count as active')
+  assert.equal(overview.totalEntriesCount, 3, 'All DB rows reported separately in totalEntriesCount')
+  assert.equal(overview.boostCount, 134)
+  assert.equal(overview.totalContestants, 135)
+  assert.equal(overview.entries[0].author.full_name, 'Yam Zaidi')
+  assert.equal(overview.entries[0].work.category, 'Novels')
+  assert.equal(overview.entries[0].isActiveParticipant, true)
+  assert.equal(overview.entries[1].isActiveParticipant, false)
+  assert.equal(overview.entries[2].isActiveParticipant, false)
+  assert.equal(isActiveContestParticipantEntry(overview.entries[0]), true)
+  assert.equal(isActiveContestParticipantEntry(overview.entries[1]), false)
+})
+
+test('Contest Registration: default-monthly-contest ID fallback, duplicate 23505 handling, and client post-submit sync', async () => {
+  let queriedDefaultUuid = false
+  const mockActiveContest = {
+    id: 'baabdda6-0005-49ab-8656-cf60ce26eb2d',
+    status: 'active',
+    start_date: '2026-12-01T00:00:00.000Z',
+    end_date: '2026-12-31T23:59:59.999Z',
+    category_restriction: 'all',
+  }
+
+  const mockDupClient = () => ({
+    from(table) {
+      if (table === 'profiles') {
+        return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { id: 'p-1', username: 'u1' }, error: null }) }) }) }
+      }
+      if (table === 'contests') {
+        return {
+          select: () => ({
+            eq: (_col, val) => {
+              if (val === 'default-monthly-contest') queriedDefaultUuid = true
+              return {
+                order: () => ({
+                  limit: () => ({
+                    maybeSingle: async () => ({ data: mockActiveContest, error: null }),
+                  }),
+                }),
+              }
+            },
+          }),
+        }
+      }
+      if (table === 'contest_entries') {
+        return {
+          select: () => ({
+            eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }),
+          }),
+          insert: () => ({
+            select: () => ({
+              single: async () => ({
+                data: null,
+                error: { code: '23505', message: 'duplicate key value violates unique constraint "uq_contest_author"' },
+              }),
+            }),
+          }),
+        }
+      }
+      if (table === 'works') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: {
+                  id: 'w-1',
+                  title: 'Race Story',
+                  author_id: 'p-1',
+                  publication_status: 'published',
+                  visibility: 'public',
+                  published_at: '2026-12-10T00:00:00.000Z',
+                },
+                error: null,
+              }),
+            }),
+          }),
+        }
+      }
+      throw new Error(`Unexpected table ${table}`)
+    },
+  })
+
+  const dupRes = await executeSubmitContestEntry(
+    { contestId: 'default-monthly-contest', workId: 'w-1' },
+    {
+      getAuthState: async () => ({ userId: 'clerk-1' }),
+      createAdminClient: mockDupClient,
+    }
+  )
+
+  assert.equal(queriedDefaultUuid, false, 'Must skip UUID lookup for default-monthly-contest placeholder')
+  assert.equal(dupRes.success, false)
+  assert.match(dupRes.message, /Only 1 manuscript is allowed per writer/i)
+
+  const adminSrc = fs.readFileSync(path.join(rootDir, 'src/routes/secret-adminpanel.tsx'), 'utf8')
+  const contestsRouteSrc = fs.readFileSync(path.join(rootDir, 'src/routes/writing-contests.tsx'), 'utf8')
+  const writeIndexSrc = fs.readFileSync(path.join(rootDir, 'src/routes/write.index.tsx'), 'utf8')
+
+  assert.ok(adminSrc.includes('adminContestData?.activeEntriesCount') && adminSrc.includes('applyAdminContestOverview'), 'Admin panel must auto-load and display activeEntriesCount')
+  assert.ok(contestsRouteSrc.includes('getActiveContestServerFn') && contestsRouteSrc.includes('reloadWriterWorksFromDb()'), 'writing-contests must refresh live totalContestants & writerWorks after registration')
+  assert.ok(writeIndexSrc.includes('Promise.all([loadContestStatus(), reloadWriterWorksFromDb()])'), 'write.index must sync both contest status and writerWorks locks after registration')
 })

@@ -313,6 +313,46 @@ export async function executeGetPublicWork(
 
   const authorObj = (data as any).author
   const categoryObj = (data as any).category
+
+  // Optional active contest participation badge (non-blocking)
+  let activeContestEntry: {
+    id: string
+    contestId: string
+    contestTitle: string
+    contestSlug: string
+    prizeInr: number
+    endDate: string | null
+    submittedAt: string | null
+    status: string
+  } | null = null
+  try {
+    const { data: cEntry } = await client
+      .from('contest_entries')
+      .select('id, contest_id, status, submitted_at, contest:contests!inner(id, title, slug, prize_inr, end_date, status)')
+      .eq('work_id', data.id)
+      .eq('status', 'accepted')
+      .eq('contest.status', 'active')
+      .limit(1)
+      .maybeSingle()
+
+    if (cEntry) {
+      const cObj = Array.isArray((cEntry as any).contest) ? (cEntry as any).contest[0] : (cEntry as any).contest
+      if (cObj) {
+        activeContestEntry = {
+          id: cEntry.id,
+          contestId: cEntry.contest_id,
+          contestTitle: cObj.title || 'Monthly Indie Writer Contest',
+          contestSlug: cObj.slug || 'monthly-indie-contest',
+          prizeInr: Number(cObj.prize_inr || 2000),
+          endDate: cObj.end_date || null,
+          submittedAt: cEntry.submitted_at || null,
+          status: cEntry.status || 'accepted',
+        }
+      }
+    }
+  } catch {
+    // non-fatal
+  }
   const genreList = ((data as any).work_genres || []).map((wg: any) => wg.genres).filter(Boolean)
   const primaryGenre = genreList[0]
 
@@ -340,6 +380,9 @@ export async function executeGetPublicWork(
     publicationStatus: data.publication_status || 'published',
     is_indexable: data.is_indexable === true,
     isIndexable: data.is_indexable === true,
+    contestEntry: activeContestEntry,
+    isContestLocked: Boolean(activeContestEntry),
+    contestTitle: activeContestEntry?.contestTitle || null,
     isMature: false,
     featured: true,
     trending: false,
@@ -728,7 +771,14 @@ const TOP_SHELF_CACHE_TTL_MS = 10 * 60 * 1000 // 10 minutes server-side cache fo
 export function clearPlatformWorksCache() {
   platformWorksCache.clear()
   topShelfCache.clear()
+  trendingWorksCache.clear()
+  bingeableWorksCache.clear()
   publicWorkCache.clear()
+}
+
+export function invalidateAllWorkCaches(idOrSlug?: string) {
+  clearPublicWorkCache(idOrSlug)
+  clearPlatformWorksCache()
 }
 
 export function clearTopShelfCache() {
@@ -1031,6 +1081,47 @@ export async function executeGetPlatformWorks(
         console.warn('[executeGetPlatformWorks] Failed to fetch active trending snapshot:', trendErr?.message)
       }
 
+      // Batch fetch active contest entries for displayed works (non-blocking)
+      const activeContestEntryMap = new Map<string, {
+        id: string
+        contestId: string
+        contestTitle: string
+        contestSlug: string
+        prizeInr: number
+        endDate: string | null
+        status: string
+      }>()
+      try {
+        const workIds = rawRows.map((r: any) => r.id).filter(Boolean)
+        if (workIds.length > 0 && typeof admin?.from === 'function') {
+          const { data: cRows } = await admin
+            .from('contest_entries')
+            .select('id, work_id, contest_id, status, contest:contests!inner(id, title, slug, prize_inr, end_date, status)')
+            .in('work_id', workIds)
+            .eq('status', 'accepted')
+            .eq('contest.status', 'active')
+
+          if (Array.isArray(cRows)) {
+            for (const cRow of cRows) {
+              const cObj = Array.isArray((cRow as any).contest) ? (cRow as any).contest[0] : (cRow as any).contest
+              if (cObj && cRow.work_id) {
+                activeContestEntryMap.set(cRow.work_id, {
+                  id: cRow.id,
+                  contestId: cRow.contest_id,
+                  contestTitle: cObj.title || 'Monthly Indie Writer Contest',
+                  contestSlug: cObj.slug || 'monthly-indie-contest',
+                  prizeInr: Number(cObj.prize_inr || 2000),
+                  endDate: cObj.end_date || null,
+                  status: cRow.status || 'accepted',
+                })
+              }
+            }
+          }
+        }
+      } catch {
+        // non-fatal
+      }
+
       // Build unified trending ranking map:
       // Priority 1: Admin Force-Marked stories (trending_marked_by_admin === true)
       //              Unconditionally receive top ranks (#1, #2, ...), bypassing all algorithmic thresholds
@@ -1164,6 +1255,9 @@ export async function executeGetPlatformWorks(
           visibility: (row.visibility === 'public' ? 'Public' : 'Unlisted') as any,
           publicationStatus: row.publication_status || 'published',
           isIndexable: row.is_indexable !== false,
+          contestEntry: activeContestEntryMap.get(row.id) || null,
+          isContestLocked: activeContestEntryMap.has(row.id),
+          contestTitle: activeContestEntryMap.get(row.id)?.contestTitle || null,
           isMature: false,
           featured:
             rawCollections.includes('editor_picks') ||

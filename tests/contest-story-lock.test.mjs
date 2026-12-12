@@ -342,9 +342,9 @@ test('Contest Story Lock: Frontend code inspection verifies comprehensive fail-s
   assert.ok(indexCode.includes('isContestLocked'), 'write.index must detect isContestLocked')
   assert.ok(indexCode.includes('Contest Locked'), 'write.index must display Contest Locked indicator')
 
-  // Check write.manage: checks contest lock, disables editing modals, dangerous delete action, and shows banner
+  // Check write.manage: checks contest lock, disables editing modals, dangerous delete action, and shows compact contest banner + locked controls
   assert.ok(manageCode.includes('isContestLocked'), 'write.manage must check isContestLocked')
-  assert.ok(manageCode.includes('Active Contest Participant — Story Permanently Locked'), 'write.manage must display locked banner')
+  assert.ok(manageCode.includes('CompactContestBanner') && manageCode.includes('Contest Locked'), 'write.manage must display compact contest banner and lock indicator')
   assert.ok(manageCode.includes('handleDeleteManuscript'), 'write.manage must guard handleDeleteManuscript')
 
   // Check write.editor: guards save, publish, act change, and new chapter creation

@@ -210,7 +210,14 @@ function SecretAdminPanelPage() {
   const [selectedWorkForDetails, setSelectedWorkForDetails] = useState<AdminWorkRow | null>(null)
 
   // Contests Administration State
-  const [adminContestData, setAdminContestData] = useState<{ contest: any; entries: any[] } | null>(null)
+  const [adminContestData, setAdminContestData] = useState<{
+    contest: any
+    entries: any[]
+    activeEntriesCount?: number
+    totalEntriesCount?: number
+    boostCount?: number
+    totalContestants?: number
+  } | null>(null)
   const [isLoadingContest, setIsLoadingContest] = useState(false)
   const [isSavingContest, setIsSavingContest] = useState(false)
   const [contestTitleInput, setContestTitleInput] = useState('')
@@ -715,11 +722,12 @@ function SecretAdminPanelPage() {
     else setLoading(true)
 
     try {
-      const [userData, , inspSettings, companyReqsRes] = await Promise.all([
+      const [userData, , inspSettings, companyReqsRes, contestRes] = await Promise.all([
         getAdminUsersServerFn({ data: { adminToken: token } }),
         fetchWorks(token, 1),
         adminGetInspectletSettingsServerFn({ data: { adminToken: token } }).catch(() => null),
         adminListCompanyAccessRequestsServerFn({ data: { adminToken: token } }).catch(() => null),
+        getAdminContestOverviewServerFn({ data: { adminToken: token } }).catch(() => null),
       ])
       setDashboardData(userData)
       if (inspSettings) {
@@ -728,6 +736,9 @@ function SecretAdminPanelPage() {
       }
       if (companyReqsRes?.requests) {
         setCompanyRequests(companyReqsRes.requests)
+      }
+      if (contestRes) {
+        applyAdminContestOverview(contestRes)
       }
     } catch (err: any) {
       console.error('[SecretAdminPanel] Error fetching registry data:', err)
@@ -852,24 +863,28 @@ function SecretAdminPanelPage() {
   }
 
   // Writing Contests Management Handlers
+  const applyAdminContestOverview = (res: any) => {
+    setAdminContestData(res)
+    if (res?.contest) {
+      setContestTitleInput(res.contest.title || '')
+      setContestThemeInput(res.contest.theme || '')
+      setContestGenreInput(res.contest.genre || 'All Genres')
+      setContestCategoryInput(res.contest.category_restriction || 'all')
+      setContestPrizeInput(String(res.contest.prize_inr || 2000))
+      setContestBoostInput(String(res.contest.participant_boost_count || 0))
+      setContestRulesInput(res.contest.rules_notes || '')
+      setContestStartDateInput(res.contest.start_date ? String(res.contest.start_date).slice(0, 10) : '')
+      setContestEndDateInput(res.contest.end_date ? String(res.contest.end_date).slice(0, 10) : '')
+      setContestStatusInput(res.contest.status || 'active')
+    }
+  }
+
   const loadAdminContest = async () => {
     if (!adminToken) return
     setIsLoadingContest(true)
     try {
       const res = await getAdminContestOverviewServerFn({ data: { adminToken } })
-      setAdminContestData(res)
-      if (res.contest) {
-        setContestTitleInput(res.contest.title || '')
-        setContestThemeInput(res.contest.theme || '')
-        setContestGenreInput(res.contest.genre || 'All Genres')
-        setContestCategoryInput(res.contest.category_restriction || 'all')
-        setContestPrizeInput(String(res.contest.prize_inr || 2000))
-        setContestBoostInput(String(res.contest.participant_boost_count || 0))
-        setContestRulesInput(res.contest.rules_notes || '')
-        setContestStartDateInput(res.contest.start_date ? String(res.contest.start_date).slice(0, 10) : '')
-        setContestEndDateInput(res.contest.end_date ? String(res.contest.end_date).slice(0, 10) : '')
-        setContestStatusInput(res.contest.status || 'active')
-      }
+      applyAdminContestOverview(res)
     } catch (e) {
       console.warn('Failed to load contest overview:', e)
     } finally {
@@ -2443,7 +2458,9 @@ function SecretAdminPanelPage() {
             <Trophy className="h-4 w-4 text-amber-500" />
             <span>Monthly Contests</span>
             <span className="ml-1 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800 px-2 py-0.5 text-[10px] font-mono font-semibold">
-              ₹2,000 Payout
+              {adminContestData?.contest
+                ? `${adminContestData.activeEntriesCount ?? 0} Active`
+                : '₹2,000 Payout'}
             </span>
           </button>
 
@@ -3565,9 +3582,27 @@ function SecretAdminPanelPage() {
                                 <span className="font-mono text-[10px] text-[var(--ink-faint)] uppercase">
                                   {work.categoryName || 'Manuscript'}
                                 </span>
-                                <Badge variant="outline" size="sm" className="font-mono text-[9px]">
-                                  {work.status}
-                                </Badge>
+                                <div className="flex items-center gap-1">
+                                  {work.publicationStatus && (
+                                    <span
+                                      className={`px-1.5 py-0.5 rounded border font-mono text-[9px] uppercase font-semibold ${
+                                        String(work.publicationStatus).toLowerCase() === 'published'
+                                          ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
+                                          : 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/20'
+                                      }`}
+                                    >
+                                      {work.publicationStatus}
+                                    </span>
+                                  )}
+                                  {work.visibility && (
+                                    <span className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-mono text-[9px] uppercase text-[var(--ink-muted)]">
+                                      {work.visibility}
+                                    </span>
+                                  )}
+                                  <Badge variant="outline" size="sm" className="font-mono text-[9px]">
+                                    {work.status}
+                                  </Badge>
+                                </div>
                               </div>
 
                               <h4 className="font-serif text-sm font-semibold text-[var(--ink-primary)] line-clamp-1">
@@ -5201,42 +5236,65 @@ function SecretAdminPanelPage() {
                 </div>
 
                 <div className="space-y-1">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-mono text-[var(--ink-muted)]">
-                      Extra Contestants Count (Boost)
-                    </label>
-                    <span className="text-[10px] font-mono text-[var(--ink-tertiary)]">
-                      Total Shown: {(adminContestData?.entries?.length || 0) + Math.max(0, Number(contestBoostInput) || 0)}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setContestBoostInput(String(Math.max(0, (Number(contestBoostInput) || 0) - 1)))}
-                      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs font-mono font-bold text-[var(--ink-primary)] hover:border-[var(--ink-primary)] cursor-pointer"
-                      aria-label="Decrease extra contestants count"
-                    >
-                      −
-                    </button>
-                    <input
-                      type="number"
-                      min={0}
-                      value={contestBoostInput}
-                      onChange={(e) => setContestBoostInput(e.target.value)}
-                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--ink-primary)] font-mono focus:outline-hidden focus:border-[var(--ink-primary)]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setContestBoostInput(String(Math.max(0, (Number(contestBoostInput) || 0) + 1)))}
-                      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs font-mono font-bold text-[var(--ink-primary)] hover:border-[var(--ink-primary)] cursor-pointer"
-                      aria-label="Increase extra contestants count"
-                    >
-                      +
-                    </button>
-                  </div>
-                  <p className="text-[10px] text-[var(--ink-muted)] font-mono">
-                    Real entries: {adminContestData?.entries?.length || 0}. Increase or decrease freely (minimum 0).
-                  </p>
+                  {(() => {
+                    const activeParticipantsCount = Number(
+                      adminContestData?.activeEntriesCount ??
+                        (adminContestData?.entries || []).filter(
+                          (e: any) =>
+                            e.isActiveParticipant !== false &&
+                            ['accepted', 'winner'].includes(String(e.status || '').toLowerCase()) &&
+                            String(e.work?.publication_status || '').toLowerCase() === 'published' &&
+                            String(e.work?.visibility || '').toLowerCase() === 'public'
+                        ).length
+                    )
+                    const totalRowsCount = Number(
+                      adminContestData?.totalEntriesCount ?? (adminContestData?.entries?.length || 0)
+                    )
+                    const boostNum = Math.max(0, Number(contestBoostInput) || 0)
+                    return (
+                      <>
+                        <div className="flex items-center justify-between">
+                          <label className="text-xs font-mono text-[var(--ink-muted)]">
+                            Extra Contestants Count (Boost)
+                          </label>
+                          <span className="text-[10px] font-mono text-[var(--ink-tertiary)]">
+                            Total Shown Publicly: {activeParticipantsCount + boostNum}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setContestBoostInput(String(Math.max(0, (Number(contestBoostInput) || 0) - 1)))}
+                            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs font-mono font-bold text-[var(--ink-primary)] hover:border-[var(--ink-primary)] cursor-pointer"
+                            aria-label="Decrease extra contestants count"
+                          >
+                            −
+                          </button>
+                          <input
+                            type="number"
+                            min={0}
+                            value={contestBoostInput}
+                            onChange={(e) => setContestBoostInput(e.target.value)}
+                            className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--ink-primary)] font-mono focus:outline-hidden focus:border-[var(--ink-primary)]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setContestBoostInput(String(Math.max(0, (Number(contestBoostInput) || 0) + 1)))}
+                            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs font-mono font-bold text-[var(--ink-primary)] hover:border-[var(--ink-primary)] cursor-pointer"
+                            aria-label="Increase extra contestants count"
+                          >
+                            +
+                          </button>
+                        </div>
+                        <p className="text-[10px] text-[var(--ink-muted)] font-mono">
+                          Active real participants: {activeParticipantsCount}
+                          {totalRowsCount > activeParticipantsCount
+                            ? ` (${totalRowsCount} total rows excl. inactive)`
+                            : ''}. Public total = {activeParticipantsCount} active + {boostNum} boost.
+                        </p>
+                      </>
+                    )
+                  })()}
                 </div>
 
                 {contestUpdateNotice && (
@@ -5275,10 +5333,15 @@ function SecretAdminPanelPage() {
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2 text-[var(--ink-primary)] font-serif text-base font-bold">
                   <Users className="h-4 w-4 text-[var(--accent)]" />
-                  <h3>Participating Manuscripts ({adminContestData?.entries?.length || 0})</h3>
+                  <h3>
+                    Active Participants (
+                    {adminContestData?.activeEntriesCount ??
+                      (adminContestData?.entries || []).filter((e: any) => e.isActiveParticipant !== false).length}
+                    )
+                  </h3>
                 </div>
                 <span className="text-xs font-mono text-[var(--ink-muted)]">
-                  Ranked by Verified Reader Likes
+                  Total Public: {(adminContestData?.activeEntriesCount ?? adminContestData?.entries?.length ?? 0) + Math.max(0, Number(contestBoostInput) || 0)}
                 </span>
               </div>
 
@@ -5329,17 +5392,38 @@ function SecretAdminPanelPage() {
                                 >
                                   {entry.work?.title || 'Untitled Work'}
                                 </a>
-                                <span className="text-[10px] text-[var(--ink-tertiary)] block">
-                                  {entry.work?.category || 'Fiction'}
+                                <span className="text-[10px] text-[var(--ink-tertiary)] flex flex-wrap items-center gap-1.5 mt-0.5">
+                                  <span>{entry.work?.category || 'Fiction'}</span>
+                                  {entry.work?.publication_status && (
+                                    <span
+                                      className={`px-1.5 py-0.5 rounded border font-mono text-[9px] uppercase font-semibold ${
+                                        String(entry.work.publication_status).toLowerCase() === 'published'
+                                          ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
+                                          : 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/20'
+                                      }`}
+                                    >
+                                      {entry.work.publication_status}
+                                    </span>
+                                  )}
+                                  {entry.work?.visibility && (
+                                    <span className="px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] border border-[var(--border-subtle)] font-mono text-[9px] uppercase text-[var(--ink-muted)]">
+                                      {entry.work.visibility}
+                                    </span>
+                                  )}
                                 </span>
                               </td>
                               <td className="py-2.5 px-3">
                                 <span className="font-medium text-[var(--ink-primary)] block">
-                                  {entry.author?.full_name || entry.author?.username}
+                                  {entry.author?.display_name || entry.author?.full_name || entry.author?.username}
                                 </span>
                                 <span className="font-mono text-[10px] text-[var(--ink-tertiary)]">
                                   @{entry.author?.username}
                                 </span>
+                                {entry.isActiveParticipant === false && (
+                                  <span className="mt-0.5 inline-block px-1.5 py-0.5 rounded bg-red-500/10 border border-red-500/20 font-mono text-[9px] text-red-600 dark:text-red-400">
+                                    Inactive ({entry.status !== 'accepted' && entry.status !== 'winner' ? entry.status : 'Hidden/Draft'})
+                                  </span>
+                                )}
                               </td>
                               <td className="py-2.5 px-3 font-mono">
                                 <div className="flex items-center gap-1.5">

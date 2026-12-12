@@ -30,7 +30,11 @@ import {
   Zap,
   Heart,
 } from 'lucide-react'
+import { CompactContestBanner } from '../CompactContestBanner'
 import { formatViewCount, parseTotalReads } from '../../lib/utils'
+import {
+  getWriterContestStatusServerFn,
+} from '../../server/contests'
 import {
   getUserRecommendationSignalsServerFn,
   type UserRecommendationSignals,
@@ -286,6 +290,31 @@ export default function LoggedInHome({ forcedView, loaderData }: LoggedInHomePro
   ])
 
   const hasRetriedCatalogRef = useRef(false)
+  const [writerContestData, setWriterContestData] = useState<{
+    contest: any
+    entry: any
+  } | null>(null)
+
+  useEffect(() => {
+    if (!isUserLoaded || !user?.id || !writerWorks || writerWorks.length === 0) {
+      setWriterContestData(null)
+      return
+    }
+    let mounted = true
+    getWriterContestStatusServerFn()
+      .then((res) => {
+        if (!mounted) return
+        if (res?.entry && res?.contest) {
+          setWriterContestData({ contest: res.contest, entry: res.entry })
+        } else {
+          setWriterContestData(null)
+        }
+      })
+      .catch(() => {})
+    return () => {
+      mounted = false
+    }
+  }, [isUserLoaded, user?.id, writerWorks])
   const isCatalogError =
     works.length === 0 &&
     !isWorksLoading &&
@@ -814,6 +843,16 @@ export default function LoggedInHome({ forcedView, loaderData }: LoggedInHomePro
       <div className="logged-in-home-container px-3 sm:px-6 lg:px-8 max-w-7xl mx-auto pt-3 sm:pt-6 space-y-3 sm:space-y-5">
         {/* 5-Month In-App Opportunity Modal */}
         <NewVoicesOpportunityModal />
+
+        {/* Active Contest Participation Spotlight (Compact Author Banner) */}
+        {writerContestData?.entry && writerContestData?.contest && (
+          <CompactContestBanner
+            storyTitle={writerContestData.entry.title}
+            workSlugOrId={writerContestData.entry.slug || writerContestData.entry.workId}
+            manageWorkId={writerContestData.entry.workId}
+            likeCount={writerContestData.entry.like_count}
+          />
+        )}
 
       {/* =========================================================================
           SECTION 2: CURRENTLY READING (MOBILE SLIDES & DESKTOP MAX-3 GRID)

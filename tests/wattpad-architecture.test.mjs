@@ -94,13 +94,13 @@ test('Wattpad Architecture: AppContext accepts initialAuthUser and seeds profile
   )
 })
 
-test('Wattpad Architecture: AppContext defers writer works and WebSocket listeners from public routes', () => {
+test('Wattpad Architecture: AppContext defers WebSocket listeners and loads writerWorks outside auth transition routes', () => {
   const appCtxPath = path.resolve('src/context/AppContext.tsx')
   const content = fs.readFileSync(appCtxPath, 'utf8')
 
   assert.ok(
-    content.includes("window.location.pathname.startsWith('/write')"),
-    'reloadWriterWorksFromDb must be gated to writer studio / library / admin routes'
+    content.includes("path.startsWith('/onboarding') || path.startsWith('/sso-callback')"),
+    'reloadWriterWorksFromDb should only skip /onboarding and /sso-callback auth transition routes'
   )
   assert.ok(
     content.includes('requestIdleCallback(connectChannel'),

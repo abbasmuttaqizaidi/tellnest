@@ -17,6 +17,8 @@ import {
   ExternalLink,
   Flame,
   Users,
+  Share2,
+  Check,
 } from 'lucide-react'
 import { generateMeta } from '../lib/seo'
 import {
@@ -25,6 +27,7 @@ import {
   type ContestPublicPageData,
 } from '../server/contests'
 import { ContestEntryModal } from '../components/ContestEntryModal'
+import { useApp } from '../context/AppContext'
 import { formatHeartCount } from '../lib/utils'
 
 export const Route = createFileRoute('/writing-contests')({
@@ -197,6 +200,7 @@ export const Route = createFileRoute('/writing-contests')({
 function WritingContestsPage() {
   const router = useRouter()
   const { user, isLoaded, isSignedIn } = useUser()
+  const { reloadWriterWorksFromDb } = useApp()
   const loaderData = Route.useLoaderData()
   const [liveData, setLiveData] = useState(loaderData)
 
@@ -227,6 +231,7 @@ function WritingContestsPage() {
   const prizeLabel = `₹${(contest?.prize_inr || 2000).toLocaleString()}`
   const [isEntryModalOpen, setIsEntryModalOpen] = useState(false)
   const [writerEntry, setWriterEntry] = useState<any | null>(null)
+  const [copiedEntryShare, setCopiedEntryShare] = useState(false)
 
   const loadWriterStatus = async () => {
     if (!isLoaded || !isSignedIn || !user?.id) return
@@ -360,12 +365,14 @@ function WritingContestsPage() {
           </div>
 
           {/* Call to Actions / Already Entered Banner */}
-          {writerEntry ? (
-            <div className="pt-3 max-w-lg mx-auto w-full">
-              <div className="p-4 rounded-2xl border border-emerald-500/30 bg-emerald-500/5 text-left space-y-3 shadow-xs">
+          {writerEntry ? (() => {
+            const storySlug = writerEntry.slug || writerEntry.workId
+            return (
+            <div className="pt-3 max-w-xl mx-auto w-full">
+              <div className="p-4 sm:p-5 rounded-2xl border border-emerald-500/35 bg-emerald-500/5 text-left space-y-3 shadow-xs">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <span className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                    <span className="p-1.5 rounded-lg bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
                       <CheckCircle2 className="w-4 h-4" />
                     </span>
                     <div>
@@ -377,19 +384,25 @@ function WritingContestsPage() {
                       </span>
                     </div>
                   </div>
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[10px] font-mono font-semibold">
-                    Competing
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 text-[10px] font-mono font-semibold">
+                      Competing
+                    </span>
+                  </div>
                 </div>
 
-                <div className="p-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-1">
+                <div className="p-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-1.5">
                   <span className="text-[9px] font-mono uppercase tracking-wider text-[var(--ink-tertiary)] block">
                     Your Participating Manuscript
                   </span>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-serif font-bold text-xs sm:text-sm text-[var(--ink-primary)] truncate">
+                    <Link
+                      to="/works/$workId"
+                      params={{ workId: storySlug }}
+                      className="font-serif font-bold text-xs sm:text-sm text-[var(--ink-primary)] hover:underline truncate no-underline"
+                    >
                       {writerEntry.title}
-                    </span>
+                    </Link>
                     <div className="flex items-center gap-1 font-mono text-xs font-bold text-[var(--ink-primary)] shrink-0">
                       <Heart className="w-3.5 h-3.5 fill-rose-500 text-rose-500" />
                       <span>{writerEntry.like_count.toLocaleString()} likes</span>
@@ -400,22 +413,36 @@ function WritingContestsPage() {
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 pt-1">
                   <button
                     type="button"
-                    onClick={() => setIsEntryModalOpen(true)}
-                    className="flex-1 px-3 py-2 rounded-xl bg-[var(--ink-primary)] text-[var(--accent-contrast)] text-xs font-semibold hover:opacity-90 transition-opacity text-center cursor-pointer shadow-xs"
+                    onClick={() => {
+                      const origin = typeof window !== 'undefined' ? window.location.origin : 'https://hatchpen.com'
+                      navigator.clipboard?.writeText(`${origin}/works/${storySlug}`).catch(() => {})
+                      setCopiedEntryShare(true)
+                      setTimeout(() => setCopiedEntryShare(false), 2000)
+                    }}
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[var(--ink-primary)] text-[var(--accent-contrast)] text-xs font-semibold hover:opacity-90 transition-opacity cursor-pointer shadow-xs"
                   >
-                    View Entry Details
+                    {copiedEntryShare ? <Check className="w-3.5 h-3.5" /> : <Share2 className="w-3.5 h-3.5" />}
+                    <span>{copiedEntryShare ? 'Link Copied!' : 'Share for Votes'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsEntryModalOpen(true)}
+                    className="flex-1 px-3 py-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-subtle)] text-[var(--ink-primary)] text-xs font-semibold hover:bg-[var(--bg-surface)] transition-colors text-center cursor-pointer"
+                  >
+                    Entry Details
                   </button>
                   <Link
                     to="/write/manage/$workId"
                     params={{ workId: writerEntry.workId }}
-                    className="flex-1 px-3 py-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-subtle)] text-[var(--ink-primary)] text-xs font-semibold hover:bg-[var(--bg-surface)] transition-colors text-center no-underline"
+                    className="flex-1 px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-primary)] text-xs font-semibold hover:border-[var(--ink-primary)] transition-colors text-center no-underline"
                   >
-                    Manage Manuscript
+                    Manage
                   </Link>
                 </div>
               </div>
             </div>
-          ) : (
+            )
+          })() : (
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5 sm:gap-3 pt-2 sm:pt-3">
               <button
                 onClick={() => setIsEntryModalOpen(true)}
@@ -696,9 +723,16 @@ function WritingContestsPage() {
           contest={contest}
           initialEnteredWork={writerEntry}
           onSuccess={async () => {
-            // Smoothly refresh data without white-screen page reload
-            await router.invalidate()
-            await loadWriterStatus()
+            // Smoothly refresh live contest totals, writer entry status, and studio works without page reload
+            const [freshContest] = await Promise.all([
+              getActiveContestServerFn({ data: 'monthly-indie-contest' }).catch(() => null),
+              router.invalidate(),
+              loadWriterStatus(),
+              reloadWriterWorksFromDb(),
+            ])
+            if (freshContest?.contest) {
+              setLiveData(freshContest)
+            }
           }}
         />
       )}

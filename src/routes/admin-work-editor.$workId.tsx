@@ -69,6 +69,7 @@ import { SavesAdjustmentModal } from '../components/SavesAdjustmentModal'
 import { ImpressionsAdjustmentModal } from '../components/ImpressionsAdjustmentModal'
 import { AdminWorkFullDetailsContent } from '../components/AdminWorkDetailsModal'
 import { formatAdminDateTime, formatRelativeTimeShort } from '../lib/adminWorkHelpers'
+import { clearClientStoryCache } from '../lib/storyClientCache'
 import { formatViewCount, formatHeartCount } from '../lib/utils'
 
 import { getPublicWorkServerFn } from '../server/works'
@@ -447,6 +448,9 @@ function AdminWorkEditorPage() {
       })
 
       // 2. Update React AppContext & local override
+      clearClientStoryCache(work.id)
+      if (work.slug) clearClientStoryCache(work.slug)
+      if (result.slug) clearClientStoryCache(result.slug)
       const updatedSlug = result.slug || work.slug || getWorkSlug(work)
       const updatedFields: Partial<Work> = {
         title: title.trim(),

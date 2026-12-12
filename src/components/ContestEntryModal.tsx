@@ -135,26 +135,44 @@ export function ContestEntryModal({
     e.preventDefault()
     setErrorMessage(null)
 
-    if (!selectedWorkId) {
+    const targetWorkId = selectedWorkId || selectedWork?.id
+    if (!targetWorkId) {
       setErrorMessage('Please select an eligible manuscript to submit.')
       return
+    }
+    if (!selectedWorkId && targetWorkId) {
+      setSelectedWorkId(targetWorkId)
     }
 
     setIsConfirmOpen(true)
   }
 
   const handleFinalSubmit = async () => {
+    const targetWorkId = selectedWorkId || selectedWork?.id
+    if (!targetWorkId) {
+      setErrorMessage('Please select an eligible manuscript to submit.')
+      return
+    }
     setIsSubmitting(true)
     setIsConfirmOpen(false)
     try {
       const res = await submitContestEntryServerFn({
         data: {
           contestId: contest.id,
-          workId: selectedWorkId,
+          workId: targetWorkId,
         },
       })
 
       if (res.success) {
+        setErrorMessage(null)
+        setAlreadyEnteredWorkId(targetWorkId)
+        if (selectedWork) {
+          setAlreadyEnteredWork({
+            id: targetWorkId,
+            title: selectedWork.title,
+            like_count: 0,
+          })
+        }
         setSuccessMessage(res.message)
         if (onSuccess) onSuccess()
       } else {
@@ -360,6 +378,7 @@ export function ContestEntryModal({
                     <div className="pt-1">
                       <Link
                         to="/write/new"
+                        onClick={onClose}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--ink-primary)] text-[var(--accent-contrast)] text-[11px] font-medium no-underline hover:opacity-90 transition-opacity"
                       >
                         <BookOpen className="w-3.5 h-3.5" />

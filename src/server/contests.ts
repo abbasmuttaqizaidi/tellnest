@@ -64,9 +64,11 @@ export interface ContestDependencies {
   verifyAdminToken?: (token: string) => boolean
 }
 
-// Fast in-memory cache for author's eligible contest works: keyed by `${profileId}:${contestId}`
+// Fast in-memory cache for author's eligible contest works & public leaderboard
 const eligibleWorksCache = new Map<string, { data: any; timestamp: number }>()
 const ELIGIBLE_WORKS_CACHE_TTL_MS = 30_000 // 30 seconds TTL
+const activeContestCache = new Map<string, { data: ContestPublicPageData; timestamp: number }>()
+const ACTIVE_CONTEST_CACHE_TTL_MS = 60_000 // 60 seconds TTL
 
 export function clearContestEligibleWorksCache(profileId?: string, contestId?: string) {
   if (profileId && contestId) {
@@ -78,6 +80,26 @@ export function clearContestEligibleWorksCache(profileId?: string, contestId?: s
   } else {
     eligibleWorksCache.clear()
   }
+}
+
+export function clearContestCaches(profileId?: string, contestId?: string) {
+  clearContestEligibleWorksCache(profileId, contestId)
+  activeContestCache.clear()
+}
+
+/**
+ * Canonical rule determining whether a contest entry counts as a live active participant
+ * across both the public contest hub and Admin overview metrics.
+ */
+export function isActiveContestParticipantEntry(entry: any): boolean {
+  const work = entry?.works || entry?.work
+  if (!work) return false
+  const status = String(entry?.status || '').toLowerCase()
+  if (status !== 'accepted' && status !== 'winner') return false
+  return (
+    String(work.visibility || '').toLowerCase() === 'public' &&
+    String(work.publication_status || '').toLowerCase() === 'published'
+  )
 }
 
 // UPI ID strict syntax regex (e.g. name@okhdfcbank, mobile@upi, username@axl)
@@ -96,6 +118,15 @@ export async function executeGetActiveContest(
   slug = 'monthly-indie-contest',
   deps: ContestDependencies = {}
 ): Promise<ContestPublicPageData> {
+  // Check short server cache only when using live DB (not mocked test dependencies)
+  const useCache = !deps.createAdminClient
+  if (useCache) {
+    const cached = activeContestCache.get(slug)
+    if (cached && Date.now() - cached.timestamp < ACTIVE_CONTEST_CACHE_TTL_MS) {
+      return cached.data
+    }
+  }
+
   const getClient = deps.createAdminClient || createAdminClient
   const client = getClient()
 
@@ -164,9 +195,9 @@ export async function executeGetActiveContest(
       }
     }
 
-    // Rank stories by verified like_count descending
+    // Rank stories by verified like_count descending (strictly public + published works)
     const items: ContestLeaderboardItem[] = entries
-      .filter((e: any) => e.works && (e.works.visibility || '').toLowerCase() === 'public')
+      .filter((e: any) => isActiveContestParticipantEntry(e))
       .map((e: any) => {
         const w = e.works
         const authorProfile = w.profiles || {}
@@ -199,12 +230,16 @@ export async function executeGetActiveContest(
 
     const realEntries = items.length
 
-    return {
+    const responsePayload: ContestPublicPageData = {
       contest: activeContest,
       leaderboard: items,
       totalEntries: realEntries,
       totalContestants: realEntries + boostCount,
     }
+    if (useCache) {
+      activeContestCache.set(slug, { data: responsePayload, timestamp: Date.now() })
+    }
+    return responsePayload
   } catch (err) {
     console.warn('[executeGetActiveContest] Fallback triggered:', err)
     return {
@@ -255,12 +290,18 @@ export async function executeSubmitContestEntry(
     return { success: false, message: 'Author profile could not be found. Please complete profile setup.' }
   }
 
-  // 4. Resolve Contest
-  let { data: contest, error: contestErr } = await client
-    .from('contests')
-    .select('*')
-    .eq('id', payload.contestId)
-    .maybeSingle()
+  // 4. Resolve Contest (avoid querying non-UUID default placeholder against UUID column)
+  let contest: ContestInfo | null = null
+  if (payload.contestId && payload.contestId !== 'default-monthly-contest') {
+    const res = await client
+      .from('contests')
+      .select('*')
+      .eq('id', payload.contestId)
+      .maybeSingle()
+    if (!res.error && res.data) {
+      contest = res.data
+    }
+  }
 
   if (!contest) {
     const { data: activeContest } = await client
@@ -284,12 +325,19 @@ export async function executeSubmitContestEntry(
   // 5. Check if author already submitted an entry this month (1 story per writer per month)
   const { data: existingAuthorEntry } = await client
     .from('contest_entries')
-    .select('id')
+    .select('id, status')
     .eq('contest_id', contest.id)
     .eq('author_id', profile.id)
     .maybeSingle()
 
   if (existingAuthorEntry) {
+    const prevStatus = String((existingAuthorEntry as any).status || 'accepted').toLowerCase()
+    if (prevStatus === 'rejected' || prevStatus === 'disqualified') {
+      return {
+        success: false,
+        message: 'Your previous entry for this contest was removed or disqualified.',
+      }
+    }
     return {
       success: false,
       message: 'You have already submitted an entry for this month’s contest. Only 1 manuscript is allowed per writer.',
@@ -368,11 +416,22 @@ export async function executeSubmitContestEntry(
   }
 
   if (insertErr || !inserted) {
+    if (
+      insertErr?.code === '23505' ||
+      insertErr?.message?.toLowerCase().includes('duplicate key')
+    ) {
+      clearContestCaches(profile.id, contest.id)
+      return {
+        success: false,
+        message: 'You have already submitted an entry for this month’s contest. Only 1 manuscript is allowed per writer.',
+      }
+    }
     return { success: false, message: insertErr?.message || 'Failed to submit contest entry. Please try again.' }
   }
 
-  // Invalidate cached eligible works for this author so subsequent calls reflect the new entry immediately
-  clearContestEligibleWorksCache(profile.id, contest.id)
+  // Invalidate cached eligible works, leaderboard & public work badges immediately
+  clearContestCaches(profile.id, contest.id)
+  void import('./works.ts').then((m) => m.invalidateAllWorkCaches?.(work.id)).catch(() => {})
 
   return {
     success: true,
@@ -448,10 +507,10 @@ export async function executeGetEligibleUserWorksForContest(
       }
     : null
 
-  // 3. Lean query: Select strictly necessary fields (id, title, published_at) filtered directly by publication window
+  // 3. Lean query: Select strictly necessary fields (id, title, published_at, category) filtered directly by publication window
   const { data: userWorks } = await client
     .from('works')
-    .select('id, title, published_at')
+    .select('id, title, published_at, categories:category_id(name)')
     .eq('author_id', profile.id)
     .eq('publication_status', 'published')
     .eq('visibility', 'public')
@@ -459,12 +518,27 @@ export async function executeGetEligibleUserWorksForContest(
     .lte('published_at', contest.end_date)
     .order('published_at', { ascending: false })
 
-  const worksList = (userWorks || []).map((w: any) => ({
-    id: w.id,
-    title: w.title,
-    published_at: w.published_at,
-    isEligible: true,
-  }))
+  const reqCat =
+    contest.category_restriction && contest.category_restriction !== 'all'
+      ? String(contest.category_restriction).toLowerCase()
+      : null
+
+  const worksList = (userWorks || [])
+    .map((w: any) => {
+      const catName = w?.categories?.name || w?.category || ''
+      const matchesCat = !reqCat || String(catName).toLowerCase().includes(reqCat)
+      return {
+        id: w.id,
+        title: w.title,
+        published_at: w.published_at,
+        category: catName || undefined,
+        isEligible: matchesCat,
+        ...(matchesCat
+          ? {}
+          : { reason: `Restricted to "${contest.category_restriction}"` }),
+      }
+    })
+    .filter((w: any) => w.isEligible)
 
   const responseData = {
     works: worksList,
@@ -496,6 +570,9 @@ export async function executeGetWriterContestStatus(
     status: string
     cover_image_path?: string | null
     published_at?: string
+    rank?: number | null
+    totalEntries?: number
+    leaderLikes?: number
   } | null
   hasEligibleUnsubmittedWorks: boolean
   eligibleWorksCount: number
@@ -542,19 +619,23 @@ export async function executeGetWriterContestStatus(
     .eq('author_id', profile.id)
     .maybeSingle()
 
-  const entryData = existingEntry?.works
-    ? {
-        id: existingEntry.id,
-        workId: existingEntry.work_id,
-        title: (existingEntry.works as any).title,
-        slug: (existingEntry.works as any).slug,
-        like_count: Number((existingEntry.works as any).like_count || 0),
-        submitted_at: existingEntry.submitted_at,
-        status: existingEntry.status,
-        cover_image_path: (existingEntry.works as any).cover_image_path,
-        published_at: (existingEntry.works as any).published_at,
-      }
-    : null
+  const isActiveParticipantStatus = ['accepted', 'pending', 'winner'].includes(
+    String(existingEntry?.status || 'accepted')
+  )
+  const entryData =
+    existingEntry?.works && isActiveParticipantStatus
+      ? {
+          id: existingEntry.id,
+          workId: existingEntry.work_id,
+          title: (existingEntry.works as any).title,
+          slug: (existingEntry.works as any).slug,
+          like_count: Number((existingEntry.works as any).like_count || 0),
+          submitted_at: existingEntry.submitted_at,
+          status: existingEntry.status,
+          cover_image_path: (existingEntry.works as any).cover_image_path,
+          published_at: (existingEntry.works as any).published_at,
+        }
+      : null
 
   // Count eligible published works this month
   const { count: eligibleCount } = await client
@@ -568,9 +649,50 @@ export async function executeGetWriterContestStatus(
 
   const count = Number(eligibleCount || 0)
 
+  let entryRank: number | null = null
+  let totalAcceptedEntries = 0
+  let leaderLikes = entryData?.like_count || 0
+
+  if (entryData) {
+    try {
+      const { data: rankRows } = await client
+        .from('contest_entries')
+        .select('work_id, works:work_id(like_count, visibility, publication_status)')
+        .eq('contest_id', contest.id)
+        .eq('status', 'accepted')
+
+      if (Array.isArray(rankRows)) {
+        const publicRanked = rankRows
+          .filter(
+            (r: any) =>
+              r.works &&
+              (r.works.visibility || '').toLowerCase() === 'public' &&
+              (r.works.publication_status || '').toLowerCase() === 'published'
+          )
+          .sort((a: any, b: any) => Number(b.works?.like_count || 0) - Number(a.works?.like_count || 0))
+
+        totalAcceptedEntries = publicRanked.length
+        leaderLikes = Number(publicRanked[0]?.works?.like_count || entryData.like_count || 0)
+        const idx = publicRanked.findIndex((r: any) => r.work_id === entryData.workId)
+        if (idx >= 0) {
+          entryRank = idx + 1
+        }
+      }
+    } catch {
+      // non-fatal rank lookup
+    }
+  }
+
   return {
     contest,
-    entry: entryData,
+    entry: entryData
+      ? {
+          ...entryData,
+          rank: entryRank,
+          totalEntries: totalAcceptedEntries,
+          leaderLikes,
+        }
+      : null,
     hasEligibleUnsubmittedWorks: !entryData && count > 0,
     eligibleWorksCount: count,
   }
@@ -591,26 +713,81 @@ export async function executeGetAdminContestOverview(
   const getClient = deps.createAdminClient || createAdminClient
   const client = getClient()
 
-  const { data: contest } = await client
+  // Prefer currently active contest so Admin always matches live public participation metrics
+  let { data: contest } = await client
     .from('contests')
     .select('*')
+    .eq('status', 'active')
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle()
 
-  if (!contest) return { contest: null, entries: [] }
+  if (!contest) {
+    const fallbackRes = await client
+      .from('contests')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+    contest = fallbackRes.data
+  }
 
-  const { data: entries } = await client
+  if (!contest) {
+    return {
+      contest: null,
+      entries: [],
+      activeEntriesCount: 0,
+      totalEntriesCount: 0,
+      boostCount: 0,
+      totalContestants: 0,
+    }
+  }
+
+  const { data: rawEntries } = await client
     .from('contest_entries')
     .select(
-      'id, upi_id, submitted_at, status, author:author_id(id, username, display_name), work:work_id(id, title, slug, like_count, published_at)'
+      'id, work_id, author_id, upi_id, submitted_at, status, author:author_id(id, username, display_name), work:work_id(id, title, slug, like_count, published_at, visibility, publication_status, status, category:categories(id, name))'
     )
     .eq('contest_id', contest.id)
     .order('submitted_at', { ascending: false })
 
+  const entries = (rawEntries || []).map((entry: any) => {
+    const authorObj = Array.isArray(entry.author) ? entry.author[0] : entry.author
+    const workObj = Array.isArray(entry.work) ? entry.work[0] : entry.work
+    const catObj = workObj?.category ? (Array.isArray(workObj.category) ? workObj.category[0] : workObj.category) : null
+    const categoryName = catObj?.name || (typeof workObj?.category === 'string' ? workObj.category : 'Fiction')
+    const normalizedEntry = {
+      ...entry,
+      author: authorObj
+        ? {
+            ...authorObj,
+            full_name: authorObj.display_name || authorObj.full_name || authorObj.username || 'Author',
+          }
+        : null,
+      work: workObj
+        ? {
+            ...workObj,
+            category: categoryName,
+          }
+        : null,
+    }
+    return {
+      ...normalizedEntry,
+      isActiveParticipant: isActiveContestParticipantEntry(normalizedEntry),
+    }
+  })
+
+  const activeEntriesCount = entries.filter((e: any) => e.isActiveParticipant).length
+  const totalEntriesCount = entries.length
+  const boostCount = Math.max(0, Number(contest.participant_boost_count) || 0)
+
   return {
     contest,
-    entries: entries || [],
+    entries,
+    activeEntriesCount,
+    totalEntriesCount,
+    boostCount,
+    totalContestants: activeEntriesCount + boostCount,
   }
 }
 
@@ -707,6 +884,8 @@ export async function executeSaveAdminContestConfig(
     }
     const { error } = await client.from('contests').update(updatePayload).eq('id', targetId)
     if (error) throw new Error(error.message)
+    clearContestCaches()
+    void import('./works.ts').then((m) => m.invalidateAllWorkCaches?.()).catch(() => {})
     return { success: true, contestId: targetId }
   }
 
@@ -728,6 +907,7 @@ export async function executeSaveAdminContestConfig(
   }).select().single()
 
   if (error) throw new Error(error.message)
+  clearContestCaches()
   return { success: true, contestId: data.id }
 }
 

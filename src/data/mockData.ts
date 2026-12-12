@@ -801,19 +801,28 @@ export const INITIAL_COMMENTS: CommentItem[] = [
 
 export interface WriterWorkSummary {
   id: string
+  slug?: string
   title: string
   cover: string
   status: 'Published' | 'Draft' | 'Archived'
+  visibility?: 'Public' | 'Unlisted' | 'Draft'
+  publicationStatus?: 'Published' | 'Draft' | 'Archived'
+  publishedAt?: string | null
   chaptersCount: number
   totalReads: string
   totalSaves: number
+  likeCount?: number
   lastUpdated: string
   category: string
+  categorySlug?: string
   genre?: string
+  genreSlug?: string
   tags?: string[]
   firstChapterId?: string
   activeChapterId?: string
   chapters?: Chapter[]
+  isContestLocked?: boolean
+  contestTitle?: string | null
 }
 
 export const USER_WRITER_WORKS: WriterWorkSummary[] = [

@@ -5,6 +5,7 @@ import { useUser, useClerk } from '@clerk/react'
 import { useApp } from '../context/AppContext'
 import EmptyState from '../components/EmptyState'
 import { TellnestLoader } from '../components/TellnestLoader'
+import { CompactContestBanner } from '../components/CompactContestBanner'
 import { CardAccordion, Button, Badge, AnimatedSearch, Modal, AnimatedTabs, type TabOption } from '../design-system'
 import {
   BookOpen,
@@ -25,6 +26,7 @@ import {
   Edit3,
   Search,
   X,
+  Trophy,
 } from 'lucide-react'
 import { getWorkSlug } from '../data/mockData'
 import { generateMeta } from '../lib/seo'
@@ -53,9 +55,7 @@ import { FormattedSynopsis } from '../components/FormattedSynopsis'
 import { WorkDetailsSkeleton } from '../components/WorkDetailsSkeleton'
 import { getCleanChapterSnippet } from '../lib/lore/loreParser'
 import { buildStoryAnalyticsParams, trackAnalyticsEvent } from '../lib/googleAnalytics'
-
-const clientStoryCache = new Map<string, { work: any; loreBible?: any; timestamp: number }>()
-const CLIENT_STORY_CACHE_TTL_MS = 120_000 // 2 minutes in-memory client cache
+import { getCachedClientStory, setCachedClientStory } from '../lib/storyClientCache'
 
 export const Route = createFileRoute('/works/$workId')({
   // In-Memory SWR (Desktop & Mobile): Keeps story details fresh in RAM for 60s; instant 0ms navigation
@@ -66,8 +66,8 @@ export const Route = createFileRoute('/works/$workId')({
   loader: async ({ params }) => {
     const cleanId = (params.workId || '').trim().toLowerCase()
     if (typeof window !== 'undefined') {
-      const cached = clientStoryCache.get(cleanId)
-      if (cached && Date.now() - cached.timestamp < CLIENT_STORY_CACHE_TTL_MS) {
+      const cached = getCachedClientStory(cleanId)
+      if (cached) {
         return { work: cached.work, loreBible: cached.loreBible || null }
       }
     }
@@ -77,10 +77,10 @@ export const Route = createFileRoute('/works/$workId')({
       const dbWork = await getPublicWorkServerFn({ data: params.workId })
       if (dbWork) {
         if (typeof window !== 'undefined') {
-          const cachePayload = { work: dbWork, loreBible: null, timestamp: Date.now() }
-          clientStoryCache.set(cleanId, cachePayload)
-          if (dbWork.id) clientStoryCache.set(dbWork.id.toLowerCase(), cachePayload)
-          if (dbWork.slug) clientStoryCache.set(dbWork.slug.toLowerCase(), cachePayload)
+          setCachedClientStory([cleanId, dbWork.id, dbWork.slug], {
+            work: dbWork,
+            loreBible: null,
+          })
         }
         return { work: dbWork, loreBible: null }
       }
@@ -449,10 +449,11 @@ function WorkDetailPage() {
   const authorAvatar = work?.author?.avatar || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=400&q=80'
   const followed = work ? (isAuthorFollowed(authorId) || isAuthorFollowed(authorHandle)) : false
   const isSelf = Boolean(
-    user && work?.author && (
+    (work?.id && isOwnWork(work.id)) ||
+    (user && work?.author && (
       work.author.id === user.id ||
       (user.username && work.author.handle && work.author.handle.toLowerCase() === user.username.toLowerCase())
-    )
+    ))
   )
 
   const showAuthorAvatar = isSelf || work?.author?.showAvatar !== false
@@ -991,6 +992,15 @@ function WorkDetailPage() {
                   ✦ New This Week
                 </span>
               )}
+              {isSelf && (work as any).contestEntry && (
+                <Link
+                  to="/writing-contests"
+                  className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-700 dark:text-amber-300 px-2.5 py-0.5 text-[10px] font-mono font-bold uppercase tracking-wide no-underline hover:bg-amber-500/25 transition"
+                >
+                  <Trophy className="h-3 w-3" />
+                  <span>Your Contest Entry</span>
+                </Link>
+              )}
             </div>
 
             <h1 className="font-serif text-3xl sm:text-4xl lg:text-5xl font-semibold text-[var(--ink-primary)] leading-tight">
@@ -1157,6 +1167,16 @@ function WorkDetailPage() {
               </motion.button>
             </div>
           </div>
+
+          {/* Author-Only Contest Participation Banner (Compact, strictly hidden from public readers/other authors) */}
+          {isSelf && (work as any).contestEntry && (
+            <CompactContestBanner
+              storyTitle={work.title}
+              workSlugOrId={getWorkSlug(work)}
+              manageWorkId={work.id}
+              likeCount={workHeartCount}
+            />
+          )}
 
           {/* Full Synopsis */}
           <div className="space-y-2">

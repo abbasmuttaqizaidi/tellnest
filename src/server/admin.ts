@@ -1,7 +1,7 @@
 import { createServerFn } from '@tanstack/react-start'
 import { createAdminClient } from '../lib/supabase/server.ts'
 import crypto from 'node:crypto'
-import { clearPublicWorkCache } from './works.ts'
+import { clearPublicWorkCache, invalidateAllWorkCaches } from './works.ts'
 import {
   linkAllOccurrences,
   unlinkAllOccurrences,
@@ -1326,6 +1326,11 @@ export const adminPostWorkServerFn = createServerFn({ method: 'POST' })
       }
     }
 
+    if (supabaseWorkId) {
+      invalidateAllWorkCaches(supabaseWorkId)
+      void import('./contests.ts').then((m) => m.clearContestCaches?.()).catch(() => {})
+    }
+
     return {
       success: true,
       message: `Work "${workData.title}" posted successfully under ${resolvedAuthorName} (@${resolvedAuthorHandle})`,
@@ -1496,8 +1501,9 @@ export const adminPostChapterServerFn = createServerFn({ method: 'POST' })
 
     const localChapterId = supabaseChapterId || `admin-ch-${Date.now()}-${assignedChapterNumber}`
 
-    // Invalidate public work server-side cache
-    clearPublicWorkCache(data.workId)
+    // Invalidate public work & platform discovery server-side caches
+    invalidateAllWorkCaches(data.workId)
+    void import('./contests.ts').then((m) => m.clearContestCaches?.()).catch(() => {})
 
     return {
       success: true,
@@ -1632,8 +1638,9 @@ export const adminUpdateChapterServerFn = createServerFn({ method: 'POST' })
       throw new Error(err?.message || 'Failed to update chapter')
     }
 
-    // Invalidate public work server-side cache
-    clearPublicWorkCache(data.workId)
+    // Invalidate public work & platform discovery server-side caches
+    invalidateAllWorkCaches(data.workId)
+    void import('./contests.ts').then((m) => m.clearContestCaches?.()).catch(() => {})
 
     return {
       success: true,
@@ -2294,11 +2301,12 @@ export async function executeAdminDeleteChapter(
     .update(workUpdatePayload)
     .eq('id', workUuid)
 
-  // Invalidate public work server-side cache
-  clearPublicWorkCache(workUuid)
+  // Invalidate public work & platform discovery server-side caches
+  invalidateAllWorkCaches(workUuid)
   if (currentWork?.slug) {
     clearPublicWorkCache(currentWork.slug)
   }
+  void import('./contests.ts').then((m) => m.clearContestCaches?.()).catch(() => {})
 
   return {
     success: true,
@@ -2954,6 +2962,10 @@ export const adminUpdateWorkServerFn = createServerFn({ method: 'POST' })
           .eq('id', dbWork.author_id)
       }
 
+      invalidateAllWorkCaches(dbWork.id)
+      if (finalSlug) clearPublicWorkCache(finalSlug)
+      void import('./contests.ts').then((m) => m.clearContestCaches?.()).catch(() => {})
+
       return {
         success: true,
         message: `Manuscript "${workData.title}" updated successfully`,
@@ -3021,6 +3033,9 @@ export async function executeAdminUpdateWorkCover(
     console.error('[executeAdminUpdateWorkCover] Error updating cover:', error?.message)
     throw new Error(`Failed to update manuscript cover: ${error?.message || 'Database error'}`)
   }
+
+  invalidateAllWorkCaches(updatedWork?.id || workUuid)
+  if (updatedWork?.slug) clearPublicWorkCache(updatedWork.slug)
 
   return {
     success: true,
@@ -3942,6 +3957,9 @@ export async function executeAdminReassignWork(
   } catch (cleanErr: any) {
     console.warn('[executeAdminReassignWork] Non-fatal cleanup warning:', cleanErr?.message)
   }
+
+  invalidateAllWorkCaches(dbWork.id)
+  void import('./contests.ts').then((m) => m.clearContestCaches?.()).catch(() => {})
 
   return {
     success: true,

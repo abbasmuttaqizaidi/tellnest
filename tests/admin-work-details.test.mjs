@@ -278,3 +278,37 @@ test('Admin server functions & UI wiring: full details, impressions adjust, and 
   assert.match(imprModalTsx, /adminUpdateWorkImpressionsServerFn/)
   assert.match(imprModalTsx, /getAdminWorkImpressionsServerFn/)
 })
+
+test('Work Status Sync & Caching: client cache helper and server cache invalidation wiring', async () => {
+  const {
+    getCachedClientStory,
+    setCachedClientStory,
+    clearClientStoryCache,
+  } = await import('../src/lib/storyClientCache.ts')
+
+  clearClientStoryCache()
+  setCachedClientStory(['work-1', 'test-book-nmnp9'], {
+    work: { id: 'work-1', slug: 'test-book-nmnp9', publicationStatus: 'published' },
+  })
+  assert.equal(getCachedClientStory('test-book-nmnp9')?.work?.publicationStatus, 'published')
+  assert.equal(getCachedClientStory('work-1')?.work?.slug, 'test-book-nmnp9')
+
+  clearClientStoryCache('work-1')
+  assert.equal(getCachedClientStory('test-book-nmnp9'), null)
+  assert.equal(getCachedClientStory('work-1'), null)
+
+  const worksTs = fs.readFileSync(path.join(REPO_ROOT, 'src/server/works.ts'), 'utf-8')
+  const writerTs = fs.readFileSync(path.join(REPO_ROOT, 'src/server/writer.ts'), 'utf-8')
+  const contestsTs = fs.readFileSync(path.join(REPO_ROOT, 'src/server/contests.ts'), 'utf-8')
+  const adminTs = fs.readFileSync(path.join(REPO_ROOT, 'src/server/admin.ts'), 'utf-8')
+
+  assert.match(worksTs, /export function invalidateAllWorkCaches/)
+  assert.match(worksTs, /trendingWorksCache\.clear\(\)/)
+  assert.match(worksTs, /bingeableWorksCache\.clear\(\)/)
+  assert.match(writerTs, /w\.publication_status === 'published' && \(w\.visibility === 'public' \|\| w\.visibility === 'unlisted'\)/)
+  assert.match(writerTs, /clearPlatformWorksCache\(\)/)
+  assert.match(contestsTs, /isActiveContestParticipantEntry/)
+  assert.match(contestsTs, /String\(work\.publication_status \|\| ''\)\.toLowerCase\(\) === 'published'/)
+  assert.match(contestsTs, /export function clearContestCaches/)
+  assert.match(adminTs, /invalidateAllWorkCaches/)
+})

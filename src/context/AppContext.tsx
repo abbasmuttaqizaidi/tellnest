@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef } from 'react'
+import { useRouterState } from '@tanstack/react-router'
 import {
   CATEGORIES,
   GENRES,
@@ -98,6 +99,8 @@ interface AppContextType {
   // Writer Dashboard
   writerWorks: WriterWorkSummary[]
   isWriterWorksLoading: boolean
+  hasLoadedWriterWorks: boolean
+  writerWorksError: string | null
   writerTotalReads: number
   writerTotalSaves: number
   writerDraftsCount: number
@@ -259,6 +262,11 @@ export function AppProvider({ children, initialAuthUser }: AppProviderProps) {
   }, [])
   const [writerWorks, setWriterWorks] = useState<WriterWorkSummary[]>([])
   const [isWriterWorksLoading, setIsWriterWorksLoading] = useState(false)
+  const [hasLoadedWriterWorks, setHasLoadedWriterWorks] = useState(false)
+  const [writerWorksError, setWriterWorksError] = useState<string | null>(null)
+  const writerWorksReqSeqRef = React.useRef(0)
+  const autoLoadedWriterUserRef = React.useRef<string | null>(null)
+  const currentPathname = useRouterState({ select: (s) => s.location.pathname })
   const [writerTotalReads, setWriterTotalReads] = useState(0)
   const [writerTotalSaves, setWriterTotalSaves] = useState(0)
   const [writerDraftsCount, setWriterDraftsCount] = useState(0)
@@ -464,43 +472,56 @@ export function AppProvider({ children, initialAuthUser }: AppProviderProps) {
     })
   }, [allWorks])
 
-  // Fetch writer works directly from Database for authenticated writer
+  // Fetch writer works directly from Database for authenticated writer (sequence-guarded, works across all routes)
   const reloadWriterWorksFromDb = React.useCallback(async () => {
     if (!isSignedIn || !user?.id) {
       setWriterWorks([])
+      setHasLoadedWriterWorks(false)
+      setWriterWorksError(null)
+      setIsWriterWorksLoading(false)
       return
     }
+    const seq = ++writerWorksReqSeqRef.current
     try {
       setIsWriterWorksLoading(true)
+      setWriterWorksError(null)
       const res = await getWriterWorksServerFn({ data: { clerkUserId: user.id } })
+      if (seq !== writerWorksReqSeqRef.current) return
       if (res && Array.isArray(res.works)) {
         setWriterWorks(res.works)
         setWriterTotalReads(res.totalReads || 0)
         setWriterTotalSaves(res.totalSaves || 0)
         setWriterDraftsCount(res.activeDraftsCount || 0)
+        setHasLoadedWriterWorks(true)
       }
-    } catch (err) {
+    } catch (err: any) {
+      if (seq !== writerWorksReqSeqRef.current) return
       console.warn('[AppContext] Failed to load writer manuscripts from DB:', err)
+      setWriterWorksError(err?.message || 'Could not load your manuscripts from database.')
     } finally {
-      setIsWriterWorksLoading(false)
+      if (seq === writerWorksReqSeqRef.current) {
+        setIsWriterWorksLoading(false)
+      }
     }
   }, [isSignedIn, user?.id])
 
   useEffect(() => {
     if (isUserLoaded && isSignedIn && user?.id) {
-      // Defer writer works fetch: Only auto-load when on studio or library routes
-      const shouldAutoLoad =
-        typeof window !== 'undefined' &&
-        (window.location.pathname.startsWith('/write') ||
-          window.location.pathname.startsWith('/library') ||
-          window.location.pathname.startsWith('/secret-adminpanel'))
-      if (shouldAutoLoad) {
-        reloadWriterWorksFromDb()
+      const path = currentPathname || (typeof window !== 'undefined' ? window.location.pathname : '')
+      const isAuthTransitionRoute =
+        path.startsWith('/onboarding') || path.startsWith('/sso-callback')
+      if (!isAuthTransitionRoute && autoLoadedWriterUserRef.current !== user.id) {
+        autoLoadedWriterUserRef.current = user.id
+        void reloadWriterWorksFromDb()
       }
     } else if (isUserLoaded && !isSignedIn) {
+      autoLoadedWriterUserRef.current = null
+      writerWorksReqSeqRef.current++
       setWriterWorks([])
+      setHasLoadedWriterWorks(false)
+      setWriterWorksError(null)
     }
-  }, [isUserLoaded, isSignedIn, user?.id, reloadWriterWorksFromDb])
+  }, [isUserLoaded, isSignedIn, user?.id, currentPathname, reloadWriterWorksFromDb])
 
   // Load user bookmarks and follows strictly from DB when authenticated
   useEffect(() => {
@@ -1993,6 +2014,8 @@ export function AppProvider({ children, initialAuthUser }: AppProviderProps) {
         isAuthorFollowed,
         writerWorks,
         isWriterWorksLoading,
+        hasLoadedWriterWorks,
+        writerWorksError,
         writerTotalReads,
         writerTotalSaves,
         writerDraftsCount,

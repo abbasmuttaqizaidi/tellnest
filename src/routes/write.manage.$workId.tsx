@@ -2,6 +2,7 @@ import { createFileRoute, Link, useNavigate, useRouter } from '@tanstack/react-r
 import { useState, useMemo, useEffect, useRef } from 'react'
 import { useUser } from '@clerk/react'
 import { useApp } from '../context/AppContext'
+import { clearClientStoryCache } from '../lib/storyClientCache'
 import EmptyState from '../components/EmptyState'
 import {
   FilterDisclosure,
@@ -18,7 +19,6 @@ import {
   Plus,
   ChevronDown,
   Eye,
-  BarChart3,
   BookOpen,
   Settings,
   MoreVertical,
@@ -45,6 +45,7 @@ import {
   Trophy,
   ArrowRight,
 } from 'lucide-react'
+import { CompactContestBanner } from '../components/CompactContestBanner'
 import { ProtectedRoute } from '../components/ProtectedRoute'
 import { generateMeta } from '../lib/seo'
 import { getWorkSlug } from '../data/mockData'
@@ -182,6 +183,7 @@ function WorkManagementPage() {
     addNewChapter,
     showToast,
     reloadWriterWorksFromDb,
+    reloadWorksFromDb,
     updateWork,
     updateChapterContent,
   } = useApp()
@@ -530,7 +532,7 @@ function WorkManagementPage() {
     }
   }, [addDropdownOpen])
 
-  // Manuscript More Options Dropdown State (3-dots: Edit Details, Visibility, Lore Bible, Analytics)
+  // Manuscript More Options Dropdown State (3-dots: Edit Details, Visibility, Lore Bible, Delete)
   const [moreMenuOpen, setMoreMenuOpen] = useState(false)
   const moreMenuRef = useRef<HTMLDivElement | null>(null)
 
@@ -672,7 +674,13 @@ function WorkManagementPage() {
           work.status = newStat
         }
 
-        await reloadWriterWorksFromDb?.()
+        clearClientStoryCache(work.id)
+        if (work.slug) clearClientStoryCache(work.slug)
+        await Promise.all([
+          reloadWriterWorksFromDb?.(),
+          reloadWorksFromDb?.({ force: true }),
+        ])
+        await router.invalidate()
 
         showToast(`Manuscript is now ${newPubStatus} (${newVis})!`)
         setPubModalOpen(false)
@@ -707,7 +715,13 @@ function WorkManagementPage() {
           work.publicationStatus = 'Published'
           work.visibility = 'Public'
         }
-        await reloadWriterWorksFromDb?.()
+        clearClientStoryCache(work.id)
+        if (work.slug) clearClientStoryCache(work.slug)
+        await Promise.all([
+          reloadWriterWorksFromDb?.(),
+          reloadWorksFromDb?.({ force: true }),
+        ])
+        await router.invalidate()
         showToast('Manuscript published! It is now live to readers.')
       }
     } catch (err: any) {
@@ -1189,18 +1203,6 @@ function WorkManagementPage() {
           <ArrowLeft className="h-3.5 w-3.5 transition-transform group-hover:-translate-x-0.5" />
           <span>Back to Writer Dashboard</span>
         </Link>
-
-        {/* Reading preview link if manuscript has published chapters */}
-        {publishedChaptersCount > 0 && (
-          <Link
-            to="/works/$workId"
-            params={{ workId: getWorkSlug(work) }}
-            className="inline-flex items-center gap-1 text-xs font-mono text-[var(--ink-muted)] hover:text-[var(--ink-primary)] transition-colors no-underline"
-          >
-            <span>View Reader Folio</span>
-            <ExternalLink className="h-3 w-3" />
-          </Link>
-        )}
       </div>
 
       {/* Manuscript Overview Hero Card */}
@@ -1292,7 +1294,7 @@ function WorkManagementPage() {
                 {isContestLocked && (
                   <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-700 dark:text-amber-300 px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider">
                     <Trophy className="h-3 w-3" />
-                    <span>Contest Locked</span>
+                    <span>Competing in Contest</span>
                   </span>
                 )}
               </div>
@@ -1534,17 +1536,6 @@ function WorkManagementPage() {
                     <span>Visibility Settings</span>
                   </button>
 
-                  {/* Analytics */}
-                  <Link
-                    to="/write/analytics/$workId"
-                    params={{ workId: work.id }}
-                    onClick={() => setMoreMenuOpen(false)}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] transition-colors text-left no-underline"
-                  >
-                    <BarChart3 className="h-4 w-4 text-black dark:text-white shrink-0" />
-                    <span>Analytics</span>
-                  </Link>
-
                   <div className="my-1 border-t border-[var(--border-subtle)]" />
 
                   {/* Delete Manuscript */}
@@ -1578,35 +1569,15 @@ function WorkManagementPage() {
         </div>
       </div>
 
-      {/* Contest Locked / Contest Eligibility Discovery Banner */}
+      {/* Official Contest Participant Spotlight / Eligibility Banner */}
       {isContestLocked ? (
-        <div className="my-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-3.5 sm:p-4 rounded-2xl border border-amber-500/30 bg-amber-500/10 text-xs">
-          <div className="flex items-center gap-3">
-            <div className="p-2 rounded-xl bg-amber-500/20 text-amber-700 dark:text-amber-300 shrink-0">
-              <Trophy className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <p className="font-semibold text-sm text-amber-950 dark:text-amber-100">
-                  Active Contest Participant — Story Permanently Locked
-                </p>
-                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-800 dark:text-amber-200 px-2 py-0.5 font-mono text-[9px] uppercase font-bold">
-                  <Lock className="w-2.5 h-2.5" /> Locked
-                </span>
-              </div>
-              <p className="text-[11px] text-amber-800/90 dark:text-amber-300/90 mt-0.5 leading-relaxed">
-                "{work.title}" has been entered into the {contestTitle}. Contest rules forbid deleting or modifying submitted stories to preserve reader likes and voting integrity.
-              </p>
-            </div>
-          </div>
-          <Link
-            to="/writing-contests"
-            className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold no-underline transition-colors shrink-0 shadow-xs"
-          >
-            <span>View Contest</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </Link>
-        </div>
+        <CompactContestBanner
+          storyTitle={work.title}
+          workSlugOrId={getWorkSlug(work)}
+          manageWorkId={work.id}
+          likeCount={Number((work as any).likeCount ?? (work as any).like_count ?? 0)}
+          className="my-4"
+        />
       ) : isEligibleForContestMonth ? (
         <div className="my-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-3.5 sm:p-4 rounded-2xl border border-amber-500/30 bg-amber-500/5 text-xs">
           <div className="flex items-center gap-2.5">
