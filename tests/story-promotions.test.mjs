@@ -481,6 +481,7 @@ test('Razorpay Wiring Invariants: Vite webhook route, test/live feed isolation, 
   assert.ok(modalSrc.includes('checkout_config_id: checkoutConfigId'), 'Razorpay Checkout must forward checkout_config_id when configured')
   assert.ok(modalSrc.includes("flows: ['qr', 'intent']") && modalSrc.includes("method: 'card'") && modalSrc.includes('show_default_blocks: false'), 'Razorpay Checkout fallback must restrict payment methods to Card and UPI QR/Intent')
   assert.ok(modalSrc.includes('Recommended') && modalSrc.includes('Coming Soon') && modalSrc.includes('1 Month'))
+  assert.ok(modalSrc.includes('Boost • ₹') && !modalSrc.includes('Request • ₹'), 'Primary promotion button must say Boost')
   assert.ok(checkoutSrc.includes('https://checkout.razorpay.com/v1/checkout.js'))
   assert.ok(adminSrc.includes('adminUndoLocalhostWorkPromotionServerFn') && adminWorksSrc.includes('Undo Test Boost'), 'Admin panel must expose Undo Test Boost controls')
 })

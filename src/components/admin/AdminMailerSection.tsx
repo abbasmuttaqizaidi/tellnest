@@ -55,52 +55,33 @@ export function AdminMailerSection() {
   } = useAdminPanel()
 
   return (
-    <section className="space-y-8">
-      {/* DELIVERABILITY TRUST & ANTI-SPAM STATUS HEADER */}
-      <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/20 p-5 sm:p-6 shadow-xs">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-mono font-semibold bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800">
-                <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                Zero-Spam Hardening Active
-              </span>
-              <span className="text-[11px] font-mono text-emerald-700 dark:text-emerald-400">
-                Domain: <strong className="font-semibold">hatchpen.com</strong> (Verified SPF, DKIM &amp; DMARC)
-              </span>
-            </div>
-            <h2 className="font-serif text-lg font-semibold text-[var(--ink-primary)]">
-              High-Deliverability Editorial Mailer
-            </h2>
-            <p className="text-xs text-[var(--ink-muted)] max-w-2xl leading-relaxed">
-              All outgoing emails are signed cryptographically with DKIM and verified with SPF on{' '}
-              <code className="font-mono text-emerald-700 dark:text-emerald-300">hatchpen.com</code>. Every dispatch auto-generates dual multipart MIME (HTML + Clean Plain-Text) and includes CAN-SPAM compliant footers so messages land directly in Primary Inboxes rather than Spam or Promotions.
-            </p>
-          </div>
+    <section className="space-y-4">
+      {/* COMPACT DELIVERABILITY & AUDIENCE BAR */}
+      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 shadow-2xs flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5 text-xs font-mono">
+          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
+            <ShieldCheck className="h-3.5 w-3.5" />
+            DKIM &amp; SPF Verified
+          </span>
+          <span className="text-[var(--ink-muted)]">
+            Sender domain locked to <strong className="text-[var(--ink-primary)]">hatchpen.com</strong>
+          </span>
+        </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 shrink-0">
-            <div className="rounded-lg bg-[var(--bg-surface)] border border-emerald-200 dark:border-emerald-900/40 p-2.5 text-center">
-              <div className="text-[10px] font-mono text-[var(--ink-muted)]">DKIM &amp; SPF</div>
-              <div className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">Aligned</div>
-            </div>
-            <div className="rounded-lg bg-[var(--bg-surface)] border border-emerald-200 dark:border-emerald-900/40 p-2.5 text-center">
-              <div className="text-[10px] font-mono text-[var(--ink-muted)]">MIME Mode</div>
-              <div className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">HTML + Text</div>
-            </div>
-            <div className="rounded-lg bg-[var(--bg-surface)] border border-emerald-200 dark:border-emerald-900/40 p-2.5 text-center">
-              <div className="text-[10px] font-mono text-[var(--ink-muted)]">CAN-SPAM</div>
-              <div className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">Compliant</div>
-            </div>
-            <div className="rounded-lg bg-[var(--bg-surface)] border border-emerald-200 dark:border-emerald-900/40 p-2.5 text-center">
-              <div className="text-[10px] font-mono text-[var(--ink-muted)]">Active Users</div>
-              <div className="text-xs font-semibold text-[var(--ink-primary)]">{realUsersWithEmail.length} reachable</div>
-            </div>
-          </div>
+        <div className="flex items-center gap-4 text-xs font-mono">
+          <span className="text-[var(--ink-muted)]">
+            Reachable:{' '}
+            <strong className="text-[var(--ink-primary)]">{realUsersWithEmail.length}</strong>
+          </span>
+          <span className="text-[var(--ink-muted)]">
+            Selected:{' '}
+            <strong className="text-[var(--ink-primary)]">{targetRecipientEmails.length}</strong>
+          </span>
         </div>
       </div>
 
       {/* MAIN 2-COLUMN MAILER INTERFACE */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* LEFT COLUMN: COMPOSER (lg:col-span-7) */}
         <div className="lg:col-span-7 space-y-6">
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-xs space-y-6">
@@ -552,7 +533,7 @@ export function AdminMailerSection() {
         </div>
 
         {/* RIGHT COLUMN: LIVE DESKTOP/MOBILE PREVIEW (lg:col-span-5) */}
-        <div className="lg:col-span-5 space-y-4 lg:sticky lg:top-6">
+        <div className="lg:col-span-5 space-y-4 lg:sticky lg:top-20">
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-xs space-y-4">
             <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
               <div className="flex items-center gap-2">

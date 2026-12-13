@@ -19,94 +19,69 @@ export function AdminInspectletSection() {
   } = useAdminPanel()
 
   return (
-    <section className="space-y-8">
-      {/* HEADER & GUARANTEE BANNER */}
-      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 sm:p-6 shadow-xs">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+    <section className="space-y-4">
+      {/* COMPACT INSPECTLET CONTROLS STRIP */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        {/* Tile 1: Environment + Toggle */}
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3.5 shadow-2xs flex items-center justify-between gap-3">
           <div className="space-y-1">
+            <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-[var(--ink-muted)]">
+              <Video className="h-3.5 w-3.5" />
+              <span>Session Replay</span>
+            </div>
             <div className="flex items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-mono font-semibold bg-indigo-100 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300 border border-indigo-300 dark:border-indigo-800">
-                <Video className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-                Inspectlet Session Controls
-              </span>
               {isLocalhostEnvironment() ? (
-                <span className="inline-flex items-center gap-1 text-[11px] font-mono text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 px-2 py-0.5 rounded border border-amber-300 dark:border-amber-800">
+                <span className="inline-flex items-center gap-1 text-[11px] font-mono text-amber-700 dark:text-amber-300">
                   <ShieldCheck className="h-3 w-3" />
-                  Localhost: Recording Blocked
+                  Localhost Blocked
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1 text-[11px] font-mono text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 rounded border border-emerald-300 dark:border-emerald-800">
-                  Production Mode
+                <span className="text-[11px] font-mono text-emerald-700 dark:text-emerald-300">
+                  Production Ready
                 </span>
               )}
             </div>
-            <h2 className="font-serif text-lg font-semibold text-[var(--ink-primary)]">
-              Session Replay &amp; Privacy Controls
-            </h2>
-            <p className="text-xs text-[var(--ink-muted)] max-w-2xl leading-relaxed">
-              Configure real-time Inspectlet session recording for production readers. Localhost development environments and Administrator accounts excluded below are strictly blocked from session recording—preventing test pollution and preserving reader privacy.
-            </p>
           </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => handleSaveInspectletConfig(undefined, !inspectletSettings?.enabled)}
-              disabled={isInspectletLoading}
-              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border text-xs font-mono font-medium transition-all cursor-pointer shadow-2xs ${
-                inspectletSettings?.enabled
-                  ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100'
-                  : 'border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-300 hover:bg-rose-100'
-              }`}
-            >
-              {inspectletSettings?.enabled ? (
-                <>
-                  <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                  <span>Recording: Enabled</span>
-                </>
-              ) : (
-                <>
-                  <X className="h-4 w-4 text-rose-600" />
-                  <span>Recording: Disabled</span>
-                </>
-              )}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* CONFIGURATION CARDS */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {/* Card 1: Localhost Guard */}
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-xs space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="font-mono text-xs uppercase tracking-wider text-[var(--ink-muted)] font-semibold">
-              Localhost Protection
-            </span>
-            <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span>
-          </div>
-          <p className="font-serif text-base font-semibold text-[var(--ink-primary)]">
-            Strict Zero-Recording Rule
-          </p>
-          <p className="text-xs text-[var(--ink-muted)] leading-relaxed">
-            Localhost, 127.0.0.1, and .local origins are blocked client-side before any network request or script tag is created.
-          </p>
+          <button
+            type="button"
+            onClick={() => handleSaveInspectletConfig(undefined, !inspectletSettings?.enabled)}
+            disabled={isInspectletLoading}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-mono font-semibold transition-colors cursor-pointer ${
+              inspectletSettings?.enabled
+                ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100'
+                : 'border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-300 hover:bg-rose-100'
+            }`}
+          >
+            {inspectletSettings?.enabled ? (
+              <>
+                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                <span>Enabled</span>
+              </>
+            ) : (
+              <>
+                <X className="h-3.5 w-3.5 text-rose-600" />
+                <span>Disabled</span>
+              </>
+            )}
+          </button>
         </div>
 
-        {/* Card 2: Inspectlet Website ID (WID) */}
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-xs space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="font-mono text-xs uppercase tracking-wider text-[var(--ink-muted)] font-semibold">
-              Inspectlet Website ID (WID)
-            </span>
+        {/* Tile 2: Website ID (WID) */}
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3.5 shadow-2xs space-y-2">
+          <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-[var(--ink-muted)]">
+            <span>Inspectlet WID</span>
+            <code className="text-[10px] text-[var(--ink-primary)] font-semibold">
+              {inspectletSettings?.wid || 'Unset'}
+            </code>
           </div>
           <div className="flex items-center gap-2">
             <input
               type="text"
               value={inspectletWidInput}
               onChange={(e) => setInspectletWidInput(e.target.value)}
-              placeholder="e.g. 123456789"
-              className="flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs font-mono text-[var(--ink-primary)] focus:outline-none focus:border-[var(--ink-primary)]"
+              placeholder="e.g. 881680291"
+              className="flex-1 min-w-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs font-mono text-[var(--ink-primary)] focus:outline-none focus:border-[var(--ink-primary)]"
             />
             <Button
               variant="primary"
@@ -117,46 +92,36 @@ export function AdminInspectletSection() {
               Save
             </Button>
           </div>
-          <p className="text-[11px] text-[var(--ink-muted)] font-mono">
-            Active WID:{' '}
-            {inspectletSettings?.wid ? (
-              <code className="font-semibold text-[var(--ink-primary)]">{inspectletSettings.wid}</code>
-            ) : (
-              '<Not Configured>'
-            )}
-          </p>
         </div>
 
-        {/* Card 3: Excluded Accounts Summary */}
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-xs space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="font-mono text-xs uppercase tracking-wider text-[var(--ink-muted)] font-semibold">
+        {/* Tile 3: Excluded Accounts Count */}
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3.5 shadow-2xs flex items-center justify-between">
+          <div>
+            <div className="text-[10px] font-mono uppercase tracking-wider text-[var(--ink-muted)]">
               Excluded Accounts
-            </span>
-            <span className="font-mono text-xs text-rose-600 dark:text-rose-400 font-bold">
-              {inspectletSettings?.exclusions?.length || 0} Blocked
-            </span>
+            </div>
+            <div className="mt-1 flex items-baseline gap-1.5">
+              <span className="text-xl font-mono font-bold text-[var(--ink-primary)]">
+                {inspectletSettings?.exclusions?.length || 0}
+              </span>
+              <span className="text-[11px] font-mono text-[var(--ink-muted)]">blocked</span>
+            </div>
           </div>
-          <p className="font-serif text-base font-semibold text-[var(--ink-primary)]">
-            Targeted Exclusion Policy
-          </p>
-          <p className="text-xs text-[var(--ink-muted)] leading-relaxed">
-            Excluded accounts are blocked dynamically across all their active browser sessions and devices.
-          </p>
+          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--ink-muted)]">
+            Cross-session
+          </span>
         </div>
       </div>
 
       {/* EXCLUSION MANAGEMENT PANEL */}
-      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 sm:p-6 shadow-xs space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[var(--border-subtle)]">
-          <div>
-            <h3 className="font-serif text-base font-semibold text-[var(--ink-primary)]">
-              Exclude Account From Recording
-            </h3>
-            <p className="text-xs text-[var(--ink-muted)] mt-0.5">
-              Enter a Clerk User ID, registered email address, or username to block session recording.
-            </p>
-          </div>
+      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-2xs space-y-5">
+        <div className="pb-3 border-b border-[var(--border-subtle)]">
+          <h3 className="font-serif text-base font-bold text-[var(--ink-primary)]">
+            Exclude Account From Recording
+          </h3>
+          <p className="text-xs text-[var(--ink-muted)] mt-0.5">
+            Enter a Clerk User ID, email address, or @username to block session recording.
+          </p>
         </div>
 
         {/* Manual Exclusion Form */}

@@ -36,46 +36,89 @@ export function AdminContestsSection() {
     handleSelectWinner,
   } = useAdminPanel()
 
-  return (
-    <section className="space-y-8">
-      {/* BANNER */}
-      <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/50 dark:bg-amber-950/20 p-5 sm:p-6 shadow-xs">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <Trophy className="h-5 w-5 text-amber-600 dark:text-amber-400" />
-              <h2 className="font-serif text-lg sm:text-xl font-bold text-[var(--ink-primary)]">
-                Monthly Indie Writer Contest Administration
-              </h2>
-              <span className="rounded-full bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-200 border border-amber-300 dark:border-amber-700 px-2.5 py-0.5 text-[10px] font-mono font-bold">
-                ₹{adminContestData?.contest?.prize_inr || 2000} Payout
-              </span>
-            </div>
-            <p className="text-xs text-[var(--ink-muted)] max-w-2xl leading-relaxed">
-              Configure monthly contest themes, category restrictions, inspect participating manuscripts, access verified author UPI IDs, and declare official winners based on maximum reader likes.
-            </p>
-          </div>
+  const activeParticipantsCount = Number(
+    adminContestData?.activeEntriesCount ??
+      (adminContestData?.entries || []).filter(
+        (e: any) =>
+          e.isActiveParticipant !== false &&
+          ['accepted', 'winner'].includes(String(e.status || '').toLowerCase()) &&
+          String(e.work?.publication_status || '').toLowerCase() === 'published' &&
+          String(e.work?.visibility || '').toLowerCase() === 'public'
+      ).length
+  )
+  const totalPublicCount = activeParticipantsCount + Math.max(0, Number(contestBoostInput) || 0)
 
-          <div className="flex items-center gap-3">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={loadAdminContest}
-              disabled={isLoadingContest}
-              className="font-mono text-xs flex items-center gap-1.5"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${isLoadingContest ? 'animate-spin' : ''}`} />
-              <span>Refresh Entries</span>
-            </Button>
+  return (
+    <section className="space-y-4">
+      {/* COMPACT CONTEST SUMMARY STRIP */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 items-stretch">
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 shadow-2xs">
+          <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-[var(--ink-muted)]">
+            <span>Prize Pool</span>
+            <Trophy className="h-3.5 w-3.5 text-amber-500" />
           </div>
+          <div className="mt-1 flex items-baseline gap-1.5">
+            <span className="text-xl font-mono font-bold text-[var(--ink-primary)]">
+              ₹{Number(adminContestData?.contest?.prize_inr || 2000).toLocaleString()}
+            </span>
+            <span className="text-[11px] font-mono text-[var(--ink-muted)]">payout</span>
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 shadow-2xs">
+          <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-[var(--ink-muted)]">
+            <span>Verified Entries</span>
+            <Users className="h-3.5 w-3.5 text-[var(--ink-faint)]" />
+          </div>
+          <div className="mt-1 flex items-baseline gap-1.5">
+            <span className="text-xl font-mono font-bold text-[var(--ink-primary)]">
+              {activeParticipantsCount}
+            </span>
+            <span className="text-[11px] font-mono text-[var(--ink-muted)]">
+              {totalPublicCount} public
+            </span>
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 shadow-2xs">
+          <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-[var(--ink-muted)]">
+            <span>Window Status</span>
+            <Sparkles className="h-3.5 w-3.5 text-[var(--ink-faint)]" />
+          </div>
+          <div className="mt-1 flex items-baseline gap-2">
+            <span className="text-sm font-mono font-bold uppercase text-[var(--ink-primary)]">
+              {adminContestData?.contest?.status || contestStatusInput}
+            </span>
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 shadow-2xs flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-[10px] font-mono uppercase tracking-wider text-[var(--ink-muted)]">
+              Sync Contest
+            </div>
+            <div className="text-[11px] font-mono text-[var(--ink-muted)] truncate mt-0.5">
+              {adminContestData?.contest?.genre || 'All Genres'}
+            </div>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={loadAdminContest}
+            disabled={isLoadingContest}
+            className="font-mono text-xs shrink-0"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 mr-1.5 ${isLoadingContest ? 'animate-spin' : ''}`} />
+            Refresh
+          </Button>
         </div>
       </div>
 
-      {/* TWO COLUMN GRID: CONTEST CONFIGURATION & CONTEST METRICS */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      {/* CONFIGURATION + PARTICIPANTS GRID */}
+      <div className="grid grid-cols-1 xl:grid-cols-[360px_minmax(0,1fr)] gap-5 items-start">
         {/* CONFIGURATION FORM */}
-        <div className="lg:col-span-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 sm:p-6 space-y-4">
-          <div className="flex items-center gap-2 text-[var(--ink-primary)] font-serif text-base font-bold">
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-2xs space-y-4">
+          <div className="flex items-center gap-2 text-[var(--ink-primary)] font-serif text-base font-bold pb-2 border-b border-[var(--border-subtle)]">
             <Sparkles className="h-4 w-4 text-[var(--accent)]" />
             <h3>Contest Settings</h3>
           </div>

@@ -62,13 +62,11 @@ import {
   Trash2,
   Users,
   BookOpen,
-  Clock,
   Search,
   RefreshCw,
   AlertTriangle,
   Copy,
   Check,
-  Database,
   KeyRound,
   LogOut,
   Lock,
@@ -2412,8 +2410,50 @@ function SecretAdminPanelPage() {
   }
 
   // AUTHENTICATED: SECRET ADMIN DASHBOARD
+  const sectionMeta: Record<AdminSectionKey, { title: string; subtitle: string; group: 'Content & Users' | 'Growth & Outreach' | 'Trust & Access' }> = {
+    works: {
+      title: 'Works Directory',
+      subtitle: 'Manage published and draft manuscripts, curation pins, metrics, and active promotions.',
+      group: 'Content & Users',
+    },
+    users: {
+      title: 'Users & Accounts',
+      subtitle: 'Inspect registered writers and readers, activity windows, and account access.',
+      group: 'Content & Users',
+    },
+    contests: {
+      title: 'Monthly Contests',
+      subtitle: 'Configure contest dates, rules, verified entries, and winner payouts.',
+      group: 'Growth & Outreach',
+    },
+    mailer: {
+      title: 'Direct Mailer',
+      subtitle: 'Send editorial announcements or 1-on-1 emails from @hatchpen.com.',
+      group: 'Growth & Outreach',
+    },
+    indexing: {
+      title: 'SEO & IndexNow',
+      subtitle: 'Ping Bing, Yandex, Seznam, and WebSub feeds for newly published pages.',
+      group: 'Growth & Outreach',
+    },
+    inspectlet: {
+      title: 'Inspectlet Controls',
+      subtitle: 'Manage session replay recording and excluded tester or admin accounts.',
+      group: 'Trust & Access',
+    },
+    'company-requests': {
+      title: 'Article Studios',
+      subtitle: 'Review and approve Article Studio sign-up access requests from users.',
+      group: 'Trust & Access',
+    },
+  }
+
+  const activeSectionMeta = sectionMeta[activeAdminSection]
+  const pendingCompanyCount = companyRequests.filter((r) => r.status === 'pending').length
+
   const sideMenuItems: Array<{
     section: AdminSectionKey
+    group: 'Content & Users' | 'Growth & Outreach' | 'Trust & Access'
     to:
       | '/secret-adminpanel/works'
       | '/secret-adminpanel/users'
@@ -2425,9 +2465,11 @@ function SecretAdminPanelPage() {
     label: string
     icon: typeof BookOpen
     badge?: string | number | null
+    badgeTone?: 'default' | 'amber'
   }> = [
     {
       section: 'works',
+      group: 'Content & Users',
       to: '/secret-adminpanel/works',
       label: 'Works Directory',
       icon: BookOpen,
@@ -2435,88 +2477,97 @@ function SecretAdminPanelPage() {
     },
     {
       section: 'users',
+      group: 'Content & Users',
       to: '/secret-adminpanel/users',
       label: 'Users & Accounts',
       icon: Users,
       badge: unifiedUsers.length,
     },
     {
-      section: 'mailer',
-      to: '/secret-adminpanel/mailer',
-      label: 'Direct Mailer',
-      icon: Mail,
-      badge: 'Anti-Spam',
-    },
-    {
-      section: 'inspectlet',
-      to: '/secret-adminpanel/inspectlet',
-      label: 'Inspectlet Controls',
-      icon: Video,
-      badge:
-        inspectletSettings?.exclusions && inspectletSettings.exclusions.length > 0
-          ? `${inspectletSettings.exclusions.length} Excl.`
-          : null,
-    },
-    {
-      section: 'indexing',
-      to: '/secret-adminpanel/indexing',
-      label: 'SEO & IndexNow',
-      icon: Radio,
-      badge: 'Live',
-    },
-    {
       section: 'contests',
+      group: 'Growth & Outreach',
       to: '/secret-adminpanel/contests',
       label: 'Monthly Contests',
       icon: Trophy,
-      badge: adminContestData?.contest
-        ? `${adminContestData.activeEntriesCount ?? 0} Active`
-        : '₹2,000',
+      badge: adminContestData?.activeEntriesCount ?? null,
+    },
+    {
+      section: 'mailer',
+      group: 'Growth & Outreach',
+      to: '/secret-adminpanel/mailer',
+      label: 'Direct Mailer',
+      icon: Mail,
+      badge: null,
+    },
+    {
+      section: 'indexing',
+      group: 'Growth & Outreach',
+      to: '/secret-adminpanel/indexing',
+      label: 'SEO & IndexNow',
+      icon: Radio,
+      badge: indexNowStatus?.totalIndexedUrlsInSitemap || null,
+    },
+    {
+      section: 'inspectlet',
+      group: 'Trust & Access',
+      to: '/secret-adminpanel/inspectlet',
+      label: 'Inspectlet Controls',
+      icon: Video,
+      badge: inspectletSettings?.exclusions?.length || null,
     },
     {
       section: 'company-requests',
+      group: 'Trust & Access',
       to: '/secret-adminpanel/company-requests',
       label: 'Article Studios',
       icon: Building2,
-      badge:
-        companyRequests.filter((r) => r.status === 'pending').length > 0
-          ? `${companyRequests.filter((r) => r.status === 'pending').length} Pending`
-          : null,
+      badge: pendingCompanyCount > 0 ? pendingCompanyCount : null,
+      badgeTone: pendingCompanyCount > 0 ? 'amber' : 'default',
     },
   ]
 
+  const sidebarGroups: Array<'Content & Users' | 'Growth & Outreach' | 'Trust & Access'> = [
+    'Content & Users',
+    'Growth & Outreach',
+    'Trust & Access',
+  ]
+
   return (
-    <div className="min-h-screen py-8 px-4 sm:px-6 lg:px-8 max-w-[1440px] mx-auto space-y-6">
-      
-      {/* ADMIN HERO HEADER */}
-      <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 sm:p-8 shadow-xs">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-rose-500/10 text-rose-600 dark:text-rose-400 font-mono text-xs font-semibold uppercase tracking-wider border border-rose-500/20">
-                <ShieldAlert className="h-3.5 w-3.5" />
-                Root Authority
+    <div className="min-h-screen py-5 sm:py-6 px-4 sm:px-6 lg:px-8 max-w-[1440px] mx-auto space-y-5">
+      {/* COMPACT ROUTE-AWARE ADMIN COMMAND BAR */}
+      <header className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-4 sm:px-6 sm:py-5 shadow-2xs">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-rose-500/10 text-rose-600 dark:text-rose-400 font-semibold uppercase tracking-wider border border-rose-500/20">
+                <ShieldAlert className="h-3 w-3" />
+                Admin
               </span>
-              <span className="text-[var(--ink-faint)] font-mono text-xs">•</span>
-              <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-mono text-xs font-medium">
-                <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                Authenticated Session
+              <span className="text-[var(--ink-faint)]">/</span>
+              <span className="text-[var(--ink-muted)] truncate">{activeSectionMeta.group}</span>
+              <span className="text-[var(--ink-faint)]">•</span>
+              <span className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 font-medium">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                Synced
               </span>
-              <span className="text-[var(--ink-faint)] font-mono text-xs">•</span>
-              <span className="font-mono text-xs text-[var(--ink-muted)]">{currentPathname}</span>
             </div>
-            
-            <h1 className="font-serif text-3xl sm:text-4xl font-semibold tracking-tight text-[var(--ink-primary)]">
-              Folio Registry & Identity Control
-            </h1>
-            
-            <p className="text-xs sm:text-sm text-[var(--ink-muted)] max-w-2xl leading-relaxed">
-              Administrative view of all registered accounts, manuscript archives, active reading progress, and reader interests across Clerk authentication and Supabase PostgreSQL.
+
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <h1 className="font-serif text-xl sm:text-2xl font-bold tracking-tight text-[var(--ink-primary)]">
+                {activeSectionMeta.title}
+              </h1>
+              <span className="font-mono text-[11px] text-[var(--ink-faint)] hidden sm:inline">
+                {currentPathname}
+              </span>
+            </div>
+
+            <p className="text-xs text-[var(--ink-muted)] max-w-2xl">
+              {activeSectionMeta.subtitle}
             </p>
           </div>
 
-          {/* Quick Admin Actions (Post Work, Add Part, Refresh & Logout) */}
-          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+          {/* Wrapped Quick Admin Actions (never overflows mobile) */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <Button
               variant="primary"
               size="sm"
@@ -2524,7 +2575,7 @@ function SecretAdminPanelPage() {
               onClick={() => openPostWorkModal()}
               title="Post a new manuscript as admin"
             >
-              Post Manuscript
+              Post Work
             </Button>
 
             <Button
@@ -2532,7 +2583,6 @@ function SecretAdminPanelPage() {
               size="sm"
               leftIcon={<FileText className="h-3.5 w-3.5" />}
               onClick={() => {
-                // Find first available work or prompt
                 const firstUserWithWork = unifiedUsers.find(u => u.works.length > 0)
                 const firstWork = firstUserWithWork?.works[0]
                 if (firstWork && firstUserWithWork) {
@@ -2555,9 +2605,10 @@ function SecretAdminPanelPage() {
             </Button>
 
             <button
+              type="button"
               onClick={() => adminToken && fetchDashboard(adminToken, true)}
               disabled={refreshing}
-              className="inline-flex items-center gap-2 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs font-mono font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] transition-all cursor-pointer shadow-2xs disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs font-mono font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)] transition-colors cursor-pointer disabled:opacity-50"
               title="Re-query Clerk & Supabase"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
@@ -2565,8 +2616,9 @@ function SecretAdminPanelPage() {
             </button>
 
             <button
+              type="button"
               onClick={handleLogout}
-              className="inline-flex items-center gap-1.5 rounded border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/30 px-3.5 py-2 text-xs font-mono font-semibold text-rose-700 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/50 transition-all cursor-pointer shadow-2xs"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/30 px-3 py-1.5 text-xs font-mono font-semibold text-rose-700 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/50 transition-colors cursor-pointer"
               title="Sign Out of Admin Panel"
             >
               <LogOut className="h-3.5 w-3.5" />
@@ -2574,96 +2626,62 @@ function SecretAdminPanelPage() {
             </button>
           </div>
         </div>
-
-        {/* METRIC STRIP */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-8 pt-6 border-t border-[var(--border-subtle)]">
-          <div className="p-4 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-subtle)] space-y-1">
-            <div className="flex items-center gap-1.5 text-xs font-mono text-[var(--ink-muted)]">
-              <Users className="h-3.5 w-3.5" />
-              <span>Registered Users</span>
-            </div>
-            <p className="font-serif text-2xl font-bold text-[var(--ink-primary)]">
-              {unifiedUsers.length}
-            </p>
-          </div>
-
-          <div className="p-4 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-subtle)] space-y-1">
-            <div className="flex items-center gap-1.5 text-xs font-mono text-[var(--ink-muted)]">
-              <BookOpen className="h-3.5 w-3.5" />
-              <span>Authored Works</span>
-            </div>
-            <p className="font-serif text-2xl font-bold text-[var(--ink-primary)]">
-              {unifiedUsers.reduce((acc, u) => acc + u.works.length, 0)}
-            </p>
-          </div>
-
-          <div className="p-4 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-subtle)] space-y-1">
-            <div className="flex items-center gap-1.5 text-xs font-mono text-[var(--ink-muted)]">
-              <Clock className="h-3.5 w-3.5" />
-              <span>Active Reading Sessions</span>
-            </div>
-            <p className="font-serif text-2xl font-bold text-[var(--ink-primary)]">
-              {unifiedUsers.reduce((acc, u) => acc + u.readingProgress.length, 0)}
-            </p>
-          </div>
-
-          <div className="p-4 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-subtle)] space-y-1">
-            <div className="flex items-center gap-1.5 text-xs font-mono text-[var(--ink-muted)]">
-              <Database className="h-3.5 w-3.5" />
-              <span>Dual Storage Status</span>
-            </div>
-            <p className="font-serif text-2xl font-bold text-emerald-600 dark:text-emerald-400">
-              Synced
-            </p>
-          </div>
-        </div>
-      </section>
+      </header>
 
       {/* ROUTE-DRIVEN ADMIN WORKSPACE (LEFT SIDE MENU + ACTIVE ROUTE CONTENT) */}
-      <div className="grid grid-cols-1 lg:grid-cols-[248px_minmax(0,1fr)] gap-6 items-start">
-        <aside className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5 shadow-xs lg:sticky lg:top-6">
-          <p className="hidden lg:block px-2.5 pt-1 pb-2 text-[10px] font-mono font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-            Admin Routes
-          </p>
+      <div className="grid grid-cols-1 lg:grid-cols-[240px_minmax(0,1fr)] gap-5 items-start">
+        <aside className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5 shadow-2xs lg:sticky lg:top-20">
           <nav
             aria-label="Admin panel navigation"
-            className="flex lg:flex-col gap-1 overflow-x-auto lg:overflow-x-visible pb-1 lg:pb-0"
+            className="flex lg:flex-col gap-1 overflow-x-auto lg:overflow-x-visible pb-1 lg:pb-0 lg:space-y-3"
           >
-            {sideMenuItems.map((item) => {
-              const Icon = item.icon
-              const isActive = activeAdminSection === item.section
+            {sidebarGroups.map((groupName) => {
+              const items = sideMenuItems.filter((i) => i.group === groupName)
               return (
-                <Link
-                  key={item.section}
-                  to={item.to}
-                  className={`flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-xs font-mono transition-all whitespace-nowrap shrink-0 no-underline ${
-                    isActive
-                      ? 'bg-[var(--ink-primary)] text-[var(--accent-contrast)] font-semibold shadow-2xs'
-                      : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]'
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-2 min-w-0">
-                    <Icon className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate">{item.label}</span>
-                  </span>
-                  {item.badge !== undefined && item.badge !== null && (
-                    <span
-                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono shrink-0 ${
-                        isActive
-                          ? 'bg-[var(--accent-contrast)]/15 text-[var(--accent-contrast)]'
-                          : 'bg-[var(--bg-subtle)] text-[var(--ink-muted)]'
-                      }`}
-                    >
-                      {item.badge}
-                    </span>
-                  )}
-                </Link>
+                <div key={groupName} className="flex lg:flex-col gap-1 shrink-0">
+                  <p className="hidden lg:block px-2.5 pt-1 pb-0.5 text-[10px] font-mono font-semibold uppercase tracking-wider text-[var(--ink-faint)]">
+                    {groupName}
+                  </p>
+                  {items.map((item) => {
+                    const Icon = item.icon
+                    const isActive = activeAdminSection === item.section
+                    return (
+                      <Link
+                        key={item.section}
+                        to={item.to}
+                        className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-mono transition-colors whitespace-nowrap shrink-0 no-underline ${
+                          isActive
+                            ? 'bg-[var(--ink-primary)] text-[var(--accent-contrast)] font-semibold shadow-2xs'
+                            : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-2 min-w-0">
+                          <Icon className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">{item.label}</span>
+                        </span>
+                        {item.badge !== undefined && item.badge !== null && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-semibold shrink-0 ${
+                              isActive
+                                ? 'bg-[var(--accent-contrast)]/15 text-[var(--accent-contrast)]'
+                                : item.badgeTone === 'amber'
+                                  ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                  : 'bg-[var(--bg-subtle)] text-[var(--ink-muted)]'
+                            }`}
+                          >
+                            {item.badge}
+                          </span>
+                        )}
+                      </Link>
+                    )
+                  })}
+                </div>
               )
             })}
           </nav>
         </aside>
 
-        <div className="min-w-0 space-y-6">
+        <div className="min-w-0 space-y-5">
           <AdminPanelProvider value={adminPanelContextValue}>
             <Outlet />
           </AdminPanelProvider>

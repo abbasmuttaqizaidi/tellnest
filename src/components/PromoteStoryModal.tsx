@@ -453,7 +453,7 @@ export function PromoteStoryModal({
                       <span>Processing...</span>
                     </>
                   ) : (
-                    <span>Request • ₹{estimate.totalBudgetInr.toLocaleString()}</span>
+                    <span>Boost • ₹{estimate.totalBudgetInr.toLocaleString()}</span>
                   )}
                 </button>
               </div>

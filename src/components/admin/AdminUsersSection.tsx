@@ -17,6 +17,7 @@ import {
   UserCheck,
   Edit,
   Plus,
+  X,
 } from 'lucide-react'
 import { Badge, Button } from '../../design-system'
 import { UnisexAvatar } from '../UnisexAvatar'
@@ -59,211 +60,176 @@ export function AdminUsersSection() {
     openPostChapterModal,
   } = useAdminPanel()
 
+  const onlineCount = unifiedUsers.filter((u: any) => u.activeStatus === 'online').length
+  const todayCount = unifiedUsers.filter(
+    (u: any) => u.activeStatus === 'online' || u.activeStatus === 'today'
+  ).length
+  const weekCount = unifiedUsers.filter(
+    (u: any) =>
+      u.activeStatus === 'online' ||
+      u.activeStatus === 'today' ||
+      u.activeStatus === 'this_week'
+  ).length
+  const authorsCount = unifiedUsers.filter((u: any) => u.works.length > 0).length
+
   return (
-    <div className="space-y-6">
-      {/* ACTIVE USERS TRACKING STATS BANNER (ADMIN STRICT) */}
-      <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-2xs flex items-center justify-between">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="relative flex h-2.5 w-2.5">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
-              </span>
-              <span className="font-mono text-xs uppercase tracking-wider text-[var(--ink-muted)]">
-                Live Online Now
-              </span>
-            </div>
-            <p className="font-serif text-2xl font-bold text-[var(--ink-primary)]">
-              {unifiedUsers.filter((u: any) => u.activeStatus === 'online').length}
-            </p>
-            <p className="text-[11px] text-[var(--ink-muted)]">
-              Active within the last 5 minutes
-            </p>
+    <div className="space-y-4">
+      {/* COMPACT KPI STRIP (CLICKABLE TO FILTER) */}
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <button
+          type="button"
+          onClick={() => setActiveFilter('all')}
+          className={`text-left rounded-xl border px-4 py-3 shadow-2xs transition-colors cursor-pointer ${
+            activeFilter === 'all'
+              ? 'border-[var(--ink-primary)] bg-[var(--bg-surface)]'
+              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]'
+          }`}
+        >
+          <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-[var(--ink-muted)]">
+            <span>Total Accounts</span>
+            <Users className="h-3.5 w-3.5 text-[var(--ink-faint)]" />
           </div>
-          <button
-            type="button"
-            onClick={() => setActiveFilter('online')}
-            className="text-xs font-mono font-medium text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
-          >
-            Filter &rarr;
-          </button>
-        </div>
+          <div className="mt-1 flex items-baseline gap-2">
+            <span className="text-xl font-mono font-bold text-[var(--ink-primary)]">
+              {unifiedUsers.length}
+            </span>
+            <span className="text-[11px] font-mono text-[var(--ink-muted)]">
+              {authorsCount} authors
+            </span>
+          </div>
+        </button>
 
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-2xs flex items-center justify-between">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="h-2.5 w-2.5 rounded-full bg-amber-500"></span>
-              <span className="font-mono text-xs uppercase tracking-wider text-[var(--ink-muted)]">
-                Daily Active (24h)
-              </span>
-            </div>
-            <p className="font-serif text-2xl font-bold text-[var(--ink-primary)]">
-              {unifiedUsers.filter((u: any) => u.activeStatus === 'online' || u.activeStatus === 'today').length}
-            </p>
-            <p className="text-[11px] text-[var(--ink-muted)]">
-              Active in past 24 hours
-            </p>
+        <button
+          type="button"
+          onClick={() => setActiveFilter('online')}
+          className={`text-left rounded-xl border px-4 py-3 shadow-2xs transition-colors cursor-pointer ${
+            activeFilter === 'online'
+              ? 'border-emerald-500 bg-emerald-500/5'
+              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]'
+          }`}
+        >
+          <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-[var(--ink-muted)]">
+            <span>Live Online</span>
+            <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
           </div>
-          <button
-            type="button"
-            onClick={() => setActiveFilter('today')}
-            className="text-xs font-mono font-medium text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
-          >
-            Filter &rarr;
-          </button>
-        </div>
+          <div className="mt-1 flex items-baseline gap-2">
+            <span className="text-xl font-mono font-bold text-[var(--ink-primary)]">
+              {onlineCount}
+            </span>
+            <span className="text-[11px] font-mono text-[var(--ink-muted)]">last 5m</span>
+          </div>
+        </button>
 
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-2xs flex items-center justify-between">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="h-2.5 w-2.5 rounded-full bg-sky-500"></span>
-              <span className="font-mono text-xs uppercase tracking-wider text-[var(--ink-muted)]">
-                Weekly Active (7d)
-              </span>
-            </div>
-            <p className="font-serif text-2xl font-bold text-[var(--ink-primary)]">
-              {unifiedUsers.filter((u: any) => u.activeStatus === 'online' || u.activeStatus === 'today' || u.activeStatus === 'this_week').length}
-            </p>
-            <p className="text-[11px] text-[var(--ink-muted)]">
-              Active in past 7 days
-            </p>
+        <button
+          type="button"
+          onClick={() => setActiveFilter('today')}
+          className={`text-left rounded-xl border px-4 py-3 shadow-2xs transition-colors cursor-pointer ${
+            activeFilter === 'today'
+              ? 'border-amber-500 bg-amber-500/5'
+              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]'
+          }`}
+        >
+          <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-[var(--ink-muted)]">
+            <span>Active Today</span>
+            <span className="h-2 w-2 rounded-full bg-amber-500" />
           </div>
-          <button
-            type="button"
-            onClick={() => setActiveFilter('this_week')}
-            className="text-xs font-mono font-medium text-sky-600 dark:text-sky-400 hover:underline cursor-pointer"
-          >
-            Filter &rarr;
-          </button>
-        </div>
+          <div className="mt-1 flex items-baseline gap-2">
+            <span className="text-xl font-mono font-bold text-[var(--ink-primary)]">
+              {todayCount}
+            </span>
+            <span className="text-[11px] font-mono text-[var(--ink-muted)]">24 hours</span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveFilter('this_week')}
+          className={`text-left rounded-xl border px-4 py-3 shadow-2xs transition-colors cursor-pointer ${
+            activeFilter === 'this_week'
+              ? 'border-sky-500 bg-sky-500/5'
+              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]'
+          }`}
+        >
+          <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-[var(--ink-muted)]">
+            <span>Weekly Active</span>
+            <span className="h-2 w-2 rounded-full bg-sky-500" />
+          </div>
+          <div className="mt-1 flex items-baseline gap-2">
+            <span className="text-xl font-mono font-bold text-[var(--ink-primary)]">
+              {weekCount}
+            </span>
+            <span className="text-[11px] font-mono text-[var(--ink-muted)]">7 days</span>
+          </div>
+        </button>
       </section>
 
-      {/* FILTER & SEARCH CONTROLS */}
-      <section className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4">
-        <div className="relative flex-1 max-w-md">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--ink-muted)]" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by name, email, handle or Clerk ID..."
-            className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] pl-10 pr-4 py-2 text-xs text-[var(--ink-primary)] placeholder-[var(--ink-muted)] focus:outline-none focus:border-[var(--ink-primary)] transition-colors shadow-2xs"
-          />
-        </div>
+      {/* UNIFIED SEARCH & FILTER TOOLBAR */}
+      <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 shadow-2xs space-y-3">
+        <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+          <div className="relative flex-1">
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--ink-muted)]" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search by name, email, @handle, or Clerk ID..."
+              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] pl-10 pr-9 py-2 text-xs text-[var(--ink-primary)] placeholder-[var(--ink-muted)] focus:outline-none focus:border-[var(--ink-primary)] transition-colors"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded hover:bg-[var(--bg-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] cursor-pointer"
+                title="Clear search"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
 
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
-          <button
-            onClick={() => setActiveFilter('all')}
-            className={`px-3 py-1.5 rounded-full text-xs font-mono transition-all cursor-pointer ${
-              activeFilter === 'all'
-                ? 'bg-[var(--ink-primary)] text-[var(--accent-contrast)] font-semibold shadow-xs'
-                : 'bg-[var(--bg-surface)] text-[var(--ink-muted)] border border-[var(--border-subtle)] hover:text-[var(--ink-primary)]'
-            }`}
-          >
-            All ({unifiedUsers.length})
-          </button>
-          <button
-            onClick={() => setActiveFilter('online')}
-            className={`px-3 py-1.5 rounded-full text-xs font-mono transition-all cursor-pointer flex items-center gap-1.5 ${
-              activeFilter === 'online'
-                ? 'bg-emerald-600 text-white font-semibold shadow-xs'
-                : 'bg-[var(--bg-surface)] text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/40'
-            }`}
-          >
-            <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse"></span>
-            Online ({unifiedUsers.filter((u: any) => u.activeStatus === 'online').length})
-          </button>
-          <button
-            onClick={() => setActiveFilter('today')}
-            className={`px-3 py-1.5 rounded-full text-xs font-mono transition-all cursor-pointer ${
-              activeFilter === 'today'
-                ? 'bg-amber-600 text-white font-semibold shadow-xs'
-                : 'bg-[var(--bg-surface)] text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800 hover:bg-amber-50 dark:hover:bg-amber-950/40'
-            }`}
-          >
-            Active Today ({unifiedUsers.filter((u: any) => u.activeStatus === 'online' || u.activeStatus === 'today').length})
-          </button>
-          <button
-            onClick={() => setActiveFilter('this_week')}
-            className={`px-3 py-1.5 rounded-full text-xs font-mono transition-all cursor-pointer ${
-              activeFilter === 'this_week'
-                ? 'bg-sky-600 text-white font-semibold shadow-xs'
-                : 'bg-[var(--bg-surface)] text-sky-700 dark:text-sky-400 border border-sky-200 dark:border-sky-800 hover:bg-sky-50 dark:hover:bg-sky-950/40'
-            }`}
-          >
-            Active This Week ({unifiedUsers.filter((u: any) => u.activeStatus === 'online' || u.activeStatus === 'today' || u.activeStatus === 'this_week').length})
-          </button>
-          <button
-            onClick={() => setActiveFilter('real')}
-            className={`px-3 py-1.5 rounded-full text-xs font-mono transition-all cursor-pointer ${
-              activeFilter === 'real'
-                ? 'bg-[var(--ink-primary)] text-[var(--accent-contrast)] font-semibold shadow-xs'
-                : 'bg-[var(--bg-surface)] text-[var(--ink-muted)] border border-[var(--border-subtle)] hover:text-[var(--ink-primary)]'
-            }`}
-          >
-            Real ({unifiedUsers.filter((u: any) => !u.isMock).length})
-          </button>
-          <button
-            onClick={() => setActiveFilter('mock')}
-            className={`px-3 py-1.5 rounded-full text-xs font-mono transition-all cursor-pointer ${
-              activeFilter === 'mock'
-                ? 'bg-[var(--ink-primary)] text-[var(--accent-contrast)] font-semibold shadow-xs'
-                : 'bg-[var(--bg-surface)] text-[var(--ink-muted)] border border-[var(--border-subtle)] hover:text-[var(--ink-primary)]'
-            }`}
-          >
-            Mock ({unifiedUsers.filter((u: any) => u.isMock).length})
-          </button>
-          <button
-            onClick={() => setActiveFilter('authors')}
-            className={`px-3 py-1.5 rounded-full text-xs font-mono transition-all cursor-pointer ${
-              activeFilter === 'authors'
-                ? 'bg-[var(--ink-primary)] text-[var(--accent-contrast)] font-semibold shadow-xs'
-                : 'bg-[var(--bg-surface)] text-[var(--ink-muted)] border border-[var(--border-subtle)] hover:text-[var(--ink-primary)]'
-            }`}
-          >
-            Authors ({unifiedUsers.filter((u: any) => u.works.length > 0).length})
-          </button>
-          <button
-            onClick={() => setActiveFilter('readers')}
-            className={`px-3 py-1.5 rounded-full text-xs font-mono transition-all cursor-pointer ${
-              activeFilter === 'readers'
-                ? 'bg-[var(--ink-primary)] text-[var(--accent-contrast)] font-semibold shadow-xs'
-                : 'bg-[var(--bg-surface)] text-[var(--ink-muted)] border border-[var(--border-subtle)] hover:text-[var(--ink-primary)]'
-            }`}
-          >
-            Readers ({unifiedUsers.filter((u: any) => u.readingProgress.length > 0).length})
-          </button>
-          <button
-            onClick={() => setActiveFilter('saved')}
-            className={`px-3 py-1.5 rounded-full text-xs font-mono transition-all cursor-pointer ${
-              activeFilter === 'saved'
-                ? 'bg-[var(--ink-primary)] text-[var(--accent-contrast)] font-semibold shadow-xs'
-                : 'bg-[var(--bg-surface)] text-[var(--ink-muted)] border border-[var(--border-subtle)] hover:text-[var(--ink-primary)]'
-            }`}
-          >
-            Holders ({unifiedUsers.filter((u: any) => u.savedWorks.length > 0).length})
-          </button>
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 lg:pb-0 shrink-0">
+            {[
+              { id: 'all', label: 'All', count: unifiedUsers.length },
+              { id: 'real', label: 'Real', count: unifiedUsers.filter((u: any) => !u.isMock).length },
+              { id: 'mock', label: 'Mock', count: unifiedUsers.filter((u: any) => u.isMock).length },
+              { id: 'authors', label: 'Authors', count: authorsCount },
+              { id: 'readers', label: 'Readers', count: unifiedUsers.filter((u: any) => u.readingProgress.length > 0).length },
+              { id: 'saved', label: 'Saved', count: unifiedUsers.filter((u: any) => u.savedWorks.length > 0).length },
+            ].map((pill) => (
+              <button
+                key={pill.id}
+                type="button"
+                onClick={() => setActiveFilter(pill.id)}
+                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-mono transition-colors whitespace-nowrap cursor-pointer ${
+                  activeFilter === pill.id
+                    ? 'bg-[var(--ink-primary)] text-[var(--accent-contrast)] font-semibold'
+                    : 'bg-[var(--bg-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                }`}
+              >
+                {pill.label} ({pill.count})
+              </button>
+            ))}
+          </div>
         </div>
       </section>
 
       {/* USER LIST CARDS */}
-      <section className="space-y-6">
+      <section className="space-y-4">
         {loading ? (
-          <div className="py-24 text-center space-y-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-            <RefreshCw className="h-8 w-8 mx-auto text-[var(--ink-muted)] animate-spin" />
-            <p className="font-serif text-lg text-[var(--ink-primary)]">
-              Querying Clerk &amp; Supabase Database Registries...
+          <div className="py-20 text-center space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+            <RefreshCw className="h-6 w-6 mx-auto text-[var(--ink-muted)] animate-spin" />
+            <p className="text-xs font-mono text-[var(--ink-muted)]">
+              Loading Clerk &amp; Supabase user registry...
             </p>
           </div>
         ) : filteredUsers.length === 0 ? (
-          <div className="py-20 text-center space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-            <Users className="h-10 w-10 mx-auto text-[var(--ink-faint)]" />
-            <h3 className="font-serif text-lg font-semibold text-[var(--ink-primary)]">
+          <div className="py-16 text-center space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+            <Users className="h-8 w-8 mx-auto text-[var(--ink-faint)]" />
+            <h3 className="font-serif text-base font-semibold text-[var(--ink-primary)]">
               No matching accounts found
             </h3>
             <p className="text-xs text-[var(--ink-muted)]">
-              Try adjusting your query or filter parameters.
+              Try adjusting your search or filter.
             </p>
           </div>
         ) : (
@@ -281,62 +247,45 @@ export function AdminUsersSection() {
             return (
               <div
                 key={user.clerkId}
-                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-xs space-y-6 transition-all hover:border-[var(--border-strong)]"
+                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 sm:p-5 shadow-2xs space-y-4 transition-colors hover:border-[var(--border-strong)]"
               >
                 {/* USER IDENTITY ROW */}
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 pb-6 border-b border-[var(--border-subtle)]">
-                  <div className="flex items-start sm:items-center gap-4">
+                <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 pb-4 border-b border-[var(--border-subtle)]">
+                  <div className="flex items-start gap-3.5 min-w-0">
                     <UnisexAvatar
                       src={user.avatarUrl}
                       name={user.displayName}
-                      size="xl"
+                      size="lg"
                       showStatus={true}
                       statusColor={statusColor}
                     />
 
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="font-serif text-lg font-semibold text-[var(--ink-primary)]">
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <h3 className="font-serif text-base font-bold text-[var(--ink-primary)]">
                           {user.displayName}
                         </h3>
                         <span className="font-mono text-xs text-[var(--ink-muted)]">
                           @{user.username}
                         </span>
-                        <Badge variant="subtle" size="sm" className="font-mono text-[10px]">
-                          {user.status}
-                        </Badge>
                         {user.activeStatus === 'online' ? (
-                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-mono font-medium bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                            Online Now
-                          </span>
-                        ) : user.activeStatus === 'today' ? (
-                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-mono text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800">
-                            <span className="h-1.5 w-1.5 rounded-full bg-amber-500"></span>
-                            Active Today ({formatRelativeTimestamp(user.lastSeenAt)})
-                          </span>
-                        ) : user.activeStatus === 'this_week' ? (
-                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-mono text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-800">
-                            <span className="h-1.5 w-1.5 rounded-full bg-sky-500"></span>
-                            Active This Week ({formatRelativeTimestamp(user.lastSeenAt)})
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-medium bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                            Online
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono text-[var(--ink-muted)] bg-[var(--bg-subtle)] border border-[var(--border-subtle)]">
-                            Last seen {formatRelativeTimestamp(user.lastSeenAt)}
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono text-[var(--ink-muted)] bg-[var(--bg-subtle)]">
+                            {formatRelativeTimestamp(user.lastSeenAt)}
                           </span>
                         )}
-                        {user.isMock ? (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
-                            Mock Persona
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-mono text-[var(--ink-muted)] bg-[var(--bg-subtle)] border border-[var(--border-subtle)]">
-                            Real User
+                        {user.isMock && (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-purple-500/10 text-purple-700 dark:text-purple-300 border border-purple-500/20">
+                            Mock
                           </span>
                         )}
                         {user.clerkId === currentClerkUser?.id && (
                           <Badge variant="default" size="sm" className="font-mono text-[10px]">
-                            You (Current Session)
+                            You
                           </Badge>
                         )}
                         {inspectletSettings?.exclusions?.some(
@@ -345,22 +294,21 @@ export function AdminUsersSection() {
                             (user.email && e.identifier.toLowerCase() === user.email.toLowerCase()) ||
                             (user.username && e.identifier.toLowerCase() === user.username.toLowerCase())
                         ) && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-medium bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-medium bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/20">
                             <VideoOff className="h-3 w-3" />
-                            Recording Excluded
+                            Excluded
                           </span>
                         )}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--ink-muted)]">
-                        <span className="font-mono">{user.email}</span>
-                        <span>•</span>
-                        <div className="inline-flex items-center gap-1 font-mono text-[11px] bg-[var(--bg-subtle)] px-2 py-0.5 rounded border border-[var(--border-subtle)]">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-[var(--ink-muted)]">
+                        {user.email && <span className="truncate">{user.email}</span>}
+                        <span className="inline-flex items-center gap-1 bg-[var(--bg-subtle)] px-1.5 py-0.5 rounded border border-[var(--border-subtle)]">
                           <span>{user.clerkId}</span>
                           <button
                             type="button"
                             onClick={() => handleCopyId(user.clerkId)}
-                            className="hover:text-[var(--ink-primary)] cursor-pointer ml-1"
+                            className="hover:text-[var(--ink-primary)] cursor-pointer"
                             title="Copy Clerk ID"
                           >
                             {copiedId === user.clerkId ? (
@@ -369,25 +317,14 @@ export function AdminUsersSection() {
                               <Copy className="h-3 w-3" />
                             )}
                           </button>
-                        </div>
-                        <span>•</span>
-                        <span className="text-[11px] font-mono">
-                          Joined {new Date(user.createdAt).toLocaleDateString()}
                         </span>
-                        {user.lastSeenAt && (
-                          <>
-                            <span>•</span>
-                            <span className="text-[11px] font-mono text-[var(--ink-muted)]">
-                              Activity: {formatRelativeTimestamp(user.lastSeenAt)}
-                            </span>
-                          </>
-                        )}
+                        <span>Joined {new Date(user.createdAt).toLocaleDateString()}</span>
                       </div>
                     </div>
                   </div>
 
-                  {/* Right: Actions */}
-                  <div className="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0">
+                  {/* Right: Compact Grouped Actions */}
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                     <Button
                       variant="outline"
                       size="sm"
@@ -401,16 +338,16 @@ export function AdminUsersSection() {
                       title={user.email ? `Send direct email to ${user.email}` : 'No email address registered'}
                       disabled={!user.email || user.isMock}
                     >
-                      Email User
+                      Email
                     </Button>
                     <Button
                       variant="outline"
                       size="sm"
                       leftIcon={<Sliders className="h-3.5 w-3.5" />}
                       onClick={() => openCustomizeUserModal(user)}
-                      title={`Customize profile and hide/show options for ${user.displayName}`}
+                      title={`Customize profile for ${user.displayName}`}
                     >
-                      Customize Profile
+                      Customize
                     </Button>
                     <Button
                       variant="outline"
@@ -419,7 +356,7 @@ export function AdminUsersSection() {
                       onClick={() => openPostWorkModal(user)}
                       title={`Post manuscript under ${user.displayName}`}
                     >
-                      Post Work as User
+                      Post Work
                     </Button>
                     {(() => {
                       const isExcluded = Boolean(
@@ -466,17 +403,17 @@ export function AdminUsersSection() {
                         setPurgeConfirmText('')
                         setPurgeResult(null)
                       }}
-                      className="inline-flex items-center gap-2 rounded-lg border border-rose-300 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/20 px-4 py-2 text-xs font-semibold text-rose-700 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/40 hover:border-rose-400 transition-all cursor-pointer shadow-2xs"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/20 px-3 py-1.5 text-xs font-mono font-semibold text-rose-700 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/40 transition-colors cursor-pointer"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
-                      <span>Purge User Data</span>
+                      <span>Purge</span>
                     </button>
                   </div>
                 </div>
 
                 {/* USER DETAILS TABS */}
                 <div className="space-y-4">
-                  <div className="flex items-center gap-2 border-b border-[var(--border-subtle)]">
+                  <div className="flex items-center gap-4 border-b border-[var(--border-subtle)] overflow-x-auto">
                     <button
                       onClick={() =>
                         setActiveTabByUser((prev: any) => ({ ...prev, [user.clerkId]: 'works' }))
@@ -519,196 +456,196 @@ export function AdminUsersSection() {
                   {currentTab === 'works' && (
                     <div>
                       {user.works.length > 0 ? (
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                           {user.works.map((work: any) => (
                             <div
                               key={work.id}
-                              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3.5 space-y-2"
+                              className="min-w-0 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 p-4 flex flex-col justify-between gap-3"
                             >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="font-mono text-[10px] text-[var(--ink-faint)] uppercase">
-                                  {work.categoryName || 'Manuscript'}
-                                </span>
-                                <div className="flex items-center gap-1">
-                                  {work.publicationStatus && (
-                                    <span
-                                      className={`px-1.5 py-0.5 rounded border font-mono text-[9px] uppercase font-semibold ${
-                                        String(work.publicationStatus).toLowerCase() === 'published'
-                                          ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
-                                          : 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/20'
-                                      }`}
-                                    >
-                                      {work.publicationStatus}
-                                    </span>
-                                  )}
-                                  {work.visibility && (
-                                    <span className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-mono text-[9px] uppercase text-[var(--ink-muted)]">
-                                      {work.visibility}
-                                    </span>
-                                  )}
-                                  <Badge variant="outline" size="sm" className="font-mono text-[9px]">
-                                    {work.status}
-                                  </Badge>
+                              <div className="space-y-2 min-w-0">
+                                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                  <span className="font-mono text-[10px] text-[var(--ink-faint)] uppercase truncate">
+                                    {work.categoryName || 'Manuscript'}
+                                  </span>
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    {work.publicationStatus && (
+                                      <span
+                                        className={`px-1.5 py-0.5 rounded border font-mono text-[9px] uppercase font-semibold ${
+                                          String(work.publicationStatus).toLowerCase() === 'published'
+                                            ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
+                                            : 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/20'
+                                        }`}
+                                      >
+                                        {work.publicationStatus}
+                                      </span>
+                                    )}
+                                    {work.visibility && (
+                                      <span className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-mono text-[9px] uppercase text-[var(--ink-muted)]">
+                                        {work.visibility}
+                                      </span>
+                                    )}
+                                    <Badge variant="outline" size="sm" className="font-mono text-[9px]">
+                                      {work.status}
+                                    </Badge>
+                                  </div>
                                 </div>
-                              </div>
 
-                              <h4 className="font-serif text-sm font-semibold text-[var(--ink-primary)] line-clamp-1">
-                                {work.title}
-                              </h4>
+                                <h4 className="font-serif text-sm font-bold text-[var(--ink-primary)] line-clamp-1 break-words">
+                                  {work.title}
+                                </h4>
 
-                              <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)]">
-                                <div className="flex items-center gap-2.5 text-[11px] font-mono text-[var(--ink-muted)]">
+                                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] font-mono text-[var(--ink-muted)]">
                                   <span>{work.chapterCount} Parts</span>
                                   <span>•</span>
                                   <span>{Number(work.wordCount ?? work.word_count ?? 0).toLocaleString()} w</span>
                                   <span>•</span>
-                                  <span className="inline-flex items-center gap-0.5" title={`${formatHeartCount(work.likeCount, false)} Hearts`}>
-                                    <Heart className="h-2.5 w-2.5 fill-current text-[var(--ink-primary)]" />
+                                  <span className="inline-flex items-center gap-1" title={`${formatHeartCount(work.likeCount, false)} Hearts`}>
+                                    <Heart className="h-3 w-3 fill-current text-[var(--ink-primary)]" />
                                     <span>{formatHeartCount(work.likeCount, true)}</span>
                                   </span>
                                 </div>
-                                <div className="flex items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const matched = allWorks.find((w: any) => w.id === work.id) || {
-                                        ...work,
-                                        likeCount: work.likeCount || 0,
-                                        chapters: [],
-                                      }
-                                      setSelectedWorkForHearts(matched)
-                                    }}
-                                    className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[10px] font-mono font-medium text-[var(--ink-primary)] hover:border-[var(--ink-primary)] cursor-pointer"
-                                    title={`Adjust hearts for "${work.title}"`}
-                                  >
-                                    <Heart className="h-2.5 w-2.5 fill-current text-[var(--ink-primary)]" />
-                                    <span>Hearts</span>
-                                  </button>
+                              </div>
 
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const matchedMock = allWorks.find(
-                                        (m: any) =>
-                                          m.id === work.id ||
-                                          m.title?.toLowerCase().trim() === work.title?.toLowerCase().trim()
+                              <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-[var(--border-subtle)]">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const matched = allWorks.find((w: any) => w.id === work.id) || {
+                                      ...work,
+                                      likeCount: work.likeCount || 0,
+                                      chapters: [],
+                                    }
+                                    setSelectedWorkForHearts(matched)
+                                  }}
+                                  className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-[11px] font-mono font-medium text-[var(--ink-primary)] hover:border-[var(--ink-primary)] whitespace-nowrap cursor-pointer"
+                                  title={`Adjust hearts for "${work.title}"`}
+                                >
+                                  <Heart className="h-3 w-3 fill-current text-[var(--ink-primary)]" />
+                                  <span>Hearts</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const matchedMock = allWorks.find(
+                                      (m: any) =>
+                                        m.id === work.id ||
+                                        m.title?.toLowerCase().trim() === work.title?.toLowerCase().trim()
+                                    )
+                                    const effectiveSaves = Math.max(
+                                      0,
+                                      Number(
+                                        work.saveCount ??
+                                          work.totalSaves ??
+                                          work.save_count ??
+                                          matchedMock?.totalSaves ??
+                                          matchedMock?.saveCount ??
+                                          0
                                       )
-                                      const effectiveSaves = Math.max(
-                                        0,
-                                        Number(
-                                          work.saveCount ??
-                                            work.totalSaves ??
-                                            work.save_count ??
-                                            matchedMock?.totalSaves ??
-                                            matchedMock?.saveCount ??
-                                            0
-                                        )
+                                    )
+                                    setSelectedWorkForSaves({
+                                      ...work,
+                                      ...(matchedMock || {}),
+                                      id: work.id,
+                                      title: work.title,
+                                      saveCount: effectiveSaves,
+                                      totalSaves: effectiveSaves,
+                                    })
+                                  }}
+                                  className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-[11px] font-mono font-medium text-[var(--ink-primary)] hover:border-[var(--ink-primary)] whitespace-nowrap cursor-pointer"
+                                  title={`Adjust library saves for "${work.title}"`}
+                                >
+                                  <Bookmark className="h-3 w-3 fill-current text-[var(--ink-primary)]" />
+                                  <span>
+                                    Saves (
+                                    {Math.max(
+                                      0,
+                                      Number(
+                                        work.saveCount ??
+                                          work.totalSaves ??
+                                          work.save_count ??
+                                          0
                                       )
-                                      setSelectedWorkForSaves({
-                                        ...work,
-                                        ...(matchedMock || {}),
-                                        id: work.id,
-                                        title: work.title,
-                                        saveCount: effectiveSaves,
-                                        totalSaves: effectiveSaves,
-                                      })
-                                    }}
-                                    className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[10px] font-mono font-medium text-[var(--ink-primary)] hover:border-[var(--ink-primary)] cursor-pointer"
-                                    title={`Adjust library saves for "${work.title}"`}
-                                  >
-                                    <Bookmark className="h-2.5 w-2.5 fill-current text-[var(--ink-primary)]" />
-                                    <span>
-                                      Saves (
-                                      {Math.max(
-                                        0,
-                                        Number(
-                                          work.saveCount ??
-                                            work.totalSaves ??
-                                            work.save_count ??
-                                            0
-                                        )
-                                      ).toLocaleString()}
-                                      )
-                                    </span>
-                                  </button>
+                                    ).toLocaleString()}
+                                    )
+                                  </span>
+                                </button>
 
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      openChangeCoverModal({
-                                        id: work.id,
-                                        title: work.title,
-                                        cover: work.coverImage || work.cover || null,
-                                        author: {
-                                          id: user.id,
-                                          name: user.displayName,
-                                          handle: user.username,
-                                          isMock: Boolean(user.isMock),
-                                        },
-                                        postedAt: work.publishedAt || new Date().toISOString(),
-                                        viewCount: work.views || 0,
-                                        likeCount: work.likeCount || 0,
-                                        status: work.status || 'Ongoing',
-                                      })
-                                    }}
-                                    className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[10px] font-mono font-medium text-[var(--ink-primary)] hover:border-[var(--ink-primary)] cursor-pointer"
-                                    title={`Change cover image for "${work.title}"`}
-                                  >
-                                    <Camera className="h-2.5 w-2.5 text-[var(--ink-muted)]" />
-                                    <span>Cover</span>
-                                  </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    openChangeCoverModal({
+                                      id: work.id,
+                                      title: work.title,
+                                      cover: work.coverImage || work.cover || null,
+                                      author: {
+                                        id: user.id,
+                                        name: user.displayName,
+                                        handle: user.username,
+                                        isMock: Boolean(user.isMock),
+                                      },
+                                      postedAt: work.publishedAt || new Date().toISOString(),
+                                      viewCount: work.views || 0,
+                                      likeCount: work.likeCount || 0,
+                                      status: work.status || 'Ongoing',
+                                    })
+                                  }}
+                                  className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-[11px] font-mono font-medium text-[var(--ink-primary)] hover:border-[var(--ink-primary)] whitespace-nowrap cursor-pointer"
+                                  title={`Change cover image for "${work.title}"`}
+                                >
+                                  <Camera className="h-3 w-3 text-[var(--ink-muted)]" />
+                                  <span>Cover</span>
+                                </button>
 
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const matched = adminWorks.find((w: any) => w.id === work.id) || {
-                                        id: work.id,
-                                        title: work.title,
-                                        cover: work.coverImage || work.cover || null,
-                                        author: {
-                                          id: user.profileId || user.id,
-                                          name: user.displayName,
-                                          handle: user.username,
-                                          avatar: user.avatarUrl || null,
-                                          isMock: Boolean(user.isMock),
-                                        },
-                                        postedAt: work.publishedAt || new Date().toISOString(),
-                                        viewCount: work.views || 0,
-                                        likeCount: work.likeCount || 0,
-                                        saveCount: work.saveCount || 0,
-                                        status: work.status || 'Ongoing',
-                                        trendingMarkedByAdmin: false,
-                                      }
-                                      openReassignModal(matched as AdminWorkRow)
-                                    }}
-                                    className="inline-flex items-center gap-1 rounded border border-purple-500/30 bg-purple-500/10 px-2 py-1 text-[10px] font-mono font-medium text-purple-400 hover:bg-purple-500/20 hover:border-purple-500/50 cursor-pointer"
-                                    title={`Reassign "${work.title}" to another author`}
-                                  >
-                                    <UserCheck className="h-2.5 w-2.5" />
-                                    <span>Reassign</span>
-                                  </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const matched = adminWorks.find((w: any) => w.id === work.id) || {
+                                      id: work.id,
+                                      title: work.title,
+                                      cover: work.coverImage || work.cover || null,
+                                      author: {
+                                        id: user.profileId || user.id,
+                                        name: user.displayName,
+                                        handle: user.username,
+                                        avatar: user.avatarUrl || null,
+                                        isMock: Boolean(user.isMock),
+                                      },
+                                      postedAt: work.publishedAt || new Date().toISOString(),
+                                      viewCount: work.views || 0,
+                                      likeCount: work.likeCount || 0,
+                                      saveCount: work.saveCount || 0,
+                                      status: work.status || 'Ongoing',
+                                      trendingMarkedByAdmin: false,
+                                    }
+                                    openReassignModal(matched as AdminWorkRow)
+                                  }}
+                                  className="inline-flex h-7 items-center gap-1 rounded-md border border-purple-500/30 bg-purple-500/10 px-2 text-[11px] font-mono font-medium text-purple-600 dark:text-purple-300 hover:bg-purple-500/20 hover:border-purple-500/50 whitespace-nowrap cursor-pointer"
+                                  title={`Reassign "${work.title}" to another author`}
+                                >
+                                  <UserCheck className="h-3 w-3" />
+                                  <span>Reassign</span>
+                                </button>
 
-                                  <Link
-                                    to="/admin-work-editor/$workId"
-                                    params={{ workId: work.id }}
-                                    className="inline-flex items-center gap-1 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 py-1 text-[10px] font-mono font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] no-underline cursor-pointer"
-                                    title={`Edit "${work.title}" metadata, acts, and chapters`}
-                                  >
-                                    <Edit className="h-3 w-3" />
-                                    <span>Edit</span>
-                                  </Link>
+                                <Link
+                                  to="/admin-work-editor/$workId"
+                                  params={{ workId: work.id }}
+                                  className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 text-[11px] font-mono font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-canvas)] no-underline whitespace-nowrap cursor-pointer"
+                                  title={`Edit "${work.title}" metadata, acts, and chapters`}
+                                >
+                                  <Edit className="h-3 w-3" />
+                                  <span>Edit</span>
+                                </Link>
 
-                                  <Button
-                                    variant="outline"
-                                    size="sm"
-                                    leftIcon={<Plus className="h-3 w-3" />}
-                                    onClick={() => openPostChapterModal(work, user.displayName)}
-                                    className="h-7 px-2 text-[10px]"
-                                    title={`Add a new Part / Chapter to "${work.title}"`}
-                                  >
-                                    Add Part
-                                  </Button>
-                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => openPostChapterModal(work, user.displayName)}
+                                  className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 text-[11px] font-mono font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-canvas)] whitespace-nowrap cursor-pointer"
+                                  title={`Add a new Part / Chapter to "${work.title}"`}
+                                >
+                                  <Plus className="h-3 w-3" />
+                                  <span>Add Part</span>
+                                </button>
                               </div>
                             </div>
                           ))}
@@ -729,14 +666,14 @@ export function AdminUsersSection() {
                           {user.readingProgress.map((item: any) => (
                             <div
                               key={item.workId}
-                              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4 space-y-3"
+                              className="min-w-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4 space-y-3"
                             >
-                              <div className="flex items-center justify-between gap-2">
-                                <div className="space-y-0.5">
+                              <div className="flex items-center justify-between gap-2 min-w-0">
+                                <div className="space-y-0.5 min-w-0">
                                   <h4 className="font-serif text-sm font-semibold text-[var(--ink-primary)] truncate">
                                     {item.workTitle}
                                   </h4>
-                                  <p className="font-mono text-[11px] text-[var(--ink-muted)]">
+                                  <p className="font-mono text-[11px] text-[var(--ink-muted)] truncate">
                                     Chapter {item.chapterNumber}: {item.chapterTitle}
                                   </p>
                                 </div>
