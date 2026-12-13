@@ -255,6 +255,7 @@ test('Migration 20261213000040: counter updates do NOT overwrite last_edited_at,
 test('Admin server functions & UI wiring: full details, impressions adjust, and publish/edit columns', async () => {
   const adminTs = fs.readFileSync(path.join(REPO_ROOT, 'src/server/admin.ts'), 'utf-8')
   const adminPanelTsx = fs.readFileSync(path.join(REPO_ROOT, 'src/routes/secret-adminpanel.tsx'), 'utf-8')
+  const adminWorksSectionTsx = fs.readFileSync(path.join(REPO_ROOT, 'src/components/admin/AdminWorksSection.tsx'), 'utf-8')
   const editorTsx = fs.readFileSync(path.join(REPO_ROOT, 'src/routes/admin-work-editor.$workId.tsx'), 'utf-8')
   const modalTsx = fs.readFileSync(path.join(REPO_ROOT, 'src/components/AdminWorkDetailsModal.tsx'), 'utf-8')
   const imprModalTsx = fs.readFileSync(path.join(REPO_ROOT, 'src/components/ImpressionsAdjustmentModal.tsx'), 'utf-8')
@@ -263,7 +264,7 @@ test('Admin server functions & UI wiring: full details, impressions adjust, and 
   assert.match(adminTs, /export const getAdminWorkImpressionsServerFn/)
   assert.match(adminTs, /export const adminUpdateWorkImpressionsServerFn/)
 
-  assert.match(adminPanelTsx, /Published \/ Last Edit/)
+  assert.match(adminWorksSectionTsx, /Published \/ Last Edit/)
   assert.match(adminPanelTsx, /AdminWorkDetailsModal/)
   assert.match(adminPanelTsx, /ImpressionsAdjustmentModal/)
 

@@ -34,6 +34,14 @@ import { Route as BrowseCollectionRouteImport } from './routes/browse.$collectio
 import { Route as CategorySlugRouteImport } from './routes/category.$slug'
 import { Route as CompareWattpadAlternativeRouteImport } from './routes/compare.wattpad-alternative'
 import { Route as GenreSlugRouteImport } from './routes/genre.$slug'
+import { Route as SecretAdminpanelIndexRouteImport } from './routes/secret-adminpanel.index'
+import { Route as SecretAdminpanelCompanyRequestsRouteImport } from './routes/secret-adminpanel.company-requests'
+import { Route as SecretAdminpanelContestsRouteImport } from './routes/secret-adminpanel.contests'
+import { Route as SecretAdminpanelIndexingRouteImport } from './routes/secret-adminpanel.indexing'
+import { Route as SecretAdminpanelInspectletRouteImport } from './routes/secret-adminpanel.inspectlet'
+import { Route as SecretAdminpanelMailerRouteImport } from './routes/secret-adminpanel.mailer'
+import { Route as SecretAdminpanelUsersRouteImport } from './routes/secret-adminpanel.users'
+import { Route as SecretAdminpanelWorksRouteImport } from './routes/secret-adminpanel.works'
 import { Route as TagSlugRouteImport } from './routes/tag.$slug'
 import { Route as WorksWorkIdRouteImport } from './routes/works.$workId'
 import { Route as WriteIndexRouteImport } from './routes/write.index'
@@ -173,6 +181,50 @@ const GenreSlugRoute = GenreSlugRouteImport.update({
   path: '/genre/$slug',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SecretAdminpanelIndexRoute = SecretAdminpanelIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => SecretAdminpanelRoute,
+} as any)
+const SecretAdminpanelCompanyRequestsRoute =
+  SecretAdminpanelCompanyRequestsRouteImport.update({
+    id: '/company-requests',
+    path: '/company-requests',
+    getParentRoute: () => SecretAdminpanelRoute,
+  } as any)
+const SecretAdminpanelContestsRoute =
+  SecretAdminpanelContestsRouteImport.update({
+    id: '/contests',
+    path: '/contests',
+    getParentRoute: () => SecretAdminpanelRoute,
+  } as any)
+const SecretAdminpanelIndexingRoute =
+  SecretAdminpanelIndexingRouteImport.update({
+    id: '/indexing',
+    path: '/indexing',
+    getParentRoute: () => SecretAdminpanelRoute,
+  } as any)
+const SecretAdminpanelInspectletRoute =
+  SecretAdminpanelInspectletRouteImport.update({
+    id: '/inspectlet',
+    path: '/inspectlet',
+    getParentRoute: () => SecretAdminpanelRoute,
+  } as any)
+const SecretAdminpanelMailerRoute = SecretAdminpanelMailerRouteImport.update({
+  id: '/mailer',
+  path: '/mailer',
+  getParentRoute: () => SecretAdminpanelRoute,
+} as any)
+const SecretAdminpanelUsersRoute = SecretAdminpanelUsersRouteImport.update({
+  id: '/users',
+  path: '/users',
+  getParentRoute: () => SecretAdminpanelRoute,
+} as any)
+const SecretAdminpanelWorksRoute = SecretAdminpanelWorksRouteImport.update({
+  id: '/works',
+  path: '/works',
+  getParentRoute: () => SecretAdminpanelRoute,
+} as any)
 const TagSlugRoute = TagSlugRouteImport.update({
   id: '/tag/$slug',
   path: '/tag/$slug',
@@ -251,7 +303,7 @@ export interface FileRoutesByFullPath {
   '/privacy': typeof PrivacyRoute
   '/profile': typeof ProfileRoute
   '/search': typeof SearchRoute
-  '/secret-adminpanel': typeof SecretAdminpanelRoute
+  '/secret-adminpanel': typeof SecretAdminpanelRouteWithChildren
   '/settings': typeof SettingsRoute
   '/sso-callback': typeof SsoCallbackRoute
   '/terms': typeof TermsRoute
@@ -263,9 +315,17 @@ export interface FileRoutesByFullPath {
   '/category/$slug': typeof CategorySlugRoute
   '/compare/wattpad-alternative': typeof CompareWattpadAlternativeRoute
   '/genre/$slug': typeof GenreSlugRoute
+  '/secret-adminpanel/company-requests': typeof SecretAdminpanelCompanyRequestsRoute
+  '/secret-adminpanel/contests': typeof SecretAdminpanelContestsRoute
+  '/secret-adminpanel/indexing': typeof SecretAdminpanelIndexingRoute
+  '/secret-adminpanel/inspectlet': typeof SecretAdminpanelInspectletRoute
+  '/secret-adminpanel/mailer': typeof SecretAdminpanelMailerRoute
+  '/secret-adminpanel/users': typeof SecretAdminpanelUsersRoute
+  '/secret-adminpanel/works': typeof SecretAdminpanelWorksRoute
   '/tag/$slug': typeof TagSlugRoute
   '/works/$workId': typeof WorksWorkIdRoute
   '/write/new': typeof WriteNewRoute
+  '/secret-adminpanel/': typeof SecretAdminpanelIndexRoute
   '/write/': typeof WriteIndexRoute
   '/company/$companySlug/login': typeof CompanyCompanySlugLoginRoute
   '/company/$companySlug/sign_up': typeof CompanyCompanySlugSign_upRoute
@@ -290,7 +350,6 @@ export interface FileRoutesByTo {
   '/privacy': typeof PrivacyRoute
   '/profile': typeof ProfileRoute
   '/search': typeof SearchRoute
-  '/secret-adminpanel': typeof SecretAdminpanelRoute
   '/settings': typeof SettingsRoute
   '/sso-callback': typeof SsoCallbackRoute
   '/terms': typeof TermsRoute
@@ -302,9 +361,17 @@ export interface FileRoutesByTo {
   '/category/$slug': typeof CategorySlugRoute
   '/compare/wattpad-alternative': typeof CompareWattpadAlternativeRoute
   '/genre/$slug': typeof GenreSlugRoute
+  '/secret-adminpanel/company-requests': typeof SecretAdminpanelCompanyRequestsRoute
+  '/secret-adminpanel/contests': typeof SecretAdminpanelContestsRoute
+  '/secret-adminpanel/indexing': typeof SecretAdminpanelIndexingRoute
+  '/secret-adminpanel/inspectlet': typeof SecretAdminpanelInspectletRoute
+  '/secret-adminpanel/mailer': typeof SecretAdminpanelMailerRoute
+  '/secret-adminpanel/users': typeof SecretAdminpanelUsersRoute
+  '/secret-adminpanel/works': typeof SecretAdminpanelWorksRoute
   '/tag/$slug': typeof TagSlugRoute
   '/works/$workId': typeof WorksWorkIdRoute
   '/write/new': typeof WriteNewRoute
+  '/secret-adminpanel': typeof SecretAdminpanelIndexRoute
   '/write': typeof WriteIndexRoute
   '/company/$companySlug/login': typeof CompanyCompanySlugLoginRoute
   '/company/$companySlug/sign_up': typeof CompanyCompanySlugSign_upRoute
@@ -330,7 +397,7 @@ export interface FileRoutesById {
   '/privacy': typeof PrivacyRoute
   '/profile': typeof ProfileRoute
   '/search': typeof SearchRoute
-  '/secret-adminpanel': typeof SecretAdminpanelRoute
+  '/secret-adminpanel': typeof SecretAdminpanelRouteWithChildren
   '/settings': typeof SettingsRoute
   '/sso-callback': typeof SsoCallbackRoute
   '/terms': typeof TermsRoute
@@ -342,9 +409,17 @@ export interface FileRoutesById {
   '/category/$slug': typeof CategorySlugRoute
   '/compare/wattpad-alternative': typeof CompareWattpadAlternativeRoute
   '/genre/$slug': typeof GenreSlugRoute
+  '/secret-adminpanel/company-requests': typeof SecretAdminpanelCompanyRequestsRoute
+  '/secret-adminpanel/contests': typeof SecretAdminpanelContestsRoute
+  '/secret-adminpanel/indexing': typeof SecretAdminpanelIndexingRoute
+  '/secret-adminpanel/inspectlet': typeof SecretAdminpanelInspectletRoute
+  '/secret-adminpanel/mailer': typeof SecretAdminpanelMailerRoute
+  '/secret-adminpanel/users': typeof SecretAdminpanelUsersRoute
+  '/secret-adminpanel/works': typeof SecretAdminpanelWorksRoute
   '/tag/$slug': typeof TagSlugRoute
   '/works/$workId': typeof WorksWorkIdRoute
   '/write/new': typeof WriteNewRoute
+  '/secret-adminpanel/': typeof SecretAdminpanelIndexRoute
   '/write/': typeof WriteIndexRoute
   '/company/$companySlug/login': typeof CompanyCompanySlugLoginRoute
   '/company/$companySlug/sign_up': typeof CompanyCompanySlugSign_upRoute
@@ -383,9 +458,17 @@ export interface FileRouteTypes {
     | '/category/$slug'
     | '/compare/wattpad-alternative'
     | '/genre/$slug'
+    | '/secret-adminpanel/company-requests'
+    | '/secret-adminpanel/contests'
+    | '/secret-adminpanel/indexing'
+    | '/secret-adminpanel/inspectlet'
+    | '/secret-adminpanel/mailer'
+    | '/secret-adminpanel/users'
+    | '/secret-adminpanel/works'
     | '/tag/$slug'
     | '/works/$workId'
     | '/write/new'
+    | '/secret-adminpanel/'
     | '/write/'
     | '/company/$companySlug/login'
     | '/company/$companySlug/sign_up'
@@ -410,7 +493,6 @@ export interface FileRouteTypes {
     | '/privacy'
     | '/profile'
     | '/search'
-    | '/secret-adminpanel'
     | '/settings'
     | '/sso-callback'
     | '/terms'
@@ -422,9 +504,17 @@ export interface FileRouteTypes {
     | '/category/$slug'
     | '/compare/wattpad-alternative'
     | '/genre/$slug'
+    | '/secret-adminpanel/company-requests'
+    | '/secret-adminpanel/contests'
+    | '/secret-adminpanel/indexing'
+    | '/secret-adminpanel/inspectlet'
+    | '/secret-adminpanel/mailer'
+    | '/secret-adminpanel/users'
+    | '/secret-adminpanel/works'
     | '/tag/$slug'
     | '/works/$workId'
     | '/write/new'
+    | '/secret-adminpanel'
     | '/write'
     | '/company/$companySlug/login'
     | '/company/$companySlug/sign_up'
@@ -461,9 +551,17 @@ export interface FileRouteTypes {
     | '/category/$slug'
     | '/compare/wattpad-alternative'
     | '/genre/$slug'
+    | '/secret-adminpanel/company-requests'
+    | '/secret-adminpanel/contests'
+    | '/secret-adminpanel/indexing'
+    | '/secret-adminpanel/inspectlet'
+    | '/secret-adminpanel/mailer'
+    | '/secret-adminpanel/users'
+    | '/secret-adminpanel/works'
     | '/tag/$slug'
     | '/works/$workId'
     | '/write/new'
+    | '/secret-adminpanel/'
     | '/write/'
     | '/company/$companySlug/login'
     | '/company/$companySlug/sign_up'
@@ -489,7 +587,7 @@ export interface RootRouteChildren {
   PrivacyRoute: typeof PrivacyRoute
   ProfileRoute: typeof ProfileRoute
   SearchRoute: typeof SearchRoute
-  SecretAdminpanelRoute: typeof SecretAdminpanelRoute
+  SecretAdminpanelRoute: typeof SecretAdminpanelRouteWithChildren
   SettingsRoute: typeof SettingsRoute
   SsoCallbackRoute: typeof SsoCallbackRoute
   TermsRoute: typeof TermsRoute
@@ -692,6 +790,62 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof GenreSlugRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/secret-adminpanel/': {
+      id: '/secret-adminpanel/'
+      path: '/'
+      fullPath: '/secret-adminpanel/'
+      preLoaderRoute: typeof SecretAdminpanelIndexRouteImport
+      parentRoute: typeof SecretAdminpanelRoute
+    }
+    '/secret-adminpanel/company-requests': {
+      id: '/secret-adminpanel/company-requests'
+      path: '/company-requests'
+      fullPath: '/secret-adminpanel/company-requests'
+      preLoaderRoute: typeof SecretAdminpanelCompanyRequestsRouteImport
+      parentRoute: typeof SecretAdminpanelRoute
+    }
+    '/secret-adminpanel/contests': {
+      id: '/secret-adminpanel/contests'
+      path: '/contests'
+      fullPath: '/secret-adminpanel/contests'
+      preLoaderRoute: typeof SecretAdminpanelContestsRouteImport
+      parentRoute: typeof SecretAdminpanelRoute
+    }
+    '/secret-adminpanel/indexing': {
+      id: '/secret-adminpanel/indexing'
+      path: '/indexing'
+      fullPath: '/secret-adminpanel/indexing'
+      preLoaderRoute: typeof SecretAdminpanelIndexingRouteImport
+      parentRoute: typeof SecretAdminpanelRoute
+    }
+    '/secret-adminpanel/inspectlet': {
+      id: '/secret-adminpanel/inspectlet'
+      path: '/inspectlet'
+      fullPath: '/secret-adminpanel/inspectlet'
+      preLoaderRoute: typeof SecretAdminpanelInspectletRouteImport
+      parentRoute: typeof SecretAdminpanelRoute
+    }
+    '/secret-adminpanel/mailer': {
+      id: '/secret-adminpanel/mailer'
+      path: '/mailer'
+      fullPath: '/secret-adminpanel/mailer'
+      preLoaderRoute: typeof SecretAdminpanelMailerRouteImport
+      parentRoute: typeof SecretAdminpanelRoute
+    }
+    '/secret-adminpanel/users': {
+      id: '/secret-adminpanel/users'
+      path: '/users'
+      fullPath: '/secret-adminpanel/users'
+      preLoaderRoute: typeof SecretAdminpanelUsersRouteImport
+      parentRoute: typeof SecretAdminpanelRoute
+    }
+    '/secret-adminpanel/works': {
+      id: '/secret-adminpanel/works'
+      path: '/works'
+      fullPath: '/secret-adminpanel/works'
+      preLoaderRoute: typeof SecretAdminpanelWorksRouteImport
+      parentRoute: typeof SecretAdminpanelRoute
+    }
     '/tag/$slug': {
       id: '/tag/$slug'
       path: '/tag/$slug'
@@ -779,6 +933,31 @@ declare module '@tanstack/react-router' {
   }
 }
 
+interface SecretAdminpanelRouteChildren {
+  SecretAdminpanelCompanyRequestsRoute: typeof SecretAdminpanelCompanyRequestsRoute
+  SecretAdminpanelContestsRoute: typeof SecretAdminpanelContestsRoute
+  SecretAdminpanelIndexingRoute: typeof SecretAdminpanelIndexingRoute
+  SecretAdminpanelInspectletRoute: typeof SecretAdminpanelInspectletRoute
+  SecretAdminpanelMailerRoute: typeof SecretAdminpanelMailerRoute
+  SecretAdminpanelUsersRoute: typeof SecretAdminpanelUsersRoute
+  SecretAdminpanelWorksRoute: typeof SecretAdminpanelWorksRoute
+  SecretAdminpanelIndexRoute: typeof SecretAdminpanelIndexRoute
+}
+
+const SecretAdminpanelRouteChildren: SecretAdminpanelRouteChildren = {
+  SecretAdminpanelCompanyRequestsRoute: SecretAdminpanelCompanyRequestsRoute,
+  SecretAdminpanelContestsRoute: SecretAdminpanelContestsRoute,
+  SecretAdminpanelIndexingRoute: SecretAdminpanelIndexingRoute,
+  SecretAdminpanelInspectletRoute: SecretAdminpanelInspectletRoute,
+  SecretAdminpanelMailerRoute: SecretAdminpanelMailerRoute,
+  SecretAdminpanelUsersRoute: SecretAdminpanelUsersRoute,
+  SecretAdminpanelWorksRoute: SecretAdminpanelWorksRoute,
+  SecretAdminpanelIndexRoute: SecretAdminpanelIndexRoute,
+}
+
+const SecretAdminpanelRouteWithChildren =
+  SecretAdminpanelRoute._addFileChildren(SecretAdminpanelRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   DesignSystemRoute: DesignSystemRoute,
@@ -793,7 +972,7 @@ const rootRouteChildren: RootRouteChildren = {
   PrivacyRoute: PrivacyRoute,
   ProfileRoute: ProfileRoute,
   SearchRoute: SearchRoute,
-  SecretAdminpanelRoute: SecretAdminpanelRoute,
+  SecretAdminpanelRoute: SecretAdminpanelRouteWithChildren,
   SettingsRoute: SettingsRoute,
   SsoCallbackRoute: SsoCallbackRoute,
   TermsRoute: TermsRoute,

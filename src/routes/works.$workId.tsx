@@ -6,6 +6,7 @@ import { useApp } from '../context/AppContext'
 import EmptyState from '../components/EmptyState'
 import { TellnestLoader } from '../components/TellnestLoader'
 import { CompactContestBanner } from '../components/CompactContestBanner'
+import { PromoteStoryModal } from '../components/PromoteStoryModal'
 import { CardAccordion, Button, Badge, AnimatedSearch, Modal, AnimatedTabs, type TabOption } from '../design-system'
 import {
   BookOpen,
@@ -27,6 +28,7 @@ import {
   Search,
   X,
   Trophy,
+  Megaphone,
 } from 'lucide-react'
 import { getWorkSlug } from '../data/mockData'
 import { generateMeta } from '../lib/seo'
@@ -550,6 +552,7 @@ function WorkDetailPage() {
   const [showHeartBurst, setShowHeartBurst] = useState<boolean>(false)
   const [authorModalOpen, setAuthorModalOpen] = useState<boolean>(false)
   const [isShareModalOpen, setIsShareModalOpen] = useState<boolean>(false)
+  const [isPromoteModalOpen, setIsPromoteModalOpen] = useState<boolean>(false)
 
   // Story Lore Bible state & interactive entity viewer
   const [storyLore, setStoryLore] = useState<{
@@ -1184,6 +1187,23 @@ function WorkDetailPage() {
             </div>
           </div>
 
+          {/* Author-Only Promotion Strip (cleanly separated from Heart/Save/Share row) */}
+          {isSelf && (
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2 flex items-center justify-between gap-3">
+              <span className="text-[11px] sm:text-xs text-[var(--ink-muted)] truncate">
+                Promote this story on Home (Trending or Bingeable)
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsPromoteModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-mono font-semibold border border-[var(--border-strong)] bg-[var(--bg-subtle)] hover:border-[var(--ink-primary)] text-[var(--ink-primary)] transition-colors cursor-pointer shrink-0"
+              >
+                <Megaphone className="h-3 w-3 text-amber-600 dark:text-amber-400" />
+                <span>Promote</span>
+              </button>
+            </div>
+          )}
+
           {/* Author-Only Contest Participation Banner (Compact, strictly hidden from public readers/other authors) */}
           {isSelf && (work as any).contestEntry && (
             <CompactContestBanner
@@ -1716,6 +1736,14 @@ function WorkDetailPage() {
           }}
           workId={work.id}
           initialTab="bible"
+        />
+      )}
+
+      {isSelf && work && (
+        <PromoteStoryModal
+          isOpen={isPromoteModalOpen}
+          onClose={() => setIsPromoteModalOpen(false)}
+          work={work}
         />
       )}
 

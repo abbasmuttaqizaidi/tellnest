@@ -400,8 +400,11 @@ test('Contest SEO & Security Invariants: /writing-contests SSR, Schema.org Event
 
   // 10. Admin Panel Section
   const adminCode = fs.readFileSync(path.join(rootDir, 'src/routes/secret-adminpanel.tsx'), 'utf-8')
-  assert.ok(adminCode.includes("activeAdminSection === 'contests'"), 'Admin panel must have contests section')
+  const adminContestsSection = fs.readFileSync(path.join(rootDir, 'src/components/admin/AdminContestsSection.tsx'), 'utf-8')
+  const adminContestsRoute = fs.readFileSync(path.join(rootDir, 'src/routes/secret-adminpanel.contests.tsx'), 'utf-8')
   assert.ok(adminCode.includes('getAdminContestOverviewServerFn'), 'Admin panel must call getAdminContestOverviewServerFn')
+  assert.ok(adminContestsRoute.includes('AdminContestsSection'), 'Contests route must render AdminContestsSection')
+  assert.ok(adminContestsSection.includes('saveAdminContestConfigServerFn') || adminCode.includes('saveAdminContestConfigServerFn'), 'Admin contests section/panel must wire saveAdminContestConfigServerFn')
 })
 
 test('Contest Dynamic Month & Year Rollover: Automatically transitions to new calendar month and year without manual intervention', async () => {
@@ -1348,10 +1351,11 @@ test('Contest Registration: default-monthly-contest ID fallback, duplicate 23505
   assert.match(dupRes.message, /Only 1 manuscript is allowed per writer/i)
 
   const adminSrc = fs.readFileSync(path.join(rootDir, 'src/routes/secret-adminpanel.tsx'), 'utf8')
+  const adminContestsSectionSrc = fs.readFileSync(path.join(rootDir, 'src/components/admin/AdminContestsSection.tsx'), 'utf8')
   const contestsRouteSrc = fs.readFileSync(path.join(rootDir, 'src/routes/writing-contests.tsx'), 'utf8')
   const writeIndexSrc = fs.readFileSync(path.join(rootDir, 'src/routes/write.index.tsx'), 'utf8')
 
-  assert.ok(adminSrc.includes('adminContestData?.activeEntriesCount') && adminSrc.includes('applyAdminContestOverview'), 'Admin panel must auto-load and display activeEntriesCount')
+  assert.ok(adminContestsSectionSrc.includes('adminContestData?.activeEntriesCount') && adminSrc.includes('applyAdminContestOverview'), 'Admin panel must auto-load and display activeEntriesCount')
   assert.ok(contestsRouteSrc.includes('getActiveContestServerFn') && contestsRouteSrc.includes('reloadWriterWorksFromDb()'), 'writing-contests must refresh live totalContestants & writerWorks after registration')
-  assert.ok(writeIndexSrc.includes('Promise.all([loadContestStatus(), reloadWriterWorksFromDb()])'), 'write.index must sync both contest status and writerWorks locks after registration')
+  assert.ok(writeIndexSrc.includes('Promise.all([loadContestStatus(true), reloadWriterWorksFromDb()])'), 'write.index must sync both contest status and writerWorks locks after registration')
 })

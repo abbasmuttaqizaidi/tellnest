@@ -2371,6 +2371,12 @@ export interface AdminWorkRow {
   status: string
   trendingMarkedByAdmin: boolean
   isHatchpenHit?: boolean
+  activeLocalTestPromotion?: {
+    id: string
+    placement: string
+    amountInr: number
+    endsAt: string | null
+  } | null
 }
 
 export interface AdminWorksResponse {
@@ -2465,9 +2471,13 @@ export const getAdminWorksServerFn = createServerFn({ method: 'GET' })
         throw new Error(error.message)
       }
 
-      // Query bookmarks count for the works in this page to populate actual saves
+      // Query bookmarks count + active localhost test promotions for the works in this page
       const workIds = (dbWorks || []).map((w: any) => w.id)
       const bookmarkCountsMap = new Map<string, number>()
+      const localTestPromoMap = new Map<
+        string,
+        { id: string; placement: string; amountInr: number; endsAt: string | null }
+      >()
       if (workIds.length > 0) {
         try {
           const { data: bMarks } = await admin
@@ -2482,6 +2492,28 @@ export const getAdminWorksServerFn = createServerFn({ method: 'GET' })
         } catch (bErr: any) {
           console.warn('[getAdminWorksServerFn] Bookmarks query warning:', bErr?.message)
         }
+        try {
+          const nowIso = new Date().toISOString()
+          const { data: testPromos } = await admin
+            .from('work_promotion_orders')
+            .select('id, work_id, placement, amount_paise, ends_at')
+            .in('work_id', workIds)
+            .eq('is_test_mode', true)
+            .eq('status', 'paid')
+            .gt('ends_at', nowIso)
+          if (Array.isArray(testPromos)) {
+            for (const tp of testPromos) {
+              if (tp?.work_id && !localTestPromoMap.has(tp.work_id)) {
+                localTestPromoMap.set(tp.work_id, {
+                  id: tp.id,
+                  placement: tp.placement || 'trending',
+                  amountInr: Math.round(Number(tp.amount_paise || 0) / 100),
+                  endsAt: tp.ends_at || null,
+                })
+              }
+            }
+          }
+        } catch {}
       }
 
       const rows: AdminWorkRow[] = (dbWorks || []).map((w: any) => {
@@ -2551,6 +2583,7 @@ export const getAdminWorksServerFn = createServerFn({ method: 'GET' })
           isHatchpenHit:
             (Array.isArray(w.curated_collections) && w.curated_collections.includes('hatchpen_hits')) ||
             (Array.isArray(w.collections) && w.collections.includes('hatchpen_hits')),
+          activeLocalTestPromotion: localTestPromoMap.get(w.id) || null,
         }
       })
 

@@ -17,12 +17,15 @@ import {
   Lock,
   FileUp,
   RefreshCw,
+  Megaphone,
 } from 'lucide-react'
 import { CompactContestBanner } from '../components/CompactContestBanner'
 import { deleteWriterWorkServerFn } from '../server/writer'
 import { getWriterContestStatusServerFn } from '../server/contests'
 import { getUserGeminiApiKeyStatusServerFn } from '../server/storyPdfImport'
+import { getOrFetchWriterContestStatus, clearWriterContestStatusCache } from '../lib/storyClientCache'
 import { ContestEntryModal } from '../components/ContestEntryModal'
+import { PromoteStoryModal } from '../components/PromoteStoryModal'
 import { PdfStoryImportModal } from '../components/studio'
 
 export const Route = createFileRoute('/write/')({
@@ -64,11 +67,16 @@ function WriterStudioPage() {
   const [isContestModalOpen, setIsContestModalOpen] = useState(false)
   const [isPdfImportOpen, setIsPdfImportOpen] = useState(false)
   const [isGeminiConfigured, setIsGeminiConfigured] = useState<boolean>(false)
+  const [promoteWorkTarget, setPromoteWorkTarget] = useState<any | null>(null)
 
-  const loadContestStatus = async () => {
+  const loadContestStatus = async (forceRefresh = false) => {
     if (!isLoaded || !isSignedIn || !user?.id) return
     try {
-      const status = await getWriterContestStatusServerFn()
+      const status = await getOrFetchWriterContestStatus(
+        user.id,
+        () => getWriterContestStatusServerFn(),
+        { forceRefresh }
+      )
       setContestStatus(status)
     } catch (err) {
       console.warn('[WriterStudio] Failed to load contest status:', err)
@@ -104,6 +112,8 @@ function WriterStudioPage() {
         },
       })
       await reloadWriterWorksFromDb()
+      clearWriterContestStatusCache()
+      void loadContestStatus(true)
       showToast(`Manuscript "${deleteWorkTarget.title}" permanently deleted.`)
       setDeleteWorkTarget(null)
     } catch (err: any) {
@@ -440,8 +450,16 @@ function WriterStudioPage() {
                             : 'bg-stone-700 text-white'
                         }`}
                       >
-                        {work.status}
+                        {isDraft ? 'Story Draft' : work.status}
                       </span>
+                      {isDraft && Array.isArray(work.chapters) && work.chapters.some((c: any) => c.status === 'published') && (
+                        <span
+                          className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-black/80 text-emerald-300 border border-emerald-400/30 backdrop-blur-md shadow-xs"
+                          title="Chapter published, but story still needs publishing inside Manage"
+                        >
+                          Ch. Ready • Publish Story
+                        </span>
+                      )}
                       {work.isContestLocked && (
                         <span
                           className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-amber-500/90 text-amber-950 backdrop-blur-md shadow-xs"
@@ -481,45 +499,61 @@ function WriterStudioPage() {
                     </div>
 
                     {/* Action Buttons Row */}
-                    <div className="pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-1.5 sm:gap-2">
-                      <Link
-                        to="/write/manage/$workId"
-                        params={{ workId: work.id }}
-                        className="flex-1 text-center py-1 sm:py-1.5 px-2 rounded-md sm:rounded-lg bg-[var(--bg-subtle)] hover:bg-[var(--border-subtle)] text-[var(--ink-primary)] text-[11px] sm:text-xs font-medium transition-colors no-underline cursor-pointer"
-                      >
-                        Manage
-                      </Link>
+                    <div className="pt-2.5 border-t border-[var(--border-subtle)] space-y-2">
+                      <div className="flex items-center justify-between gap-1.5 sm:gap-2">
+                        <Link
+                          to="/write/manage/$workId"
+                          params={{ workId: work.id }}
+                          className="flex-1 text-center py-1 sm:py-1.5 px-2 rounded-md sm:rounded-lg bg-[var(--bg-subtle)] hover:bg-[var(--border-subtle)] text-[var(--ink-primary)] text-[11px] sm:text-xs font-medium transition-colors no-underline cursor-pointer"
+                        >
+                          Manage
+                        </Link>
 
-                      <Link
-                        to="/write/editor/$workId/$chapterId"
-                        params={{ workId: work.id, chapterId: firstChapterId }}
-                        className="flex-1 text-center py-1 sm:py-1.5 px-2 rounded-md sm:rounded-lg bg-black hover:bg-stone-800 text-white text-[11px] sm:text-xs font-semibold transition-colors no-underline shadow-2xs cursor-pointer"
-                      >
-                        Write
-                      </Link>
+                        <Link
+                          to="/write/editor/$workId/$chapterId"
+                          params={{ workId: work.id, chapterId: firstChapterId }}
+                          className="flex-1 text-center py-1 sm:py-1.5 px-2 rounded-md sm:rounded-lg bg-black hover:bg-stone-800 text-white text-[11px] sm:text-xs font-semibold transition-colors no-underline shadow-2xs cursor-pointer"
+                        >
+                          Write
+                        </Link>
 
-                      {work.isContestLocked ? (
+                        {work.isContestLocked ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              showToast(
+                                `Cannot delete: "${work.title}" has been entered into ${work.contestTitle || 'the contest'}. Contest manuscripts cannot be deleted.`,
+                                'error'
+                              )
+                            }
+                            className="p-1 sm:p-1.5 rounded-md sm:rounded-lg text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 transition-colors cursor-pointer shrink-0"
+                            title={`Contest Locked: Cannot delete "${work.title}"`}
+                          >
+                            <Lock className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setDeleteWorkTarget(work)}
+                            className="p-1 sm:p-1.5 rounded-md sm:rounded-lg text-[var(--ink-muted)] hover:text-red-600 hover:bg-red-500/10 transition-colors cursor-pointer shrink-0"
+                            title="Delete Story"
+                          >
+                            <Trash2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                          </button>
+                        )}
+                      </div>
+
+                      {work.status === 'Published' && (
                         <button
                           type="button"
-                          onClick={() =>
-                            showToast(
-                              `Cannot delete: "${work.title}" has been entered into ${work.contestTitle || 'the contest'}. Contest manuscripts cannot be deleted.`,
-                              'error'
-                            )
-                          }
-                          className="p-1 sm:p-1.5 rounded-md sm:rounded-lg text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 transition-colors cursor-pointer shrink-0"
-                          title={`Contest Locked: Cannot delete "${work.title}"`}
+                          onClick={() => setPromoteWorkTarget(work)}
+                          className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-amber-500/50 hover:bg-amber-500/5 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] text-[11px] font-mono font-semibold transition-colors cursor-pointer"
                         >
-                          <Lock className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setDeleteWorkTarget(work)}
-                          className="p-1 sm:p-1.5 rounded-md sm:rounded-lg text-[var(--ink-muted)] hover:text-red-600 hover:bg-red-500/10 transition-colors cursor-pointer shrink-0"
-                          title="Delete Story"
-                        >
-                          <Trash2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                          <span className="inline-flex items-center gap-1.5 truncate">
+                            <Megaphone className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" />
+                            <span className="truncate">Promote on Home</span>
+                          </span>
+                          <ArrowRight className="h-3 w-3 shrink-0 opacity-60" />
                         </button>
                       )}
                     </div>
@@ -609,10 +643,18 @@ function WriterStudioPage() {
           contest={contestStatus.contest}
           initialEnteredWork={contestStatus?.entry}
           onSuccess={async () => {
-            await Promise.all([loadContestStatus(), reloadWriterWorksFromDb()])
+            clearWriterContestStatusCache()
+            await Promise.all([loadContestStatus(true), reloadWriterWorksFromDb()])
           }}
         />
       )}
+
+      {/* Promote Story Modal */}
+      <PromoteStoryModal
+        isOpen={Boolean(promoteWorkTarget)}
+        onClose={() => setPromoteWorkTarget(null)}
+        work={promoteWorkTarget}
+      />
 
       {/* Global Manuscript Import & Review Modals are mounted in __root.tsx */}
     </div>

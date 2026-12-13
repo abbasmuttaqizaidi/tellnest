@@ -1,6 +1,6 @@
 /**
- * Shared client-side story cache used by `/works/$workId` and invalidated
- * whenever an author or administrator updates publication state, chapters, or metadata.
+ * Shared client-side story and writer-contest status cache,
+ * invalidated whenever an author or administrator updates publication state, chapters, or contest entries.
  */
 
 const clientStoryCache = new Map<string, { work: any; loreBible?: any; timestamp: number }>()
@@ -33,7 +33,76 @@ export function setCachedClientStory(
   }
 }
 
+export const WRITER_CONTEST_STATUS_CACHE_TTL_MS = 60_000 // 60 seconds in-memory client cache
+let writerContestStatusCache: { userId: string; data: any; timestamp: number } | null = null
+let inFlightContestStatusFetch: { userId: string; promise: Promise<any> } | null = null
+
+export function getCachedWriterContestStatus(userId: string) {
+  const cleanUserId = (userId || '').trim()
+  if (!cleanUserId || !writerContestStatusCache) return null
+  if (writerContestStatusCache.userId !== cleanUserId) {
+    writerContestStatusCache = null
+    return null
+  }
+  if (Date.now() - writerContestStatusCache.timestamp >= WRITER_CONTEST_STATUS_CACHE_TTL_MS) {
+    writerContestStatusCache = null
+    return null
+  }
+  return writerContestStatusCache.data
+}
+
+export function setCachedWriterContestStatus(userId: string, data: any) {
+  const cleanUserId = (userId || '').trim()
+  if (!cleanUserId) return
+  writerContestStatusCache = { userId: cleanUserId, data, timestamp: Date.now() }
+}
+
+export function clearWriterContestStatusCache() {
+  writerContestStatusCache = null
+  inFlightContestStatusFetch = null
+}
+
+/**
+ * Returns cached writer contest eligibility/entry status or deduplicates concurrent fetches
+ * across Home, /write, and /writing-contests for 60 seconds.
+ */
+export async function getOrFetchWriterContestStatus<T>(
+  userId: string,
+  fetcher: () => Promise<T>,
+  options: { forceRefresh?: boolean } = {}
+): Promise<T> {
+  const cleanUserId = (userId || '').trim()
+  if (!options.forceRefresh) {
+    const cached = getCachedWriterContestStatus(cleanUserId)
+    if (cached) return cached as T
+    if (inFlightContestStatusFetch && inFlightContestStatusFetch.userId === cleanUserId) {
+      return inFlightContestStatusFetch.promise as Promise<T>
+    }
+  } else {
+    clearWriterContestStatusCache()
+  }
+
+  const promise = fetcher()
+    .then((res) => {
+      if (cleanUserId && res) {
+        setCachedWriterContestStatus(cleanUserId, res)
+      }
+      return res
+    })
+    .finally(() => {
+      if (inFlightContestStatusFetch?.userId === cleanUserId) {
+        inFlightContestStatusFetch = null
+      }
+    })
+
+  if (cleanUserId) {
+    inFlightContestStatusFetch = { userId: cleanUserId, promise }
+  }
+  return promise
+}
+
 export function clearClientStoryCache(idOrSlug?: string) {
+  clearWriterContestStatusCache()
   if (!idOrSlug) {
     clientStoryCache.clear()
     return

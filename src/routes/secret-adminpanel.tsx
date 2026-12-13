@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from '@tanstack/react-router'
+import { createFileRoute, Link, Outlet, useRouterState } from '@tanstack/react-router'
 import { useState, useEffect, useMemo } from 'react'
 import { motion, AnimatePresence } from 'motion/react'
 import { useUser } from '@clerk/react'
@@ -45,21 +45,23 @@ import {
   adminReviewCompanyAccessRequestServerFn,
   type AdminCompanyAccessRequestRow,
 } from '../server/companyAccess'
-import { isLocalhostEnvironment } from '../components/InspectletTracker'
 import { Badge, Button, Modal } from '../design-system'
 import { UnisexAvatar } from '../components/UnisexAvatar'
 import { HeartsBreakdownModal } from '../components/HeartsBreakdownModal'
 import { SavesAdjustmentModal } from '../components/SavesAdjustmentModal'
 import { ImpressionsAdjustmentModal } from '../components/ImpressionsAdjustmentModal'
 import { AdminWorkDetailsModal } from '../components/AdminWorkDetailsModal'
+import {
+  adminGetLocalhostPromotionsServerFn,
+  adminUndoLocalhostWorkPromotionServerFn,
+  type LocalTestPromotionSummary,
+} from '../server/razorpay'
 import { CloudinaryImageUpload } from '../components/CloudinaryImageUpload'
-import { formatAdminDateTime, formatRelativeTimeShort } from '../lib/adminWorkHelpers'
 import {
   ShieldAlert,
   Trash2,
   Users,
   BookOpen,
-  Bookmark,
   Clock,
   Search,
   RefreshCw,
@@ -79,36 +81,19 @@ import {
   X,
   Sparkles,
   CheckCircle2,
-  Edit,
-  Heart,
-  Sliders,
-  TrendingUp,
-  Globe,
   Mail,
-  Send,
-  Inbox,
-  AtSign,
-  HelpCircle,
-  Info,
   Camera,
-  ExternalLink,
   AlertCircle,
   Video,
-  VideoOff,
   UserCheck,
-  ArrowRight,
   Radio,
-  Zap,
   Trophy,
-  Flame,
   Building2,
-  FileSearch,
-  BarChart3,
-  Edit3,
 } from 'lucide-react'
 
 import { generateMeta } from '../lib/seo'
-import { formatHeartCount, formatRelativeTimestamp } from '../lib/utils'
+import { resolveAdminSectionFromPathname, type AdminSectionKey } from '../lib/adminRoutes'
+import { AdminPanelProvider } from '../components/admin/AdminPanelContext'
 
 export const Route = createFileRoute('/secret-adminpanel')({
   head: () =>
@@ -141,6 +126,7 @@ const PRESET_WORK_COVERS = [
 
 function SecretAdminPanelPage() {
   const { user: currentClerkUser } = useUser()
+  const currentPathname = useRouterState({ select: (s) => s.location.pathname })
   const { allWorks, writerWorks, savedWorkIds, readingProgress: localReadingProgress, showToast, addAdminPostedWork, addAdminPostedChapter, reloadWorksFromDb, updateWork, categories, genres } = useApp()
 
   // Authentication State
@@ -164,10 +150,17 @@ function SecretAdminPanelPage() {
   const [isLoggingIn, setIsLoggingIn] = useState(false)
   const [loginError, setLoginError] = useState<string | null>(null)
 
-  // Dashboard Navigation & Data State
-  const [activeAdminSection, setActiveAdminSection] = useState<'works' | 'users' | 'mailer' | 'inspectlet' | 'indexing' | 'contests' | 'company-requests'>('works')
+  // Dashboard Navigation & Data State (route-driven via URL pathname)
+  const activeAdminSection = useMemo(
+    () => resolveAdminSectionFromPathname(currentPathname),
+    [currentPathname]
+  )
   const [loading, setLoading] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
+
+  // Localhost Test Promotions Undo State
+  const [localhostTestPromotions, setLocalhostTestPromotions] = useState<LocalTestPromotionSummary[]>([])
+  const [undoingTestPromoKey, setUndoingTestPromoKey] = useState<string | null>(null)
 
   // Company Access Requests State
   const [companyRequests, setCompanyRequests] = useState<AdminCompanyAccessRequestRow[]>([])
@@ -722,12 +715,13 @@ function SecretAdminPanelPage() {
     else setLoading(true)
 
     try {
-      const [userData, , inspSettings, companyReqsRes, contestRes] = await Promise.all([
+      const [userData, , inspSettings, companyReqsRes, contestRes, localTestPromosRes] = await Promise.all([
         getAdminUsersServerFn({ data: { adminToken: token } }),
         fetchWorks(token, 1),
         adminGetInspectletSettingsServerFn({ data: { adminToken: token } }).catch(() => null),
         adminListCompanyAccessRequestsServerFn({ data: { adminToken: token } }).catch(() => null),
         getAdminContestOverviewServerFn({ data: { adminToken: token } }).catch(() => null),
+        adminGetLocalhostPromotionsServerFn({ data: { adminToken: token } }).catch(() => null),
       ])
       setDashboardData(userData)
       if (inspSettings) {
@@ -739,6 +733,9 @@ function SecretAdminPanelPage() {
       }
       if (contestRes) {
         applyAdminContestOverview(contestRes)
+      }
+      if (localTestPromosRes?.promotions) {
+        setLocalhostTestPromotions(localTestPromosRes.promotions)
       }
     } catch (err: any) {
       console.error('[SecretAdminPanel] Error fetching registry data:', err)
@@ -753,6 +750,18 @@ function SecretAdminPanelPage() {
       setRefreshing(false)
     }
   }
+
+  // Trigger section-specific lazy data refresh when navigating to sub-routes
+  useEffect(() => {
+    if (!isAuthenticated || !adminToken) return
+    if (activeAdminSection === 'indexing') {
+      void loadIndexNowStatus()
+    } else if (activeAdminSection === 'contests') {
+      void loadAdminContest()
+    } else if (activeAdminSection === 'company-requests') {
+      void loadCompanyAccessRequests()
+    }
+  }, [isAuthenticated, adminToken, activeAdminSection])
 
   // IndexNow Real-Time SEO Automation Handlers
   const loadCompanyAccessRequests = async (overrideToken?: string) => {
@@ -889,6 +898,33 @@ function SecretAdminPanelPage() {
       console.warn('Failed to load contest overview:', e)
     } finally {
       setIsLoadingContest(false)
+    }
+  }
+
+  const handleUndoLocalhostPromotion = async (workId: string, workTitle: string, orderId?: string) => {
+    if (!adminToken || !workId) return
+    const lockKey = orderId || workId
+    setUndoingTestPromoKey(lockKey)
+    try {
+      const res = await adminUndoLocalhostWorkPromotionServerFn({
+        data: { adminToken, workId, orderId },
+      })
+      if (res.success) {
+        setLocalhostTestPromotions((prev) =>
+          prev.filter((p) => (orderId ? p.id !== orderId : p.workId !== workId))
+        )
+        setAdminWorks((prev) =>
+          prev.map((w) => (w.id === workId ? { ...w, activeLocalTestPromotion: null } : w))
+        )
+        reloadWorksFromDb()
+        showToast(`Undid localhost test promotion for "${workTitle}"`)
+      } else {
+        showToast(res.message || 'Could not undo localhost test promotion')
+      }
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to undo localhost test promotion')
+    } finally {
+      setUndoingTestPromoKey(null)
     }
   }
 
@@ -2124,6 +2160,153 @@ function SecretAdminPanelPage() {
     }
   }
 
+  const adminPanelContextValue = {
+    worksTotalCount,
+    combinedAdminWorks,
+    worksDirectorySummary,
+    worksSearchQuery,
+    setWorksSearchQuery,
+    worksSortBy,
+    setWorksSortBy,
+    filteredAdminWorks,
+    adminToken,
+    fetchWorks,
+    worksPage,
+    loadingWorks,
+    worksFilter,
+    setWorksFilter,
+    worksVisibilityFilter,
+    setWorksVisibilityFilter,
+    worksStatusFilter,
+    setWorksStatusFilter,
+    localhostTestPromotions,
+    undoingTestPromoKey,
+    handleUndoLocalhostPromotion,
+    allWorks,
+    openChangeCoverModal,
+    openActsAnalyticsModal,
+    setSelectedWorkForImpressions,
+    setSelectedWorkForHearts,
+    setSelectedWorkForSaves,
+    setSelectedWorkForDetails,
+    openPostChapterModal,
+    togglingTrendingWorkId,
+    handleToggleTrending,
+    togglingHitWorkId,
+    handleToggleHatchpenHit,
+    openReassignModal,
+    worksTotalPages,
+    unifiedUsers,
+    setActiveFilter,
+    searchQuery,
+    setSearchQuery,
+    activeFilter,
+    loading,
+    filteredUsers,
+    activeTabByUser,
+    setActiveTabByUser,
+    currentClerkUser,
+    inspectletSettings,
+    handleCopyId,
+    copiedId,
+    setMailCustomRecipients,
+    setMailRecipientsMode,
+    showToast,
+    openCustomizeUserModal,
+    openPostWorkModal,
+    handleToggleInspectletExclusion,
+    isInspectletLoading,
+    setPurgeTarget,
+    setPurgeConfirmText,
+    setPurgeResult,
+    adminWorks,
+    realUsersWithEmail,
+    targetRecipientEmails,
+    mailFromPreset,
+    setMailFromPreset,
+    mailCustomName,
+    setMailCustomName,
+    mailCustomPrefix,
+    setMailCustomPrefix,
+    mailReplyTo,
+    setMailReplyTo,
+    mailRecipientsMode,
+    mailCustomRecipients,
+    mailLayoutMode,
+    setMailLayoutMode,
+    spamAnalysis,
+    mailSubject,
+    setMailSubject,
+    mailHeadline,
+    setMailHeadline,
+    mailBody,
+    setMailBody,
+    mailCtaText,
+    setMailCtaText,
+    mailCtaUrl,
+    setMailCtaUrl,
+    mailSendResult,
+    setMailSendResult,
+    isSendingTestMail,
+    handleSendTestEmailToMyself,
+    setShowFormatsModal,
+    isSendingMail,
+    handleSendDirectEmail,
+    resolvedFromSender,
+    handleSaveInspectletConfig,
+    inspectletWidInput,
+    setInspectletWidInput,
+    handleAddManualExclusion,
+    manualExclusionInput,
+    setManualExclusionInput,
+    manualExclusionReason,
+    setManualExclusionReason,
+    loadIndexNowStatus,
+    isLoadingIndexNow,
+    indexNowStatus,
+    indexNowSubmitResult,
+    handleBulkSubmitCatalogToIndexNow,
+    isSubmittingCatalogIndexNow,
+    handleCustomPingUrl,
+    customPingUrlInput,
+    setCustomPingUrlInput,
+    customPingResult,
+    isPingingCustomUrl,
+    adminContestData,
+    loadAdminContest,
+    isLoadingContest,
+    handleSaveContest,
+    contestTitleInput,
+    setContestTitleInput,
+    contestThemeInput,
+    setContestThemeInput,
+    contestGenreInput,
+    setContestGenreInput,
+    contestCategoryInput,
+    setContestCategoryInput,
+    contestPrizeInput,
+    setContestPrizeInput,
+    contestStatusInput,
+    setContestStatusInput,
+    contestStartDateInput,
+    setContestStartDateInput,
+    contestEndDateInput,
+    setContestEndDateInput,
+    contestRulesInput,
+    setContestRulesInput,
+    contestBoostInput,
+    setContestBoostInput,
+    contestUpdateNotice,
+    isSavingContest,
+    setCopiedId,
+    handleSelectWinner,
+    companyRequests,
+    loadCompanyAccessRequests,
+    loadingCompanyRequests,
+    reviewingCompanyReqId,
+    handleReviewCompanyAccessRequest,
+  }
+
   // Loading Session Gate
   if (isVerifyingSession) {
     return (
@@ -2229,8 +2412,81 @@ function SecretAdminPanelPage() {
   }
 
   // AUTHENTICATED: SECRET ADMIN DASHBOARD
+  const sideMenuItems: Array<{
+    section: AdminSectionKey
+    to:
+      | '/secret-adminpanel/works'
+      | '/secret-adminpanel/users'
+      | '/secret-adminpanel/mailer'
+      | '/secret-adminpanel/inspectlet'
+      | '/secret-adminpanel/indexing'
+      | '/secret-adminpanel/contests'
+      | '/secret-adminpanel/company-requests'
+    label: string
+    icon: typeof BookOpen
+    badge?: string | number | null
+  }> = [
+    {
+      section: 'works',
+      to: '/secret-adminpanel/works',
+      label: 'Works Directory',
+      icon: BookOpen,
+      badge: combinedAdminWorks.length,
+    },
+    {
+      section: 'users',
+      to: '/secret-adminpanel/users',
+      label: 'Users & Accounts',
+      icon: Users,
+      badge: unifiedUsers.length,
+    },
+    {
+      section: 'mailer',
+      to: '/secret-adminpanel/mailer',
+      label: 'Direct Mailer',
+      icon: Mail,
+      badge: 'Anti-Spam',
+    },
+    {
+      section: 'inspectlet',
+      to: '/secret-adminpanel/inspectlet',
+      label: 'Inspectlet Controls',
+      icon: Video,
+      badge:
+        inspectletSettings?.exclusions && inspectletSettings.exclusions.length > 0
+          ? `${inspectletSettings.exclusions.length} Excl.`
+          : null,
+    },
+    {
+      section: 'indexing',
+      to: '/secret-adminpanel/indexing',
+      label: 'SEO & IndexNow',
+      icon: Radio,
+      badge: 'Live',
+    },
+    {
+      section: 'contests',
+      to: '/secret-adminpanel/contests',
+      label: 'Monthly Contests',
+      icon: Trophy,
+      badge: adminContestData?.contest
+        ? `${adminContestData.activeEntriesCount ?? 0} Active`
+        : '₹2,000',
+    },
+    {
+      section: 'company-requests',
+      to: '/secret-adminpanel/company-requests',
+      label: 'Article Studios',
+      icon: Building2,
+      badge:
+        companyRequests.filter((r) => r.status === 'pending').length > 0
+          ? `${companyRequests.filter((r) => r.status === 'pending').length} Pending`
+          : null,
+    },
+  ]
+
   return (
-    <div className="min-h-screen py-10 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto space-y-10">
+    <div className="min-h-screen py-8 px-4 sm:px-6 lg:px-8 max-w-[1440px] mx-auto space-y-6">
       
       {/* ADMIN HERO HEADER */}
       <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 sm:p-8 shadow-xs">
@@ -2247,7 +2503,7 @@ function SecretAdminPanelPage() {
                 Authenticated Session
               </span>
               <span className="text-[var(--ink-faint)] font-mono text-xs">•</span>
-              <span className="font-mono text-xs text-[var(--ink-muted)]">/secret-adminpanel</span>
+              <span className="font-mono text-xs text-[var(--ink-muted)]">{currentPathname}</span>
             </div>
             
             <h1 className="font-serif text-3xl sm:text-4xl font-semibold tracking-tight text-[var(--ink-primary)]">
@@ -2361,3256 +2617,58 @@ function SecretAdminPanelPage() {
             </p>
           </div>
         </div>
+      </section>
 
-        {/* SECTION NAVIGATION TABS: WORKS DIRECTORY vs USER REGISTRY */}
-        <div className="flex flex-wrap items-center gap-2 mt-6 border-b border-[var(--border-subtle)]">
-          <button
-            onClick={() => setActiveAdminSection('works')}
-            className={`flex items-center gap-2 px-4 py-2.5 text-xs font-mono font-medium border-b-2 transition-all cursor-pointer ${
-              activeAdminSection === 'works'
-                ? 'border-[var(--ink-primary)] text-[var(--ink-primary)] font-bold'
-                : 'border-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-            }`}
+      {/* ROUTE-DRIVEN ADMIN WORKSPACE (LEFT SIDE MENU + ACTIVE ROUTE CONTENT) */}
+      <div className="grid grid-cols-1 lg:grid-cols-[248px_minmax(0,1fr)] gap-6 items-start">
+        <aside className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5 shadow-xs lg:sticky lg:top-6">
+          <p className="hidden lg:block px-2.5 pt-1 pb-2 text-[10px] font-mono font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+            Admin Routes
+          </p>
+          <nav
+            aria-label="Admin panel navigation"
+            className="flex lg:flex-col gap-1 overflow-x-auto lg:overflow-x-visible pb-1 lg:pb-0"
           >
-            <BookOpen className="h-4 w-4" />
-            <span>Works Directory (Table)</span>
-            <span className="ml-1 rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[10px] text-[var(--ink-muted)]">
-              {combinedAdminWorks.length}
-            </span>
-          </button>
+            {sideMenuItems.map((item) => {
+              const Icon = item.icon
+              const isActive = activeAdminSection === item.section
+              return (
+                <Link
+                  key={item.section}
+                  to={item.to}
+                  className={`flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-xs font-mono transition-all whitespace-nowrap shrink-0 no-underline ${
+                    isActive
+                      ? 'bg-[var(--ink-primary)] text-[var(--accent-contrast)] font-semibold shadow-2xs'
+                      : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2 min-w-0">
+                    <Icon className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {item.badge !== undefined && item.badge !== null && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono shrink-0 ${
+                        isActive
+                          ? 'bg-[var(--accent-contrast)]/15 text-[var(--accent-contrast)]'
+                          : 'bg-[var(--bg-subtle)] text-[var(--ink-muted)]'
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
+                  )}
+                </Link>
+              )
+            })}
+          </nav>
+        </aside>
 
-          <button
-            onClick={() => setActiveAdminSection('users')}
-            className={`flex items-center gap-2 px-4 py-2.5 text-xs font-mono font-medium border-b-2 transition-all cursor-pointer ${
-              activeAdminSection === 'users'
-                ? 'border-[var(--ink-primary)] text-[var(--ink-primary)] font-bold'
-                : 'border-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-            }`}
-          >
-            <Users className="h-4 w-4" />
-            <span>Users & Accounts</span>
-            <span className="ml-1 rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[10px] text-[var(--ink-muted)]">
-              {unifiedUsers.length}
-            </span>
-          </button>
-
-          <button
-            onClick={() => setActiveAdminSection('mailer')}
-            className={`flex items-center gap-2 px-4 py-2.5 text-xs font-mono font-medium border-b-2 transition-all cursor-pointer ${
-              activeAdminSection === 'mailer'
-                ? 'border-[var(--ink-primary)] text-[var(--ink-primary)] font-bold'
-                : 'border-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-            }`}
-          >
-            <Mail className="h-4 w-4" />
-            <span>Direct Mailer</span>
-            <span className="ml-1 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800 px-2 py-0.5 text-[10px] font-mono font-semibold">
-              Anti-Spam Verified
-            </span>
-          </button>
-
-          <button
-            onClick={() => setActiveAdminSection('inspectlet')}
-            className={`flex items-center gap-2 px-4 py-2.5 text-xs font-mono font-medium border-b-2 transition-all cursor-pointer ${
-              activeAdminSection === 'inspectlet'
-                ? 'border-[var(--ink-primary)] text-[var(--ink-primary)] font-bold'
-                : 'border-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-            }`}
-          >
-            <Video className="h-4 w-4" />
-            <span>Inspectlet Controls</span>
-            {inspectletSettings?.exclusions && inspectletSettings.exclusions.length > 0 && (
-              <span className="ml-1 rounded-full bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 border border-rose-300 dark:border-rose-800 px-2 py-0.5 text-[10px] font-mono font-semibold">
-                {inspectletSettings.exclusions.length} Excluded
-              </span>
-            )}
-          </button>
-
-          <button
-            onClick={() => {
-              setActiveAdminSection('indexing')
-              void loadIndexNowStatus()
-            }}
-            className={`flex items-center gap-2 px-4 py-2.5 text-xs font-mono font-medium border-b-2 transition-all cursor-pointer ${
-              activeAdminSection === 'indexing'
-                ? 'border-[var(--ink-primary)] text-[var(--ink-primary)] font-bold'
-                : 'border-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-            }`}
-          >
-            <Radio className="h-4 w-4 text-[var(--accent)]" />
-            <span>SEO &amp; IndexNow</span>
-            <span className="ml-1 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800 px-2 py-0.5 text-[10px] font-mono font-semibold">
-              Live Real-Time
-            </span>
-          </button>
-
-          <button
-            onClick={() => {
-              setActiveAdminSection('contests')
-              void loadAdminContest()
-            }}
-            className={`flex items-center gap-2 px-4 py-2.5 text-xs font-mono font-medium border-b-2 transition-all cursor-pointer ${
-              activeAdminSection === 'contests'
-                ? 'border-[var(--ink-primary)] text-[var(--ink-primary)] font-bold'
-                : 'border-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-            }`}
-          >
-            <Trophy className="h-4 w-4 text-amber-500" />
-            <span>Monthly Contests</span>
-            <span className="ml-1 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800 px-2 py-0.5 text-[10px] font-mono font-semibold">
-              {adminContestData?.contest
-                ? `${adminContestData.activeEntriesCount ?? 0} Active`
-                : '₹2,000 Payout'}
-            </span>
-          </button>
-
-          <button
-            onClick={() => {
-              setActiveAdminSection('company-requests')
-              void loadCompanyAccessRequests()
-            }}
-            className={`flex items-center gap-2 px-4 py-2.5 text-xs font-mono font-medium border-b-2 transition-all cursor-pointer ${
-              activeAdminSection === 'company-requests'
-                ? 'border-[var(--ink-primary)] text-[var(--ink-primary)] font-bold'
-                : 'border-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-            }`}
-          >
-            <Building2 className="h-4 w-4 text-[var(--accent)]" />
-            <span>Article Studio Requests</span>
-            {companyRequests.filter((r) => r.status === 'pending').length > 0 && (
-              <span className="ml-1 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800 px-2 py-0.5 text-[10px] font-mono font-semibold">
-                {companyRequests.filter((r) => r.status === 'pending').length} Pending
-              </span>
-            )}
-          </button>
+        <div className="min-w-0 space-y-6">
+          <AdminPanelProvider value={adminPanelContextValue}>
+            <Outlet />
+          </AdminPanelProvider>
         </div>
-      </section>
-
-      {/* SECTION CONTENT: WORKS DIRECTORY TABLE vs USERS LIST */}
-      {activeAdminSection === 'works' ? (
-        <section className="space-y-4">
-          {/* Works Directory Summary KPI Strip */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 shadow-2xs">
-              <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-[var(--ink-muted)]">
-                <span>Catalog Scope</span>
-                <BookOpen className="h-3.5 w-3.5 text-[var(--ink-faint)]" />
-              </div>
-              <div className="mt-1 flex items-baseline gap-2">
-                <span className="text-xl font-mono font-bold text-[var(--ink-primary)]">
-                  {(worksTotalCount || combinedAdminWorks.length).toLocaleString()}
-                </span>
-                <span className="text-[11px] font-mono text-[var(--ink-muted)]">manuscripts</span>
-              </div>
-              <div className="mt-1 text-[10px] font-mono text-[var(--ink-muted)]">
-                {worksDirectorySummary.publicCount} public • {worksDirectorySummary.draftCount} draft
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 shadow-2xs">
-              <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-[var(--ink-muted)]">
-                <span>Loaded Reach</span>
-                <BarChart3 className="h-3.5 w-3.5 text-amber-500" />
-              </div>
-              <div className="mt-1 flex items-baseline gap-2">
-                <span className="text-xl font-mono font-bold text-[var(--ink-primary)]">
-                  {worksDirectorySummary.totalReads.toLocaleString()}
-                </span>
-                <span className="text-[11px] font-mono text-[var(--ink-muted)]">reads</span>
-              </div>
-              <div className="mt-1 text-[10px] font-mono text-[var(--ink-muted)]">
-                {worksDirectorySummary.totalImpr.toLocaleString()} impressions
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 shadow-2xs">
-              <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-[var(--ink-muted)]">
-                <span>Reader Signals</span>
-                <Heart className="h-3.5 w-3.5 text-rose-500" />
-              </div>
-              <div className="mt-1 flex items-baseline gap-2">
-                <span className="text-xl font-mono font-bold text-[var(--ink-primary)]">
-                  {formatHeartCount(worksDirectorySummary.totalHearts, true)}
-                </span>
-                <span className="text-[11px] font-mono text-[var(--ink-muted)]">hearts</span>
-              </div>
-              <div className="mt-1 text-[10px] font-mono text-[var(--ink-muted)]">
-                {worksDirectorySummary.totalSaves.toLocaleString()} library saves
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 shadow-2xs">
-              <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-[var(--ink-muted)]">
-                <span>Editorial Curation</span>
-                <Flame className="h-3.5 w-3.5 text-amber-500" />
-              </div>
-              <div className="mt-1 flex items-baseline gap-2">
-                <span className="text-xl font-mono font-bold text-[var(--ink-primary)]">
-                  {worksDirectorySummary.pinnedCount}
-                </span>
-                <span className="text-[11px] font-mono text-[var(--ink-muted)]">trending pins</span>
-              </div>
-              <div className="mt-1 text-[10px] font-mono text-[var(--ink-muted)]">
-                {worksDirectorySummary.hitsCount} HatchPen Hits
-              </div>
-            </div>
-          </div>
-
-          {/* Unified Filter, Search & Sort Bar */}
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 shadow-2xs space-y-3">
-            <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
-              <div className="relative flex-1">
-                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--ink-muted)]" />
-                <input
-                  type="text"
-                  value={worksSearchQuery}
-                  onChange={(e) => setWorksSearchQuery(e.target.value)}
-                  placeholder="Search by title, @handle, author, /slug, category, or UUID..."
-                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] pl-10 pr-9 py-2 text-xs text-[var(--ink-primary)] placeholder-[var(--ink-muted)] focus:outline-none focus:border-[var(--ink-primary)] transition-colors"
-                />
-                {worksSearchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setWorksSearchQuery('')}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded hover:bg-[var(--bg-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] cursor-pointer"
-                    title="Clear search"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <select
-                  value={worksSortBy}
-                  onChange={(e) => setWorksSortBy(e.target.value as any)}
-                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs font-mono text-[var(--ink-primary)] focus:outline-none focus:border-[var(--ink-primary)] cursor-pointer"
-                  aria-label="Sort manuscripts"
-                >
-                  <option value="default">Sort: Default Order</option>
-                  <option value="published_desc">Sort: Latest Published</option>
-                  <option value="edited_desc">Sort: Recently Edited</option>
-                  <option value="views_desc">Sort: Highest Reads</option>
-                  <option value="impressions_desc">Sort: Highest Impressions</option>
-                  <option value="saves_desc">Sort: Highest Saves</option>
-                  <option value="hearts_desc">Sort: Highest Hearts</option>
-                </select>
-
-                <span className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[11px] font-mono text-[var(--ink-secondary)]">
-                  {filteredAdminWorks.length} / {combinedAdminWorks.length} shown
-                </span>
-
-                <button
-                  type="button"
-                  onClick={() => adminToken && fetchWorks(adminToken, worksPage)}
-                  disabled={loadingWorks}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs font-mono text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] transition-all cursor-pointer disabled:opacity-50"
-                  title="Reload works table"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${loadingWorks ? 'animate-spin' : ''}`} />
-                  <span>Reload</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)]">
-              <div className="flex flex-wrap items-center gap-2">
-                {/* Author Origin Filter */}
-                <div className="flex items-center gap-1 bg-[var(--bg-subtle)] p-0.5 rounded-lg border border-[var(--border-subtle)]">
-                  <button
-                    type="button"
-                    onClick={() => setWorksFilter('all')}
-                    className={`px-2.5 py-1 rounded text-[11px] font-mono transition-all cursor-pointer ${
-                      worksFilter === 'all'
-                        ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] font-semibold shadow-2xs'
-                        : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                    }`}
-                  >
-                    All ({combinedAdminWorks.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setWorksFilter('real')}
-                    className={`px-2.5 py-1 rounded text-[11px] font-mono transition-all cursor-pointer ${
-                      worksFilter === 'real'
-                        ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] font-semibold shadow-2xs'
-                        : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                    }`}
-                  >
-                    Real Users ({combinedAdminWorks.filter((w) => !w.author.isMock).length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setWorksFilter('mock')}
-                    className={`px-2.5 py-1 rounded text-[11px] font-mono transition-all cursor-pointer ${
-                      worksFilter === 'mock'
-                        ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] font-semibold shadow-2xs'
-                        : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                    }`}
-                  >
-                    Mock ({combinedAdminWorks.filter((w) => w.author.isMock).length})
-                  </button>
-                </div>
-
-                {/* Visibility Filter Pills */}
-                <div className="flex items-center gap-1 bg-[var(--bg-subtle)] p-0.5 rounded-lg border border-[var(--border-subtle)]">
-                  {(['all', 'public', 'unlisted', 'draft'] as const).map((vis) => (
-                    <button
-                      key={vis}
-                      type="button"
-                      onClick={() => setWorksVisibilityFilter(vis)}
-                      className={`px-2 py-1 rounded text-[11px] font-mono capitalize transition-all cursor-pointer ${
-                        worksVisibilityFilter === vis
-                          ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] font-semibold shadow-2xs'
-                          : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                      }`}
-                    >
-                      {vis === 'all' ? 'All Visibility' : vis}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Status Filter Pills */}
-                <div className="flex items-center gap-1 bg-[var(--bg-subtle)] p-0.5 rounded-lg border border-[var(--border-subtle)]">
-                  {(['all', 'ongoing', 'completed'] as const).map((st) => (
-                    <button
-                      key={st}
-                      type="button"
-                      onClick={() => setWorksStatusFilter(st)}
-                      className={`px-2 py-1 rounded text-[11px] font-mono capitalize transition-all cursor-pointer ${
-                        worksStatusFilter === st
-                          ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] font-semibold shadow-2xs'
-                          : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                      }`}
-                    >
-                      {st === 'all' ? 'All Status' : st}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {(worksSearchQuery ||
-                worksFilter !== 'all' ||
-                worksVisibilityFilter !== 'all' ||
-                worksStatusFilter !== 'all' ||
-                worksSortBy !== 'default') && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setWorksSearchQuery('')
-                    setWorksFilter('all')
-                    setWorksVisibilityFilter('all')
-                    setWorksStatusFilter('all')
-                    setWorksSortBy('default')
-                  }}
-                  className="text-[11px] font-mono text-[var(--ink-muted)] hover:text-[var(--ink-primary)] underline cursor-pointer"
-                >
-                  Reset Filters
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Clean 6-Column Works Directory Table */}
-          <div className="overflow-x-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xs">
-            <table className="w-full text-left border-collapse min-w-[1060px]">
-              <thead>
-                <tr className="sticky top-0 z-10 border-b border-[var(--border-strong)] bg-[var(--bg-subtle)] text-[10px] font-mono uppercase tracking-wider text-[var(--ink-secondary)] shadow-2xs">
-                  <th className="py-3 px-4 font-semibold min-w-[290px] w-[31%]">Manuscript</th>
-                  <th className="py-3 px-4 font-semibold min-w-[165px]">Author</th>
-                  <th className="py-3 px-4 font-semibold min-w-[195px]">Published / Last Edit</th>
-                  <th className="py-3 px-4 font-semibold text-right min-w-[155px]">Reach (Reads / Impr)</th>
-                  <th className="py-3 px-4 font-semibold text-right min-w-[145px]">Engagement</th>
-                  <th className="py-3 px-4 font-semibold text-right min-w-[235px]">Curation &amp; Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--border-subtle)] text-xs font-mono">
-                {loadingWorks ? (
-                  <tr>
-                    <td colSpan={6} className="py-16 text-center text-[var(--ink-muted)] font-mono">
-                      <RefreshCw className="h-6 w-6 mx-auto mb-2 animate-spin text-[var(--ink-faint)]" />
-                      Loading manuscripts...
-                    </td>
-                  </tr>
-                ) : filteredAdminWorks.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="py-12 text-center text-[var(--ink-muted)] font-mono">
-                      No manuscripts match the current filters.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredAdminWorks.map((work) => {
-                    const matchedMock = allWorks.find(
-                      (m) =>
-                        m.id === work.id ||
-                        m.title?.toLowerCase().trim() === work.title?.toLowerCase().trim()
-                    )
-                    const effectiveSaves = Math.max(
-                      0,
-                      Number(
-                        work.saveCount ??
-                          (work as any).totalSaves ??
-                          (work as any).save_count ??
-                          matchedMock?.totalSaves ??
-                          (matchedMock as any)?.saveCount ??
-                          0
-                      )
-                    )
-                    const visibilityLabel = (work.visibility || 'public').toLowerCase()
-
-                    return (
-                      <tr
-                        key={work.id}
-                        className="hover:bg-[var(--bg-subtle)]/55 transition-colors align-top"
-                      >
-                        {/* 1. Manuscript Identity & Taxonomic Badges */}
-                        <td className="py-3.5 px-4 font-serif text-sm text-[var(--ink-primary)] min-w-[290px]">
-                          <div className="flex items-start gap-3">
-                            <button
-                              type="button"
-                              onClick={() => openChangeCoverModal(work)}
-                              className="relative h-14 w-10 shrink-0 rounded-md overflow-hidden border border-[var(--border-subtle)] hover:border-[var(--ink-primary)] transition-all group/cover cursor-pointer bg-[var(--bg-subtle)] shadow-2xs mt-0.5"
-                              title="Click to change cover image"
-                            >
-                              {work.cover ? (
-                                <img
-                                  src={work.cover}
-                                  alt=""
-                                  className="h-full w-full object-cover group-hover/cover:scale-105 transition-transform"
-                                />
-                              ) : (
-                                <div className="h-full w-full flex items-center justify-center text-[var(--ink-muted)]">
-                                  <BookOpen className="h-4 w-4" />
-                                </div>
-                              )}
-                              <div className="absolute inset-0 bg-black/45 opacity-0 group-hover/cover:opacity-100 transition-opacity flex items-center justify-center text-white">
-                                <Camera className="h-3.5 w-3.5" />
-                              </div>
-                            </button>
-
-                            <div className="min-w-0 flex-1 space-y-1.5">
-                              <Link
-                                to="/admin-work-editor/$workId"
-                                params={{ workId: work.id }}
-                                className="block hover:underline text-[var(--ink-primary)] font-serif text-sm font-semibold leading-snug cursor-pointer"
-                                title={`Open Editor for "${work.title}"`}
-                              >
-                                <span className="line-clamp-1">{work.title}</span>
-                              </Link>
-
-                              <div className="text-[10px] font-mono text-[var(--ink-muted)] truncate" title={work.slug || work.id}>
-                                /{work.slug || work.id}
-                              </div>
-
-                              <div className="flex flex-wrap items-center gap-1 text-[9px] font-mono">
-                                <span
-                                  className={`px-1.5 py-0.5 rounded border uppercase font-semibold ${
-                                    visibilityLabel === 'public'
-                                      ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
-                                      : visibilityLabel === 'draft'
-                                        ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/20'
-                                        : 'bg-[var(--bg-subtle)] text-[var(--ink-muted)] border-[var(--border-subtle)]'
-                                  }`}
-                                >
-                                  {visibilityLabel}
-                                </span>
-                                <span className="px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--ink-secondary)] uppercase">
-                                  {work.status}
-                                </span>
-                                {work.categoryName && (
-                                  <span className="px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--ink-muted)]">
-                                    {work.categoryName}
-                                  </span>
-                                )}
-                                <span className="px-1.5 py-0.5 text-[var(--ink-faint)]">
-                                  {work.chapterCount || 0} ch · {(work.wordCount || 0).toLocaleString()} w
-                                </span>
-                              </div>
-                            </div>
-                          </div>
-                        </td>
-
-                        {/* 2. Author */}
-                        <td className="py-3.5 px-4 text-[var(--ink-primary)] min-w-[165px]">
-                          <div className="flex items-center gap-2.5 pt-0.5">
-                            <UnisexAvatar
-                              src={work.author.avatar || undefined}
-                              name={work.author.name}
-                              size="sm"
-                            />
-                            <div className="min-w-0">
-                              <div className="font-medium text-xs text-[var(--ink-primary)] leading-tight flex items-center gap-1.5 truncate">
-                                <span className="truncate">{work.author.name}</span>
-                                {work.author.isMock && (
-                                  <span className="inline-block px-1 rounded text-[9px] font-mono font-semibold bg-purple-100 text-purple-700 dark:bg-purple-950/50 dark:text-purple-300 shrink-0">
-                                    Mock
-                                  </span>
-                                )}
-                              </div>
-                              <div className="text-[10px] text-[var(--ink-muted)] font-mono truncate">
-                                @{work.author.handle}
-                              </div>
-                            </div>
-                          </div>
-                        </td>
-
-                        {/* 3. Published & Last Editorial Edit */}
-                        <td className="py-3.5 px-4 text-[var(--ink-muted)] text-[11px] min-w-[195px]">
-                          <div className="space-y-1.5 leading-tight pt-0.5">
-                            <div
-                              className="flex items-center gap-1.5"
-                              title={`First Published: ${formatAdminDateTime(work.publishedAt)} | Last Published: ${formatAdminDateTime(work.lastPublishedAt)} | Created: ${formatAdminDateTime(work.createdAt || work.postedAt)}`}
-                            >
-                              <Globe className={`h-3 w-3 shrink-0 ${work.publishedAt ? 'text-emerald-500' : 'text-amber-500'}`} />
-                              {work.publishedAt ? (
-                                <span className="text-[var(--ink-primary)] font-medium">
-                                  {formatAdminDateTime(work.publishedAt)}
-                                </span>
-                              ) : (
-                                <span className="inline-block px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-semibold">
-                                  Unpublished Draft
-                                </span>
-                              )}
-                            </div>
-
-                            <div
-                              className="flex items-start gap-1.5 text-[10px]"
-                              title={`Last Editorial Edit: ${formatAdminDateTime(work.lastEditedAt)}${work.lastEditSummary ? ` (${work.lastEditSummary})` : ''}`}
-                            >
-                              <Edit3 className="h-3 w-3 shrink-0 text-amber-500 mt-0.5" />
-                              <div className="min-w-0">
-                                <div className="text-[var(--ink-secondary)]">
-                                  {work.lastEditedAt
-                                    ? `${formatRelativeTimeShort(work.lastEditedAt)} · ${formatAdminDateTime(work.lastEditedAt)}`
-                                    : '—'}
-                                </div>
-                                {work.lastEditSummary && (
-                                  <div className="text-[9px] text-[var(--ink-faint)] truncate max-w-[170px]">
-                                    {work.lastEditSummary}
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        </td>
-
-                        {/* 4. Reach (Reads + Editable Impressions) */}
-                        <td className="py-3.5 px-4 text-right min-w-[155px]">
-                          <div className="inline-flex flex-col items-stretch gap-1.5 w-[142px]">
-                            <button
-                              type="button"
-                              onClick={() => openActsAnalyticsModal(work)}
-                              className="flex items-center justify-between gap-2 px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold text-[var(--ink-primary)] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] hover:border-[var(--ink-primary)] hover:bg-[var(--bg-canvas)] transition cursor-pointer"
-                              title={`${work.viewCount.toLocaleString()} reads • Click for Acts & Chapters breakdown`}
-                            >
-                              <span className="inline-flex items-center gap-1 text-[var(--ink-muted)] font-normal text-[10px]">
-                                <Eye className="h-3 w-3" />
-                                Views
-                              </span>
-                              <span>{work.viewCount.toLocaleString()}</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => setSelectedWorkForImpressions(work)}
-                              className="flex items-center justify-between gap-2 px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold text-[var(--ink-primary)] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] hover:border-amber-500 hover:bg-[var(--bg-canvas)] transition cursor-pointer"
-                              title={`${(work.impressionCount || 0).toLocaleString()} impressions • Click to adjust impressions`}
-                            >
-                              <span className="inline-flex items-center gap-1 text-[var(--ink-muted)] font-normal text-[10px]">
-                                <BarChart3 className="h-3 w-3 text-amber-500" />
-                                Impr
-                              </span>
-                              <span>{(work.impressionCount || 0).toLocaleString()}</span>
-                            </button>
-                          </div>
-                        </td>
-
-                        {/* 5. Engagement (Editable Hearts + Editable Saves) */}
-                        <td className="py-3.5 px-4 text-right min-w-[145px]">
-                          <div className="inline-flex flex-col items-stretch gap-1.5 w-[132px]">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const matched = allWorks.find((w) => w.id === work.id) || {
-                                  ...work,
-                                  likeCount: work.likeCount || 0,
-                                  chapters: [],
-                                }
-                                setSelectedWorkForHearts(matched)
-                              }}
-                              className="flex items-center justify-between gap-2 px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold text-[var(--ink-primary)] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] hover:border-[var(--ink-primary)] hover:bg-[var(--bg-canvas)] transition cursor-pointer"
-                              title={`${formatHeartCount(work.likeCount, false)} hearts • Click to adjust`}
-                            >
-                              <span className="inline-flex items-center gap-1 text-[var(--ink-muted)] font-normal text-[10px]">
-                                <Heart className="h-3 w-3 fill-current text-[var(--ink-primary)]" />
-                                Hearts
-                              </span>
-                              <span>{formatHeartCount(work.likeCount, true)}</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const matched = matchedMock || work
-                                setSelectedWorkForSaves({
-                                  ...work,
-                                  ...matched,
-                                  id: work.id,
-                                  title: work.title,
-                                  saveCount: effectiveSaves,
-                                  totalSaves: effectiveSaves,
-                                })
-                              }}
-                              className="flex items-center justify-between gap-2 px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold text-[var(--ink-primary)] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] hover:border-[var(--ink-primary)] hover:bg-[var(--bg-canvas)] transition cursor-pointer"
-                              title={`${effectiveSaves.toLocaleString()} library saves • Click to adjust`}
-                            >
-                              <span className="inline-flex items-center gap-1 text-[var(--ink-muted)] font-normal text-[10px]">
-                                <Bookmark className="h-3 w-3 fill-current text-[var(--ink-primary)]" />
-                                Saves
-                              </span>
-                              <span>{effectiveSaves.toLocaleString()}</span>
-                            </button>
-                          </div>
-                        </td>
-
-                        {/* 6. Curation & Actions */}
-                        <td className="py-3.5 px-4 text-right min-w-[235px]">
-                          <div className="inline-flex flex-col items-end gap-1.5">
-                            {/* Primary Actions Row */}
-                            <div className="flex items-center justify-end gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => setSelectedWorkForDetails(work)}
-                                className="inline-flex items-center gap-1 rounded-md bg-[var(--ink-primary)] text-[var(--accent-contrast)] px-2.5 py-1 text-[11px] font-mono font-semibold hover:opacity-90 cursor-pointer shadow-2xs"
-                                title={`Inspect full details, chapters, metrics & audit logs for "${work.title}"`}
-                              >
-                                <FileSearch className="h-3 w-3" />
-                                <span>Details</span>
-                              </button>
-
-                              <Link
-                                to="/admin-work-editor/$workId"
-                                params={{ workId: work.id }}
-                                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-mono font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] no-underline cursor-pointer"
-                                title="Edit manuscript fields, acts, and chapters"
-                              >
-                                <Edit className="h-3 w-3" />
-                                <span>Edit</span>
-                              </Link>
-
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  openPostChapterModal(
-                                    { id: work.id, title: work.title },
-                                    work.author.name
-                                  )
-                                }
-                                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2 py-1 text-[11px] font-mono font-medium text-[var(--ink-primary)] hover:border-[var(--ink-primary)] cursor-pointer"
-                                title={`Add chapter to ${work.title}`}
-                              >
-                                <Plus className="h-3 w-3" />
-                                <span>Part</span>
-                              </button>
-                            </div>
-
-                            {/* Quick Curation & Utility Toggles Row */}
-                            <div className="flex items-center justify-end gap-1">
-                              <button
-                                type="button"
-                                disabled={togglingTrendingWorkId === work.id}
-                                onClick={() => handleToggleTrending(work)}
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono transition-all cursor-pointer border ${
-                                  work.trendingMarkedByAdmin
-                                    ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/40 font-semibold'
-                                    : 'bg-[var(--bg-subtle)] text-[var(--ink-muted)] border-[var(--border-subtle)] hover:text-[var(--ink-primary)]'
-                                }`}
-                                title={
-                                  work.trendingMarkedByAdmin
-                                    ? `Pinned to Trending • Click to unpin`
-                                    : `Pin "${work.title}" to Trending`
-                                }
-                              >
-                                <TrendingUp className="h-2.5 w-2.5" />
-                                <span>{work.trendingMarkedByAdmin ? 'Pinned' : 'Pin'}</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                disabled={togglingHitWorkId === work.id}
-                                onClick={() => handleToggleHatchpenHit(work)}
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono transition-all cursor-pointer border ${
-                                  work.isHatchpenHit
-                                    ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/40 font-semibold'
-                                    : 'bg-[var(--bg-subtle)] text-[var(--ink-muted)] border-[var(--border-subtle)] hover:text-[var(--ink-primary)]'
-                                }`}
-                                title={
-                                  work.isHatchpenHit
-                                    ? `Featured in HatchPen Hits • Click to remove`
-                                    : `Feature "${work.title}" in HatchPen Hits`
-                                }
-                              >
-                                <Flame className="h-2.5 w-2.5" />
-                                <span>Hit</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => openChangeCoverModal(work)}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[10px] font-mono text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:border-[var(--ink-primary)] cursor-pointer"
-                                title={`Change cover for "${work.title}"`}
-                              >
-                                <Camera className="h-2.5 w-2.5" />
-                                <span>Cover</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => openReassignModal(work)}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-purple-500/30 bg-purple-500/10 text-[10px] font-mono text-purple-500 hover:bg-purple-500/20 cursor-pointer"
-                                title={`Reassign ownership of "${work.title}"`}
-                              >
-                                <UserCheck className="h-2.5 w-2.5" />
-                              </button>
-                            </div>
-                          </div>
-                        </td>
-                      </tr>
-                    )
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Pagination Controls (50 per page) */}
-          {worksTotalPages > 1 && (
-            <div className="flex items-center justify-between pt-2 text-xs font-mono">
-              <span className="text-[var(--ink-muted)]">
-                Page {worksPage} of {worksTotalPages} ({worksTotalCount} total manuscripts)
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  disabled={worksPage <= 1 || loadingWorks}
-                  onClick={() => adminToken && fetchWorks(adminToken, worksPage - 1)}
-                  className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-40 cursor-pointer"
-                >
-                  Previous
-                </button>
-                <button
-                  disabled={worksPage >= worksTotalPages || loadingWorks}
-                  onClick={() => adminToken && fetchWorks(adminToken, worksPage + 1)}
-                  className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-40 cursor-pointer"
-                >
-                  Next
-                </button>
-              </div>
-            </div>
-          )}
-        </section>
-      ) : activeAdminSection === 'users' ? (
-        <>
-          {/* ACTIVE USERS TRACKING STATS BANNER (ADMIN STRICT) */}
-          <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-2xs flex items-center justify-between">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <span className="relative flex h-2.5 w-2.5">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                    <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
-                  </span>
-                  <span className="font-mono text-xs uppercase tracking-wider text-[var(--ink-muted)]">
-                    Live Online Now
-                  </span>
-                </div>
-                <p className="font-serif text-2xl font-bold text-[var(--ink-primary)]">
-                  {unifiedUsers.filter((u) => u.activeStatus === 'online').length}
-                </p>
-                <p className="text-[11px] text-[var(--ink-muted)]">
-                  Active within the last 5 minutes
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveFilter('online')}
-                className="text-xs font-mono font-medium text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
-              >
-                Filter &rarr;
-              </button>
-            </div>
-
-            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-2xs flex items-center justify-between">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <span className="h-2.5 w-2.5 rounded-full bg-amber-500"></span>
-                  <span className="font-mono text-xs uppercase tracking-wider text-[var(--ink-muted)]">
-                    Daily Active (24h)
-                  </span>
-                </div>
-                <p className="font-serif text-2xl font-bold text-[var(--ink-primary)]">
-                  {unifiedUsers.filter((u) => u.activeStatus === 'online' || u.activeStatus === 'today').length}
-                </p>
-                <p className="text-[11px] text-[var(--ink-muted)]">
-                  Active in past 24 hours
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveFilter('today')}
-                className="text-xs font-mono font-medium text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
-              >
-                Filter &rarr;
-              </button>
-            </div>
-
-            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-2xs flex items-center justify-between">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <span className="h-2.5 w-2.5 rounded-full bg-sky-500"></span>
-                  <span className="font-mono text-xs uppercase tracking-wider text-[var(--ink-muted)]">
-                    Weekly Active (7d)
-                  </span>
-                </div>
-                <p className="font-serif text-2xl font-bold text-[var(--ink-primary)]">
-                  {unifiedUsers.filter((u) => u.activeStatus === 'online' || u.activeStatus === 'today' || u.activeStatus === 'this_week').length}
-                </p>
-                <p className="text-[11px] text-[var(--ink-muted)]">
-                  Active in past 7 days
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveFilter('this_week')}
-                className="text-xs font-mono font-medium text-sky-600 dark:text-sky-400 hover:underline cursor-pointer"
-              >
-                Filter &rarr;
-              </button>
-            </div>
-          </section>
-
-          {/* FILTER & SEARCH CONTROLS */}
-          <section className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4">
-            {/* Search input */}
-            <div className="relative flex-1 max-w-md">
-              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--ink-muted)]" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search by name, email, handle or Clerk ID..."
-                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] pl-10 pr-4 py-2 text-xs text-[var(--ink-primary)] placeholder-[var(--ink-muted)] focus:outline-none focus:border-[var(--ink-primary)] transition-colors shadow-2xs"
-              />
-            </div>
-
-            {/* Filter Pills */}
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
-              <button
-                onClick={() => setActiveFilter('all')}
-                className={`px-3 py-1.5 rounded-full text-xs font-mono transition-all cursor-pointer ${
-                  activeFilter === 'all'
-                    ? 'bg-[var(--ink-primary)] text-[var(--accent-contrast)] font-semibold shadow-xs'
-                    : 'bg-[var(--bg-surface)] text-[var(--ink-muted)] border border-[var(--border-subtle)] hover:text-[var(--ink-primary)]'
-                }`}
-              >
-                All ({unifiedUsers.length})
-              </button>
-              <button
-                onClick={() => setActiveFilter('online')}
-                className={`px-3 py-1.5 rounded-full text-xs font-mono transition-all cursor-pointer flex items-center gap-1.5 ${
-                  activeFilter === 'online'
-                    ? 'bg-emerald-600 text-white font-semibold shadow-xs'
-                    : 'bg-[var(--bg-surface)] text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/40'
-                }`}
-              >
-                <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                Online ({unifiedUsers.filter((u) => u.activeStatus === 'online').length})
-              </button>
-              <button
-                onClick={() => setActiveFilter('today')}
-                className={`px-3 py-1.5 rounded-full text-xs font-mono transition-all cursor-pointer ${
-                  activeFilter === 'today'
-                    ? 'bg-amber-600 text-white font-semibold shadow-xs'
-                    : 'bg-[var(--bg-surface)] text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800 hover:bg-amber-50 dark:hover:bg-amber-950/40'
-                }`}
-              >
-                Active Today ({unifiedUsers.filter((u) => u.activeStatus === 'online' || u.activeStatus === 'today').length})
-              </button>
-              <button
-                onClick={() => setActiveFilter('this_week')}
-                className={`px-3 py-1.5 rounded-full text-xs font-mono transition-all cursor-pointer ${
-                  activeFilter === 'this_week'
-                    ? 'bg-sky-600 text-white font-semibold shadow-xs'
-                    : 'bg-[var(--bg-surface)] text-sky-700 dark:text-sky-400 border border-sky-200 dark:border-sky-800 hover:bg-sky-50 dark:hover:bg-sky-950/40'
-                }`}
-              >
-                Active This Week ({unifiedUsers.filter((u) => u.activeStatus === 'online' || u.activeStatus === 'today' || u.activeStatus === 'this_week').length})
-              </button>
-              <button
-                onClick={() => setActiveFilter('real')}
-                className={`px-3 py-1.5 rounded-full text-xs font-mono transition-all cursor-pointer ${
-                  activeFilter === 'real'
-                    ? 'bg-[var(--ink-primary)] text-[var(--accent-contrast)] font-semibold shadow-xs'
-                    : 'bg-[var(--bg-surface)] text-[var(--ink-muted)] border border-[var(--border-subtle)] hover:text-[var(--ink-primary)]'
-                }`}
-              >
-                Real ({unifiedUsers.filter((u) => !u.isMock).length})
-              </button>
-              <button
-                onClick={() => setActiveFilter('mock')}
-                className={`px-3 py-1.5 rounded-full text-xs font-mono transition-all cursor-pointer ${
-                  activeFilter === 'mock'
-                    ? 'bg-[var(--ink-primary)] text-[var(--accent-contrast)] font-semibold shadow-xs'
-                    : 'bg-[var(--bg-surface)] text-[var(--ink-muted)] border border-[var(--border-subtle)] hover:text-[var(--ink-primary)]'
-                }`}
-              >
-                Mock ({unifiedUsers.filter((u) => u.isMock).length})
-              </button>
-              <button
-                onClick={() => setActiveFilter('authors')}
-                className={`px-3 py-1.5 rounded-full text-xs font-mono transition-all cursor-pointer ${
-                  activeFilter === 'authors'
-                    ? 'bg-[var(--ink-primary)] text-[var(--accent-contrast)] font-semibold shadow-xs'
-                    : 'bg-[var(--bg-surface)] text-[var(--ink-muted)] border border-[var(--border-subtle)] hover:text-[var(--ink-primary)]'
-                }`}
-              >
-                Authors ({unifiedUsers.filter((u) => u.works.length > 0).length})
-              </button>
-              <button
-                onClick={() => setActiveFilter('readers')}
-                className={`px-3 py-1.5 rounded-full text-xs font-mono transition-all cursor-pointer ${
-                  activeFilter === 'readers'
-                    ? 'bg-[var(--ink-primary)] text-[var(--accent-contrast)] font-semibold shadow-xs'
-                    : 'bg-[var(--bg-surface)] text-[var(--ink-muted)] border border-[var(--border-subtle)] hover:text-[var(--ink-primary)]'
-                }`}
-              >
-                Readers ({unifiedUsers.filter((u) => u.readingProgress.length > 0).length})
-              </button>
-              <button
-                onClick={() => setActiveFilter('saved')}
-                className={`px-3 py-1.5 rounded-full text-xs font-mono transition-all cursor-pointer ${
-                  activeFilter === 'saved'
-                    ? 'bg-[var(--ink-primary)] text-[var(--accent-contrast)] font-semibold shadow-xs'
-                    : 'bg-[var(--bg-surface)] text-[var(--ink-muted)] border border-[var(--border-subtle)] hover:text-[var(--ink-primary)]'
-                }`}
-              >
-                Holders ({unifiedUsers.filter((u) => u.savedWorks.length > 0).length})
-              </button>
-            </div>
-          </section>
-
-      {/* USER LIST CARDS */}
-      <section className="space-y-6">
-        {loading ? (
-          <div className="py-24 text-center space-y-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-            <RefreshCw className="h-8 w-8 mx-auto text-[var(--ink-muted)] animate-spin" />
-            <p className="font-serif text-lg text-[var(--ink-primary)]">
-              Querying Clerk & Supabase Database Registries...
-            </p>
-          </div>
-        ) : filteredUsers.length === 0 ? (
-          <div className="py-20 text-center space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-            <Users className="h-10 w-10 mx-auto text-[var(--ink-faint)]" />
-            <h3 className="font-serif text-lg font-semibold text-[var(--ink-primary)]">
-              No matching accounts found
-            </h3>
-            <p className="text-xs text-[var(--ink-muted)]">
-              Try adjusting your query or filter parameters.
-            </p>
-          </div>
-        ) : (
-          filteredUsers.map((user) => {
-            const currentTab = activeTabByUser[user.clerkId] || 'works'
-            const statusColor =
-              user.activeStatus === 'online'
-                ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.8)]'
-                : user.activeStatus === 'today'
-                ? 'bg-amber-500'
-                : user.activeStatus === 'this_week'
-                ? 'bg-sky-500'
-                : 'bg-neutral-400 dark:bg-neutral-600'
-
-            return (
-              <div
-                key={user.clerkId}
-                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-xs space-y-6 transition-all hover:border-[var(--border-strong)]"
-              >
-                {/* USER IDENTITY ROW */}
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 pb-6 border-b border-[var(--border-subtle)]">
-                  
-                  {/* Left: Avatar & Meta */}
-                  <div className="flex items-start sm:items-center gap-4">
-                    <UnisexAvatar
-                      src={user.avatarUrl}
-                      name={user.displayName}
-                      size="xl"
-                      showStatus={true}
-                      statusColor={statusColor}
-                    />
-
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="font-serif text-lg font-semibold text-[var(--ink-primary)]">
-                          {user.displayName}
-                        </h3>
-                        <span className="font-mono text-xs text-[var(--ink-muted)]">
-                          @{user.username}
-                        </span>
-                        <Badge variant="subtle" size="sm" className="font-mono text-[10px]">
-                          {user.status}
-                        </Badge>
-                        {user.activeStatus === 'online' ? (
-                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-mono font-medium bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                            Online Now
-                          </span>
-                        ) : user.activeStatus === 'today' ? (
-                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-mono text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800">
-                            <span className="h-1.5 w-1.5 rounded-full bg-amber-500"></span>
-                            Active Today ({formatRelativeTimestamp(user.lastSeenAt)})
-                          </span>
-                        ) : user.activeStatus === 'this_week' ? (
-                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-mono text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-800">
-                            <span className="h-1.5 w-1.5 rounded-full bg-sky-500"></span>
-                            Active This Week ({formatRelativeTimestamp(user.lastSeenAt)})
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono text-[var(--ink-muted)] bg-[var(--bg-subtle)] border border-[var(--border-subtle)]">
-                            Last seen {formatRelativeTimestamp(user.lastSeenAt)}
-                          </span>
-                        )}
-                        {user.isMock ? (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
-                            Mock Persona
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-mono text-[var(--ink-muted)] bg-[var(--bg-subtle)] border border-[var(--border-subtle)]">
-                            Real User
-                          </span>
-                        )}
-                        {user.clerkId === currentClerkUser?.id && (
-                          <Badge variant="default" size="sm" className="font-mono text-[10px]">
-                            You (Current Session)
-                          </Badge>
-                        )}
-                        {inspectletSettings?.exclusions?.some(
-                          (e) =>
-                            e.identifier.toLowerCase() === user.clerkId.toLowerCase() ||
-                            (user.email && e.identifier.toLowerCase() === user.email.toLowerCase()) ||
-                            (user.username && e.identifier.toLowerCase() === user.username.toLowerCase())
-                        ) && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-medium bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
-                            <VideoOff className="h-3 w-3" />
-                            Recording Excluded
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--ink-muted)]">
-                        <span className="font-mono">{user.email}</span>
-                        <span>•</span>
-                        <div className="inline-flex items-center gap-1 font-mono text-[11px] bg-[var(--bg-subtle)] px-2 py-0.5 rounded border border-[var(--border-subtle)]">
-                          <span>{user.clerkId}</span>
-                          <button
-                            type="button"
-                            onClick={() => handleCopyId(user.clerkId)}
-                            className="hover:text-[var(--ink-primary)] cursor-pointer ml-1"
-                            title="Copy Clerk ID"
-                          >
-                            {copiedId === user.clerkId ? (
-                              <Check className="h-3 w-3 text-emerald-600" />
-                            ) : (
-                              <Copy className="h-3 w-3" />
-                            )}
-                          </button>
-                        </div>
-                        <span>•</span>
-                        <span className="text-[11px] font-mono">
-                          Joined {new Date(user.createdAt).toLocaleDateString()}
-                        </span>
-                        {user.lastSeenAt && (
-                          <>
-                            <span>•</span>
-                            <span className="text-[11px] font-mono text-[var(--ink-muted)]">
-                              Activity: {formatRelativeTimestamp(user.lastSeenAt)}
-                            </span>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Right: Actions */}
-                  <div className="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      leftIcon={<Mail className="h-3.5 w-3.5" />}
-                      onClick={() => {
-                        setMailCustomRecipients(user.email)
-                        setMailRecipientsMode('custom')
-                        setActiveAdminSection('mailer')
-                        showToast(`Direct mailer opened for ${user.displayName} (${user.email})`)
-                      }}
-                      title={user.email ? `Send direct email to ${user.email}` : 'No email address registered'}
-                      disabled={!user.email || user.isMock}
-                    >
-                      Email User
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      leftIcon={<Sliders className="h-3.5 w-3.5" />}
-                      onClick={() => openCustomizeUserModal(user)}
-                      title={`Customize profile and hide/show options for ${user.displayName}`}
-                    >
-                      Customize Profile
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      leftIcon={<FileText className="h-3.5 w-3.5" />}
-                      onClick={() => openPostWorkModal(user)}
-                      title={`Post manuscript under ${user.displayName}`}
-                    >
-                      Post Work as User
-                    </Button>
-                    {(() => {
-                      const isExcluded = Boolean(
-                        inspectletSettings?.exclusions?.some(
-                          (e) =>
-                            e.identifier.toLowerCase() === user.clerkId.toLowerCase() ||
-                            (user.email && e.identifier.toLowerCase() === user.email.toLowerCase()) ||
-                            (user.username && e.identifier.toLowerCase() === user.username.toLowerCase())
-                        )
-                      )
-                      return (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          leftIcon={
-                            isExcluded ? (
-                              <Video className="h-3.5 w-3.5 text-emerald-600" />
-                            ) : (
-                              <VideoOff className="h-3.5 w-3.5 text-rose-600" />
-                            )
-                          }
-                          onClick={() =>
-                            handleToggleInspectletExclusion(
-                              user.clerkId,
-                              !isExcluded,
-                              `Toggled by admin for @${user.username}`
-                            )
-                          }
-                          title={
-                            isExcluded
-                              ? `Allow Inspectlet recording for ${user.displayName}`
-                              : `Block / exclude Inspectlet recording for ${user.displayName}`
-                          }
-                          disabled={isInspectletLoading}
-                        >
-                          {isExcluded ? 'Allow Recording' : 'Exclude Recording'}
-                        </Button>
-                      )
-                    })()}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPurgeTarget(user)
-                        setPurgeConfirmText('')
-                        setPurgeResult(null)
-                      }}
-                      className="inline-flex items-center gap-2 rounded-lg border border-rose-300 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/20 px-4 py-2 text-xs font-semibold text-rose-700 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-900/40 hover:border-rose-400 transition-all cursor-pointer shadow-2xs"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      <span>Purge User Data</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* USER DETAILS TABS */}
-                <div className="space-y-4">
-                  <div className="flex items-center gap-2 border-b border-[var(--border-subtle)]">
-                    <button
-                      onClick={() =>
-                        setActiveTabByUser((prev) => ({ ...prev, [user.clerkId]: 'works' }))
-                      }
-                      className={`pb-2 text-xs font-mono transition-colors border-b-2 cursor-pointer ${
-                        currentTab === 'works'
-                          ? 'border-[var(--ink-primary)] text-[var(--ink-primary)] font-semibold'
-                          : 'border-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                      }`}
-                    >
-                      Authored Works ({user.works.length})
-                    </button>
-                    <button
-                      onClick={() =>
-                        setActiveTabByUser((prev) => ({ ...prev, [user.clerkId]: 'reading' }))
-                      }
-                      className={`pb-2 text-xs font-mono transition-colors border-b-2 cursor-pointer ${
-                        currentTab === 'reading'
-                          ? 'border-[var(--ink-primary)] text-[var(--ink-primary)] font-semibold'
-                          : 'border-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                      }`}
-                    >
-                      Currently Reading ({user.readingProgress.length})
-                    </button>
-                    <button
-                      onClick={() =>
-                        setActiveTabByUser((prev) => ({ ...prev, [user.clerkId]: 'interests' }))
-                      }
-                      className={`pb-2 text-xs font-mono transition-colors border-b-2 cursor-pointer ${
-                        currentTab === 'interests'
-                          ? 'border-[var(--ink-primary)] text-[var(--ink-primary)] font-semibold'
-                          : 'border-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                      }`}
-                    >
-                      Interests & Library ({user.interests.length})
-                    </button>
-                  </div>
-
-                  {/* TAB 1: AUTHORED WORKS */}
-                  {currentTab === 'works' && (
-                    <div>
-                      {user.works.length > 0 ? (
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                          {user.works.map((work) => (
-                            <div
-                              key={work.id}
-                              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3.5 space-y-2"
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="font-mono text-[10px] text-[var(--ink-faint)] uppercase">
-                                  {work.categoryName || 'Manuscript'}
-                                </span>
-                                <div className="flex items-center gap-1">
-                                  {work.publicationStatus && (
-                                    <span
-                                      className={`px-1.5 py-0.5 rounded border font-mono text-[9px] uppercase font-semibold ${
-                                        String(work.publicationStatus).toLowerCase() === 'published'
-                                          ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
-                                          : 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/20'
-                                      }`}
-                                    >
-                                      {work.publicationStatus}
-                                    </span>
-                                  )}
-                                  {work.visibility && (
-                                    <span className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-mono text-[9px] uppercase text-[var(--ink-muted)]">
-                                      {work.visibility}
-                                    </span>
-                                  )}
-                                  <Badge variant="outline" size="sm" className="font-mono text-[9px]">
-                                    {work.status}
-                                  </Badge>
-                                </div>
-                              </div>
-
-                              <h4 className="font-serif text-sm font-semibold text-[var(--ink-primary)] line-clamp-1">
-                                {work.title}
-                              </h4>
-
-                              <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)]">
-                                <div className="flex items-center gap-2.5 text-[11px] font-mono text-[var(--ink-muted)]">
-                                  <span>{work.chapterCount} Parts</span>
-                                  <span>•</span>
-                                  <span>{Number(work.wordCount ?? (work as any).word_count ?? 0).toLocaleString()} w</span>
-                                  <span>•</span>
-                                  <span className="inline-flex items-center gap-0.5" title={`${formatHeartCount(work.likeCount, false)} Hearts`}>
-                                    <Heart className="h-2.5 w-2.5 fill-current text-[var(--ink-primary)]" />
-                                    <span>{formatHeartCount(work.likeCount, true)}</span>
-                                  </span>
-                                </div>
-                                <div className="flex items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const matched = allWorks.find((w) => w.id === work.id) || {
-                                        ...work,
-                                        likeCount: work.likeCount || 0,
-                                        chapters: [],
-                                      }
-                                      setSelectedWorkForHearts(matched)
-                                    }}
-                                    className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[10px] font-mono font-medium text-[var(--ink-primary)] hover:border-[var(--ink-primary)] cursor-pointer"
-                                    title={`Adjust hearts for "${work.title}"`}
-                                  >
-                                    <Heart className="h-2.5 w-2.5 fill-current text-[var(--ink-primary)]" />
-                                    <span>Hearts</span>
-                                  </button>
-
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const matchedMock = allWorks.find(
-                                        (m) =>
-                                          m.id === work.id ||
-                                          m.title?.toLowerCase().trim() === work.title?.toLowerCase().trim()
-                                      )
-                                      const effectiveSaves = Math.max(
-                                        0,
-                                        Number(
-                                          work.saveCount ??
-                                          (work as any).totalSaves ??
-                                          (work as any).save_count ??
-                                          matchedMock?.totalSaves ??
-                                          (matchedMock as any)?.saveCount ??
-                                          0
-                                        )
-                                      )
-                                      setSelectedWorkForSaves({
-                                        ...work,
-                                        ...(matchedMock || {}),
-                                        id: work.id,
-                                        title: work.title,
-                                        saveCount: effectiveSaves,
-                                        totalSaves: effectiveSaves,
-                                      })
-                                    }}
-                                    className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[10px] font-mono font-medium text-[var(--ink-primary)] hover:border-[var(--ink-primary)] cursor-pointer"
-                                    title={`Adjust library saves for "${work.title}"`}
-                                  >
-                                    <Bookmark className="h-2.5 w-2.5 fill-current text-[var(--ink-primary)]" />
-                                    <span>
-                                      Saves (
-                                      {Math.max(
-                                        0,
-                                        Number(
-                                          work.saveCount ??
-                                          (work as any).totalSaves ??
-                                          (work as any).save_count ??
-                                          0
-                                        )
-                                      ).toLocaleString()}
-                                      )
-                                    </span>
-                                  </button>
-
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      openChangeCoverModal({
-                                        id: work.id,
-                                        title: work.title,
-                                        cover: (work as any).coverImage || (work as any).cover || null,
-                                        author: {
-                                          id: user.id,
-                                          name: user.displayName,
-                                          handle: user.username,
-                                          isMock: Boolean(user.isMock),
-                                        },
-                                        postedAt: (work as any).publishedAt || new Date().toISOString(),
-                                        viewCount: (work as any).views || 0,
-                                        likeCount: (work as any).likeCount || 0,
-                                        status: work.status || 'Ongoing',
-                                      })
-                                    }}
-                                    className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[10px] font-mono font-medium text-[var(--ink-primary)] hover:border-[var(--ink-primary)] cursor-pointer"
-                                    title={`Change cover image for "${work.title}"`}
-                                  >
-                                    <Camera className="h-2.5 w-2.5 text-[var(--ink-muted)]" />
-                                    <span>Cover</span>
-                                  </button>
-
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const matched = adminWorks.find((w) => w.id === work.id) || {
-                                        id: work.id,
-                                        title: work.title,
-                                        cover: (work as any).coverImage || (work as any).cover || null,
-                                        author: {
-                                          id: user.profileId || user.id,
-                                          name: user.displayName,
-                                          handle: user.username,
-                                          avatar: user.avatarUrl || null,
-                                          isMock: Boolean(user.isMock),
-                                        },
-                                        postedAt: (work as any).publishedAt || new Date().toISOString(),
-                                        viewCount: (work as any).views || 0,
-                                        likeCount: (work as any).likeCount || 0,
-                                        saveCount: (work as any).saveCount || 0,
-                                        status: work.status || 'Ongoing',
-                                        trendingMarkedByAdmin: false,
-                                      }
-                                      openReassignModal(matched as AdminWorkRow)
-                                    }}
-                                    className="inline-flex items-center gap-1 rounded border border-purple-500/30 bg-purple-500/10 px-2 py-1 text-[10px] font-mono font-medium text-purple-400 hover:bg-purple-500/20 hover:border-purple-500/50 cursor-pointer"
-                                    title={`Reassign "${work.title}" to another author`}
-                                  >
-                                    <UserCheck className="h-2.5 w-2.5" />
-                                    <span>Reassign</span>
-                                  </button>
-
-                                  <Link
-                                    to="/admin-work-editor/$workId"
-                                    params={{ workId: work.id }}
-                                    className="inline-flex items-center gap-1 rounded border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 py-1 text-[10px] font-mono font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] no-underline cursor-pointer"
-                                    title={`Edit "${work.title}" metadata, acts, and chapters`}
-                                  >
-                                    <Edit className="h-3 w-3" />
-                                    <span>Edit</span>
-                                  </Link>
-
-                                  <Button
-                                    variant="outline"
-                                    size="sm"
-                                    leftIcon={<Plus className="h-3 w-3" />}
-                                    onClick={() => openPostChapterModal(work, user.displayName)}
-                                    className="h-7 px-2 text-[10px]"
-                                    title={`Add a new Part / Chapter to "${work.title}"`}
-                                  >
-                                    Add Part
-                                  </Button>
-                                </div>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      ) : (
-                        <div className="p-4 rounded-lg bg-[var(--bg-subtle)] text-center text-xs text-[var(--ink-muted)] font-mono">
-                          No manuscripts authored or published by this user yet.
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* TAB 2: CURRENTLY READING */}
-                  {currentTab === 'reading' && (
-                    <div>
-                      {user.readingProgress.length > 0 ? (
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                          {user.readingProgress.map((item) => (
-                            <div
-                              key={item.workId}
-                              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4 space-y-3"
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <div className="space-y-0.5">
-                                  <h4 className="font-serif text-sm font-semibold text-[var(--ink-primary)] truncate">
-                                    {item.workTitle}
-                                  </h4>
-                                  <p className="font-mono text-[11px] text-[var(--ink-muted)]">
-                                    Chapter {item.chapterNumber}: {item.chapterTitle}
-                                  </p>
-                                </div>
-                                <span className="font-mono text-xs font-bold text-[var(--ink-primary)]">
-                                  {item.progressPercent}%
-                                </span>
-                              </div>
-
-                              {/* Progress bar */}
-                              <div className="h-1.5 w-full rounded-full bg-[var(--bg-canvas)] overflow-hidden">
-                                <div
-                                  className="h-full bg-[var(--ink-primary)] rounded-full transition-all"
-                                  style={{ width: `${item.progressPercent}%` }}
-                                />
-                              </div>
-
-                              <div className="flex items-center justify-between text-[10px] font-mono text-[var(--ink-faint)]">
-                                <span>Active session</span>
-                                <span>Last read: {item.lastReadAt}</span>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      ) : (
-                        <div className="p-4 rounded-lg bg-[var(--bg-subtle)] text-center text-xs text-[var(--ink-muted)] font-mono">
-                          No active reading progress records logged for this reader.
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* TAB 3: INTERESTS & LIBRARY */}
-                  {currentTab === 'interests' && (
-                    <div className="space-y-4">
-                      {/* Topic Tags */}
-                      <div className="space-y-1.5">
-                        <span className="font-mono text-[11px] uppercase tracking-wider text-[var(--ink-muted)]">
-                          Literary Preferences & Genres:
-                        </span>
-                        <div className="flex flex-wrap gap-1.5">
-                          {user.interests.length > 0 ? (
-                            user.interests.map((interest) => (
-                              <span
-                                key={interest}
-                                className="px-2.5 py-1 rounded bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-xs font-mono text-[var(--ink-secondary)] capitalize"
-                              >
-                                {interest}
-                              </span>
-                            ))
-                          ) : (
-                            <span className="text-xs font-mono italic text-[var(--ink-muted)]">
-                              No genres selected yet (Pending onboarding)
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Saved Manuscripts in Library */}
-                      <div className="space-y-2 pt-2">
-                        <span className="font-mono text-[11px] uppercase tracking-wider text-[var(--ink-muted)]">
-                          Saved in Personal Library ({user.savedWorks.length}):
-                        </span>
-                        {user.savedWorks.length > 0 ? (
-                          <div className="flex flex-wrap gap-2">
-                            {user.savedWorks.map((sw) => (
-                              <div
-                                key={sw.workId}
-                                className="flex items-center gap-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--ink-primary)]"
-                              >
-                                <Bookmark className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
-                                <span>{sw.workTitle}</span>
-                                {sw.categoryName && (
-                                  <span className="text-[10px] text-[var(--ink-muted)] bg-[var(--bg-base)] px-1.5 py-0.5 rounded border border-[var(--border-subtle)]">
-                                    {sw.categoryName}
-                                  </span>
-                                )}
-                              </div>
-                            ))}
-                          </div>
-                        ) : (
-                          <p className="text-xs font-mono text-[var(--ink-faint)]">
-                            User has not bookmarked any manuscripts to their reading library yet.
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-              </div>
-            )
-          })
-        )}
-      </section>
-        </>
-      ) : activeAdminSection === 'mailer' ? (
-        /* DIRECT MAILER SECTION (ANTI-SPAM HARDENED) */
-        <section className="space-y-8">
-          {/* DELIVERABILITY TRUST & ANTI-SPAM STATUS HEADER */}
-          <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/20 p-5 sm:p-6 shadow-xs">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-mono font-semibold bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800">
-                    <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                    Zero-Spam Hardening Active
-                  </span>
-                  <span className="text-[11px] font-mono text-emerald-700 dark:text-emerald-400">
-                    Domain: <strong className="font-semibold">hatchpen.com</strong> (Verified SPF, DKIM & DMARC)
-                  </span>
-                </div>
-                <h2 className="font-serif text-lg font-semibold text-[var(--ink-primary)]">
-                  High-Deliverability Editorial Mailer
-                </h2>
-                <p className="text-xs text-[var(--ink-muted)] max-w-2xl leading-relaxed">
-                  All outgoing emails are signed cryptographically with DKIM and verified with SPF on <code className="font-mono text-emerald-700 dark:text-emerald-300">hatchpen.com</code>. Every dispatch auto-generates dual multipart MIME (HTML + Clean Plain-Text) and includes CAN-SPAM compliant footers so messages land directly in Primary Inboxes rather than Spam or Promotions.
-                </p>
-              </div>
-
-              {/* 4 Invariant Badges */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 shrink-0">
-                <div className="rounded-lg bg-[var(--bg-surface)] border border-emerald-200 dark:border-emerald-900/40 p-2.5 text-center">
-                  <div className="text-[10px] font-mono text-[var(--ink-muted)]">DKIM & SPF</div>
-                  <div className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">Aligned</div>
-                </div>
-                <div className="rounded-lg bg-[var(--bg-surface)] border border-emerald-200 dark:border-emerald-900/40 p-2.5 text-center">
-                  <div className="text-[10px] font-mono text-[var(--ink-muted)]">MIME Mode</div>
-                  <div className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">HTML + Text</div>
-                </div>
-                <div className="rounded-lg bg-[var(--bg-surface)] border border-emerald-200 dark:border-emerald-900/40 p-2.5 text-center">
-                  <div className="text-[10px] font-mono text-[var(--ink-muted)]">CAN-SPAM</div>
-                  <div className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">Compliant</div>
-                </div>
-                <div className="rounded-lg bg-[var(--bg-surface)] border border-emerald-200 dark:border-emerald-900/40 p-2.5 text-center">
-                  <div className="text-[10px] font-mono text-[var(--ink-muted)]">Active Users</div>
-                  <div className="text-xs font-semibold text-[var(--ink-primary)]">{realUsersWithEmail.length} reachable</div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* MAIN 2-COLUMN MAILER INTERFACE */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-            
-            {/* LEFT COLUMN: COMPOSER (lg:col-span-7) */}
-            <div className="lg:col-span-7 space-y-6">
-              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-xs space-y-6">
-                <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-4">
-                  <div className="flex items-center gap-2">
-                    <Mail className="h-4 w-4 text-[var(--ink-primary)]" />
-                    <h3 className="font-serif text-base font-semibold text-[var(--ink-primary)]">
-                      Compose Dispatch
-                    </h3>
-                  </div>
-                  <span className="font-mono text-xs text-[var(--ink-muted)]">
-                    Target: {targetRecipientEmails.length} recipient{targetRecipientEmails.length === 1 ? '' : 's'}
-                  </span>
-                </div>
-
-                {/* 1. SENDER IDENTITY SELECTOR */}
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-mono font-semibold text-[var(--ink-primary)] flex items-center gap-1.5">
-                      <AtSign className="h-3.5 w-3.5 text-amber-500" />
-                      Sender Identity (From Address)
-                    </label>
-                    <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400">
-                      Domain locked to @hatchpen.com for SPF
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    {[
-                      {
-                        id: 'editorial',
-                        title: 'HatchPen Editorial',
-                        email: 'editorial@hatchpen.com',
-                        desc: 'Best for book recommendations & community news',
-                      },
-                      {
-                        id: 'team',
-                        title: 'Syed from HatchPen',
-                        email: 'team@hatchpen.com',
-                        desc: 'Personal founder note (highest inbox & open rate)',
-                      },
-                      {
-                        id: 'welcome',
-                        title: 'HatchPen',
-                        email: 'welcome@hatchpen.com',
-                        desc: 'Official platform identity & updates',
-                      },
-                      {
-                        id: 'notifications',
-                        title: 'HatchPen Updates',
-                        email: 'notifications@hatchpen.com',
-                        desc: 'System maintenance & operational notices',
-                      },
-                    ].map((preset) => (
-                      <div
-                        key={preset.id}
-                        onClick={() => setMailFromPreset(preset.id as any)}
-                        className={`p-3 rounded-lg border text-left cursor-pointer transition-all ${
-                          mailFromPreset === preset.id
-                            ? 'border-amber-500 bg-amber-50/40 dark:bg-amber-950/20 ring-1 ring-amber-500/40'
-                            : 'border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-subtle)]'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-semibold text-[var(--ink-primary)]">
-                            {preset.title}
-                          </span>
-                          {mailFromPreset === preset.id && (
-                            <CheckCircle2 className="h-3.5 w-3.5 text-amber-500" />
-                          )}
-                        </div>
-                        <div className="text-[11px] font-mono text-[var(--ink-muted)] mt-0.5">
-                          {preset.email}
-                        </div>
-                        <div className="text-[10px] text-[var(--ink-faint)] mt-1">
-                          {preset.desc}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-
-                  {/* Custom Sender Prefix Option */}
-                  <div className="pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setMailFromPreset(mailFromPreset === 'custom' ? 'editorial' : 'custom')}
-                      className="text-xs font-mono text-amber-600 dark:text-amber-400 hover:underline cursor-pointer inline-flex items-center gap-1"
-                    >
-                      <span>{mailFromPreset === 'custom' ? '← Back to Presets' : '+ Use Custom Sender Prefix on @hatchpen.com'}</span>
-                    </button>
-
-                    {mailFromPreset === 'custom' && (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3 p-3.5 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50/20 dark:bg-amber-950/10">
-                        <div className="space-y-1">
-                          <label className="text-[11px] font-mono text-[var(--ink-muted)]">Display Name</label>
-                          <input
-                            type="text"
-                            value={mailCustomName}
-                            onChange={(e) => setMailCustomName(e.target.value)}
-                            placeholder="e.g. HatchPen Curators"
-                            className="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--ink-primary)]"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <label className="text-[11px] font-mono text-[var(--ink-muted)]">Email Prefix (@hatchpen.com)</label>
-                          <div className="flex items-center rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
-                            <input
-                              type="text"
-                              value={mailCustomPrefix}
-                              onChange={(e) => setMailCustomPrefix(e.target.value)}
-                              placeholder="curators"
-                              className="w-full px-2.5 py-1.5 text-xs text-[var(--ink-primary)] focus:outline-none"
-                            />
-                            <span className="px-2 text-xs font-mono text-[var(--ink-muted)] bg-[var(--bg-subtle)] border-l border-[var(--border-subtle)]">
-                              @hatchpen.com
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Reply-To Config */}
-                  <div className="pt-2 border-t border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <label className="text-xs font-mono text-[var(--ink-muted)]">
-                      Reply-To Address (User replies go here):
-                    </label>
-                    <input
-                      type="email"
-                      value={mailReplyTo}
-                      onChange={(e) => setMailReplyTo(e.target.value)}
-                      placeholder="zaidi.yam5@gmail.com"
-                      className="rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-xs font-mono text-[var(--ink-primary)] focus:outline-none focus:border-[var(--ink-primary)] w-full sm:w-64"
-                    />
-                  </div>
-                </div>
-
-                {/* 2. RECIPIENTS MODE */}
-                <div className="space-y-3 pt-4 border-t border-[var(--border-subtle)]">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-mono font-semibold text-[var(--ink-primary)]">
-                      Audience & Recipients
-                    </label>
-                    <div className="inline-flex rounded-md p-0.5 bg-[var(--bg-subtle)] border border-[var(--border-subtle)]">
-                      <button
-                        type="button"
-                        onClick={() => setMailRecipientsMode('custom')}
-                        className={`px-3 py-1 rounded text-xs font-mono transition-all cursor-pointer ${
-                          mailRecipientsMode === 'custom'
-                            ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] font-semibold shadow-2xs'
-                            : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                        }`}
-                      >
-                        Specific Email(s)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setMailRecipientsMode('all')}
-                        className={`px-3 py-1 rounded text-xs font-mono transition-all cursor-pointer ${
-                          mailRecipientsMode === 'all'
-                            ? 'bg-[var(--bg-surface)] text-[var(--ink-primary)] font-semibold shadow-2xs'
-                            : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                        }`}
-                      >
-                        All Registered Users ({realUsersWithEmail.length})
-                      </button>
-                    </div>
-                  </div>
-
-                  {mailRecipientsMode === 'custom' ? (
-                    <div className="space-y-1.5">
-                      <textarea
-                        rows={2}
-                        value={mailCustomRecipients}
-                        onChange={(e) => setMailCustomRecipients(e.target.value)}
-                        placeholder="Enter email addresses separated by commas or newlines (e.g. reader@example.com, author@example.com)..."
-                        className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 text-xs font-mono text-[var(--ink-primary)] placeholder-[var(--ink-muted)] focus:outline-none focus:border-[var(--ink-primary)]"
-                      />
-                      <div className="flex items-center justify-between text-[11px] font-mono text-[var(--ink-muted)]">
-                        <span>{targetRecipientEmails.length} valid destination address{targetRecipientEmails.length === 1 ? '' : 'es'} parsed</span>
-                        <button
-                          type="button"
-                          onClick={() => setMailCustomRecipients('zaidi.yam5@gmail.com')}
-                          className="text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
-                        >
-                          Fill with my email (zaidi.yam5@gmail.com)
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="p-3.5 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50/30 dark:bg-amber-950/20 text-xs text-amber-900 dark:text-amber-200 space-y-1">
-                      <div className="font-semibold flex items-center gap-1.5">
-                        <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
-                        Broadcast Mode Selected
-                      </div>
-                      <p className="text-[11px] leading-relaxed">
-                        This email will be delivered individually to all <strong>{realUsersWithEmail.length}</strong> real registered accounts in Clerk/Supabase. Mock personas are automatically filtered out.
-                      </p>
-                    </div>
-                  )}
-                </div>
-
-                {/* 3. EMAIL CONTENT COMPOSER */}
-                <div className="space-y-4 pt-4 border-t border-[var(--border-subtle)]">
-                  {/* Delivery & Layout Mode (Primary Inbox Optimization) */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <label className="text-xs font-mono font-semibold text-[var(--ink-primary)]">
-                        Delivery &amp; Layout Style
-                      </label>
-                      <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 font-medium">
-                        {mailLayoutMode === 'personal' ? '🎯 High Primary Inbox Delivery' : '📰 Editorial Magazine Layout'}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setMailLayoutMode('personal')}
-                        className={`p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
-                          mailLayoutMode === 'personal'
-                            ? 'border-emerald-500 bg-emerald-50/50 dark:bg-emerald-950/20 text-[var(--ink-primary)] font-semibold'
-                            : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                        }`}
-                      >
-                        <div className="text-xs font-medium flex items-center gap-1.5">
-                          <span>✉️ Personal 1-on-1 Letter</span>
-                          {mailLayoutMode === 'personal' && (
-                            <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400 ml-auto shrink-0" />
-                          )}
-                        </div>
-                        <p className="text-[10px] text-[var(--ink-muted)] mt-0.5 font-normal leading-normal">
-                          No marketing banners or buttons. High probability of landing in Gmail Primary tab.
-                        </p>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setMailLayoutMode('newsletter')}
-                        className={`p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
-                          mailLayoutMode === 'newsletter'
-                            ? 'border-amber-500 bg-amber-50/50 dark:bg-amber-950/20 text-[var(--ink-primary)] font-semibold'
-                            : 'border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                        }`}
-                      >
-                        <div className="text-xs font-medium flex items-center gap-1.5">
-                          <span>📰 Editorial Newsletter</span>
-                          {mailLayoutMode === 'newsletter' && (
-                            <Check className="h-3 w-3 text-amber-600 dark:text-amber-400 ml-auto shrink-0" />
-                          )}
-                        </div>
-                        <p className="text-[10px] text-[var(--ink-muted)] mt-0.5 font-normal leading-normal">
-                          Dark header banner, "Editorial Note" badge, and large CTA button.
-                        </p>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Subject Line + Spam Detector */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <label className="text-xs font-mono font-semibold text-[var(--ink-primary)]">
-                        Subject Line
-                      </label>
-                      <div className="flex items-center gap-2">
-                        {spamAnalysis.warnings.length === 0 && mailSubject.trim() && (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-mono font-semibold text-emerald-600 dark:text-emerald-400">
-                            <Check className="h-3 w-3" />
-                            Spam Risk: Minimal
-                          </span>
-                        )}
-                        <span className="text-[10px] font-mono text-[var(--ink-muted)]">
-                          {mailSubject.length} chars
-                        </span>
-                      </div>
-                    </div>
-
-                    <input
-                      type="text"
-                      value={mailSubject}
-                      onChange={(e) => setMailSubject(e.target.value)}
-                      placeholder="e.g. New Serialized Releases This Week on HatchPen"
-                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2.5 text-sm text-[var(--ink-primary)] placeholder-[var(--ink-muted)] focus:outline-none focus:border-[var(--ink-primary)]"
-                    />
-
-                    {/* Spam Warnings */}
-                    {spamAnalysis.warnings.length > 0 && (
-                      <div className="space-y-1 pt-1">
-                        {spamAnalysis.warnings.map((warn, i) => (
-                          <div key={i} className="flex items-center gap-1.5 text-[11px] font-mono text-amber-600 dark:text-amber-400">
-                            <AlertCircle className="h-3 w-3 shrink-0" />
-                            <span>{warn}</span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Headline (Optional) */}
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-mono font-semibold text-[var(--ink-primary)] flex items-center justify-between">
-                      <span>Editorial Headline (Optional)</span>
-                      <span className="text-[10px] font-mono text-[var(--ink-muted)]">Renders as serif title</span>
-                    </label>
-                    <input
-                      type="text"
-                      value={mailHeadline}
-                      onChange={(e) => setMailHeadline(e.target.value)}
-                      placeholder="e.g. Three New Novels Have Arrived in the Atelier"
-                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs text-[var(--ink-primary)] placeholder-[var(--ink-muted)] focus:outline-none focus:border-[var(--ink-primary)]"
-                    />
-                  </div>
-
-                  {/* Message Body */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <label className="text-xs font-mono font-semibold text-[var(--ink-primary)]">
-                        Message Body
-                      </label>
-                      <span className="text-[10px] font-mono text-[var(--ink-muted)]">
-                        Separate paragraphs with blank lines
-                      </span>
-                    </div>
-
-                    <textarea
-                      rows={6}
-                      value={mailBody}
-                      onChange={(e) => setMailBody(e.target.value)}
-                      placeholder="Write your email message here. Blank lines between sentences will automatically turn into elegant editorial paragraphs..."
-                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3.5 text-xs text-[var(--ink-primary)] placeholder-[var(--ink-muted)] focus:outline-none focus:border-[var(--ink-primary)] leading-relaxed font-sans"
-                    />
-
-                    {/* Quick Link/Button Snippet Inserters */}
-                    <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] font-mono">
-                      <span className="text-[var(--ink-muted)]">Insert:</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMailBody((prev) => `${prev.trim()}\n\n[button: Pick up where you left off](https://hatchpen.com/works/pleasure-after-dark)`)
-                        }}
-                        className="px-2 py-0.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-surface)] text-[var(--ink-primary)] cursor-pointer text-[10px]"
-                        title="Inserts an email-safe black action button snippet"
-                      >
-                        + Black Button
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMailBody((prev) => `${prev.trim()}\n\n[Continue reading](https://hatchpen.com/works/pleasure-after-dark)`)
-                        }}
-                        className="px-2 py-0.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-surface)] text-[var(--ink-primary)] cursor-pointer text-[10px]"
-                        title="Inserts a clean blue text link snippet"
-                      >
-                        + Simple Link
-                      </button>
-                      <span className="text-[10px] text-[var(--ink-muted)] ml-auto">
-                        Supports [button: Text](url) &amp; [Text](url)
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Optional Call to Action Button */}
-                  <div className="space-y-2 pt-2 border-t border-[var(--border-subtle)]">
-                    <label className="text-xs font-mono font-semibold text-[var(--ink-primary)]">
-                      Call to Action Button (Optional)
-                    </label>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <input
-                        type="text"
-                        value={mailCtaText}
-                        onChange={(e) => setMailCtaText(e.target.value)}
-                        placeholder="Button Text (e.g. Read Chapter One)"
-                        className="rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs text-[var(--ink-primary)] placeholder-[var(--ink-muted)] focus:outline-none"
-                      />
-                      <input
-                        type="url"
-                        value={mailCtaUrl}
-                        onChange={(e) => setMailCtaUrl(e.target.value)}
-                        placeholder="Button URL (e.g. https://hatchpen.com/discover)"
-                        className="rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1.5 text-xs text-[var(--ink-primary)] placeholder-[var(--ink-muted)] focus:outline-none"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* 4. ACTIONS & STATUS */}
-                <div className="pt-4 border-t border-[var(--border-subtle)] space-y-3">
-                  {mailSendResult && (
-                    <div
-                      className={`p-3 rounded-lg border text-xs font-mono flex items-center gap-2 ${
-                        mailSendResult.success
-                          ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300'
-                          : 'border-rose-300 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/30 text-rose-800 dark:text-rose-300'
-                      }`}
-                    >
-                      {mailSendResult.success ? (
-                        <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-                      ) : (
-                        <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />
-                      )}
-                      <span>{mailSendResult.message}</span>
-                    </div>
-                  )}
-
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <button
-                      type="button"
-                      disabled={isSendingTestMail || !mailSubject.trim() || !mailBody.trim()}
-                      onClick={handleSendTestEmailToMyself}
-                      className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-subtle)] text-xs font-mono font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-surface)] disabled:opacity-40 transition-all cursor-pointer shadow-2xs"
-                      title="Send a real test email to zaidi.yam5@gmail.com to check inbox placement"
-                    >
-                      <Inbox className={`h-3.5 w-3.5 ${isSendingTestMail ? 'animate-spin' : ''}`} />
-                      <span>{isSendingTestMail ? 'Dispatching Test...' : 'Send 1-Click Test to Myself'}</span>
-                    </button>
-
-                    <div className="flex items-center gap-2.5">
-                      <button
-                        type="button"
-                        onClick={() => setShowFormatsModal(true)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-surface)] text-xs font-mono text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] cursor-pointer transition-colors shadow-2xs"
-                        title="View link and button formatting shortcuts and deliverability guide"
-                      >
-                        <HelpCircle className="h-3.5 w-3.5 text-amber-500" />
-                        <span>Sending Formats</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMailSubject('')
-                          setMailHeadline('')
-                          setMailBody('')
-                          setMailCtaText('')
-                          setMailCtaUrl('')
-                          setMailSendResult(null)
-                        }}
-                        className="px-3 py-2 text-xs font-mono text-[var(--ink-muted)] hover:text-[var(--ink-primary)] cursor-pointer"
-                      >
-                        Reset Form
-                      </button>
-
-                      <Button
-                        variant="primary"
-                        size="md"
-                        leftIcon={<Send className={`h-3.5 w-3.5 ${isSendingMail ? 'animate-spin' : ''}`} />}
-                        disabled={isSendingMail || targetRecipientEmails.length === 0 || !mailSubject.trim() || !mailBody.trim()}
-                        onClick={handleSendDirectEmail}
-                        title={`Send dispatch to ${targetRecipientEmails.length} recipient(s)`}
-                      >
-                        {isSendingMail
-                          ? 'Dispatching via Resend...'
-                          : `Send Email (${targetRecipientEmails.length})`}
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-
-              </div>
-            </div>
-
-            {/* RIGHT COLUMN: LIVE DESKTOP/MOBILE PREVIEW (lg:col-span-5) */}
-            <div className="lg:col-span-5 space-y-4 lg:sticky lg:top-6">
-              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-xs space-y-4">
-                <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
-                  <div className="flex items-center gap-2">
-                    <Eye className="h-4 w-4 text-[var(--ink-primary)]" />
-                    <h4 className="font-serif text-sm font-semibold text-[var(--ink-primary)]">
-                      Recipient Inbox Preview
-                    </h4>
-                  </div>
-                  <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 rounded border border-emerald-200 dark:border-emerald-800">
-                    Live WYSIWYG
-                  </span>
-                </div>
-
-                {/* Email Envelope Meta */}
-                <div className="rounded-lg bg-[var(--bg-subtle)] p-3 border border-[var(--border-subtle)] space-y-1.5 text-xs font-mono">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[var(--ink-muted)] w-14 shrink-0">From:</span>
-                    <span className="text-[var(--ink-primary)] font-semibold truncate">{resolvedFromSender}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[var(--ink-muted)] w-14 shrink-0">Reply-To:</span>
-                    <span className="text-[var(--ink-muted)] truncate">{mailReplyTo || 'welcome@hatchpen.com'}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[var(--ink-muted)] w-14 shrink-0">To:</span>
-                    <span className="text-[var(--ink-muted)] truncate">
-                      {targetRecipientEmails.length > 0
-                        ? targetRecipientEmails.slice(0, 2).join(', ') + (targetRecipientEmails.length > 2 ? ` (+${targetRecipientEmails.length - 2} more)` : '')
-                        : 'recipient@domain.com'}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2 pt-1 border-t border-[var(--border-subtle)]">
-                    <span className="text-[var(--ink-muted)] w-14 shrink-0">Subject:</span>
-                    <span className="text-[var(--ink-primary)] font-semibold truncate">
-                      {mailSubject.trim() || '(No subject entered yet)'}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Visual Email Card Canvas */}
-                <div className="rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white text-neutral-900 overflow-hidden shadow-md">
-                  {/* Brand Banner - Only in Newsletter Mode */}
-                  {mailLayoutMode === 'newsletter' ? (
-                    <div className="bg-[#121214] p-5 text-white border-b-2 border-amber-600 flex items-center justify-between">
-                      <div>
-                        <div className="font-serif text-lg font-bold tracking-tight text-white">HatchPen</div>
-                        <div className="text-[10px] text-neutral-400">A Quieter Place for Bolder Stories</div>
-                      </div>
-                      <span className="text-[9px] font-mono text-neutral-300 bg-white/10 px-2 py-0.5 rounded">
-                        Editorial Note
-                      </span>
-                    </div>
-                  ) : (
-                    <div className="bg-emerald-50/60 dark:bg-emerald-950/20 px-4 py-2 border-b border-emerald-100 dark:border-emerald-900/40 flex items-center justify-between text-[10px] font-mono text-emerald-700 dark:text-emerald-400">
-                      <span>✉️ Personal 1-on-1 Letter Format</span>
-                      <span>Primary Inbox Optimized</span>
-                    </div>
-                  )}
-
-                  {/* Body Content */}
-                  <div className="p-6 space-y-4">
-                    {mailHeadline && (
-                      <h3 className="font-serif text-base font-semibold text-neutral-900 leading-snug">
-                        {mailHeadline}
-                      </h3>
-                    )}
-
-                    <div className="text-xs text-neutral-700 space-y-2.5 leading-relaxed font-sans">
-                      {mailBody.trim() ? (
-                        mailBody.split(/\n{2,}/).map((p, idx) => {
-                          const btnSoloMatch = p.trim().match(/^\[(?:button|btn):\s*([^\]]+)\]\((https?:\/\/[^\s\)]+)\)$/i)
-                          if (btnSoloMatch) {
-                            return (
-                              <div key={idx} className="py-1">
-                                <span className="inline-block bg-[#111111] text-white text-xs font-semibold px-4 py-2 rounded-lg shadow-xs">
-                                  {btnSoloMatch[1]} &rarr;
-                                </span>
-                              </div>
-                            )
-                          }
-
-                          const parts = []
-                          const regex = /\[(?:button|btn):\s*([^\]]+)\]\((https?:\/\/[^\s\)]+)\)|\[([^\]]+)\]\((https?:\/\/[^\s\)]+)\)|(https?:\/\/[^\s<)"']+)/gi
-                          let lastIndex = 0
-                          let match: RegExpExecArray | null
-                          while ((match = regex.exec(p)) !== null) {
-                            if (match.index > lastIndex) {
-                              parts.push(p.substring(lastIndex, match.index))
-                            }
-                            if (match[1] && match[2]) {
-                              parts.push(
-                                <span key={match.index} className="inline-block mx-1 my-1">
-                                  <span className="bg-[#111111] text-white text-[11px] font-semibold px-3 py-1.5 rounded-md">
-                                    {match[1]} &rarr;
-                                  </span>
-                                </span>
-                              )
-                            } else if (match[3] && match[4]) {
-                              parts.push(
-                                <a key={match.index} href={match[4]} target="_blank" rel="noreferrer" className="text-blue-600 underline font-medium">
-                                  {match[3]}
-                                </a>
-                              )
-                            } else if (match[5]) {
-                              parts.push(
-                                <a key={match.index} href={match[5]} target="_blank" rel="noreferrer" className="text-blue-600 underline">
-                                  {match[5]}
-                                </a>
-                              )
-                            }
-                            lastIndex = regex.lastIndex
-                          }
-                          if (lastIndex < p.length) {
-                            parts.push(p.substring(lastIndex))
-                          }
-
-                          return (
-                            <p key={idx} className="m-0">
-                              {parts.length > 0 ? parts : p}
-                            </p>
-                          )
-                        })
-                      ) : (
-                        <p className="text-neutral-400 italic">
-                          Write your email content on the left to see the live rendering here...
-                        </p>
-                      )}
-                    </div>
-
-                    {/* CTA Button / Text Link Mock */}
-                    {mailCtaText && (
-                      <div className="pt-2">
-                        {mailLayoutMode === 'newsletter' ? (
-                          <span className="inline-block bg-[#111111] text-white text-xs font-semibold px-4 py-2 rounded-lg">
-                            {mailCtaText} &rarr;
-                          </span>
-                        ) : (
-                          <span className="text-xs text-blue-600 font-semibold underline inline-block">
-                            {mailCtaText} &rarr;
-                          </span>
-                        )}
-                      </div>
-                    )}
-
-                    {/* Sign-off */}
-                    <div className="pt-4 border-t border-neutral-100 text-xs text-neutral-600">
-                      <div>Warm regards,</div>
-                      <div className="font-serif italic font-semibold text-neutral-800">
-                        {resolvedFromSender.includes('<') ? resolvedFromSender.split('<')[0].trim() : 'The HatchPen Team'}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Anti-Spam Footer */}
-                  {mailLayoutMode === 'newsletter' ? (
-                    <div className="bg-[#fafaf8] p-4 border-t border-neutral-200 text-[9px] text-neutral-500 font-sans space-y-1">
-                      <div className="font-semibold text-neutral-600">HatchPen Publishing &bull; Serialized Indie Literature</div>
-                      <div>You received this communication as a registered member on hatchpen.com.</div>
-                      <div className="text-neutral-400">SPF Pass &bull; DKIM Signed &bull; DMARC Verified &bull; hatchpen.com</div>
-                    </div>
-                  ) : (
-                    <div className="p-3 border-t border-neutral-100 text-[9px] text-neutral-400 font-sans text-center">
-                      Sent to registered members on hatchpen.com.
-                    </div>
-                  )}
-                </div>
-
-                {/* Tip callout */}
-                <div className="text-[11px] font-mono text-[var(--ink-muted)] flex items-start gap-1.5 p-2 rounded bg-[var(--bg-subtle)]">
-                  <Info className="h-3.5 w-3.5 text-amber-500 shrink-0 mt-0.5" />
-                  <span>
-                    Pro-tip: Test sending to yourself first using the <strong>1-Click Test</strong> button to preview directly in your Gmail app.
-                  </span>
-                </div>
-              </div>
-            </div>
-
-          </div>
-        </section>
-      ) : activeAdminSection === 'inspectlet' ? (
-        /* INSPECTLET SESSION RECORDING SECTION */
-        <section className="space-y-8">
-          {/* HEADER & GUARANTEE BANNER */}
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 sm:p-6 shadow-xs">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-mono font-semibold bg-indigo-100 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300 border border-indigo-300 dark:border-indigo-800">
-                    <Video className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-                    Inspectlet Session Controls
-                  </span>
-                  {isLocalhostEnvironment() ? (
-                    <span className="inline-flex items-center gap-1 text-[11px] font-mono text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 px-2 py-0.5 rounded border border-amber-300 dark:border-amber-800">
-                      <ShieldCheck className="h-3 w-3" />
-                      Localhost: Recording Blocked
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 text-[11px] font-mono text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 rounded border border-emerald-300 dark:border-emerald-800">
-                      Production Mode
-                    </span>
-                  )}
-                </div>
-                <h2 className="font-serif text-lg font-semibold text-[var(--ink-primary)]">
-                  Session Replay & Privacy Controls
-                </h2>
-                <p className="text-xs text-[var(--ink-muted)] max-w-2xl leading-relaxed">
-                  Configure real-time Inspectlet session recording for production readers. Localhost development environments and Administrator accounts excluded below are strictly blocked from session recording—preventing test pollution and preserving reader privacy.
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleSaveInspectletConfig(undefined, !inspectletSettings?.enabled)}
-                  disabled={isInspectletLoading}
-                  className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border text-xs font-mono font-medium transition-all cursor-pointer shadow-2xs ${
-                    inspectletSettings?.enabled
-                      ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100'
-                      : 'border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-300 hover:bg-rose-100'
-                  }`}
-                >
-                  {inspectletSettings?.enabled ? (
-                    <>
-                      <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                      <span>Recording: Enabled</span>
-                    </>
-                  ) : (
-                    <>
-                      <X className="h-4 w-4 text-rose-600" />
-                      <span>Recording: Disabled</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* CONFIGURATION CARDS */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {/* Card 1: Localhost Guard */}
-            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-xs space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-xs uppercase tracking-wider text-[var(--ink-muted)] font-semibold">
-                  Localhost Protection
-                </span>
-                <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span>
-              </div>
-              <p className="font-serif text-base font-semibold text-[var(--ink-primary)]">
-                Strict Zero-Recording Rule
-              </p>
-              <p className="text-xs text-[var(--ink-muted)] leading-relaxed">
-                Localhost, 127.0.0.1, and .local origins are blocked client-side before any network request or script tag is created.
-              </p>
-            </div>
-
-            {/* Card 2: Inspectlet Website ID (WID) */}
-            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-xs space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-xs uppercase tracking-wider text-[var(--ink-muted)] font-semibold">
-                  Inspectlet Website ID (WID)
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={inspectletWidInput}
-                  onChange={(e) => setInspectletWidInput(e.target.value)}
-                  placeholder="e.g. 123456789"
-                  className="flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs font-mono text-[var(--ink-primary)] focus:outline-none focus:border-[var(--ink-primary)]"
-                />
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={() => handleSaveInspectletConfig(inspectletWidInput)}
-                  disabled={isInspectletLoading}
-                >
-                  Save
-                </Button>
-              </div>
-              <p className="text-[11px] text-[var(--ink-muted)] font-mono">
-                Active WID: {inspectletSettings?.wid ? <code className="font-semibold text-[var(--ink-primary)]">{inspectletSettings.wid}</code> : '<Not Configured>'}
-              </p>
-            </div>
-
-            {/* Card 3: Excluded Accounts Summary */}
-            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-xs space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-xs uppercase tracking-wider text-[var(--ink-muted)] font-semibold">
-                  Excluded Accounts
-                </span>
-                <span className="font-mono text-xs text-rose-600 dark:text-rose-400 font-bold">
-                  {inspectletSettings?.exclusions?.length || 0} Blocked
-                </span>
-              </div>
-              <p className="font-serif text-base font-semibold text-[var(--ink-primary)]">
-                Targeted Exclusion Policy
-              </p>
-              <p className="text-xs text-[var(--ink-muted)] leading-relaxed">
-                Excluded accounts are blocked dynamically across all their active browser sessions and devices.
-              </p>
-            </div>
-          </div>
-
-          {/* EXCLUSION MANAGEMENT PANEL */}
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 sm:p-6 shadow-xs space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[var(--border-subtle)]">
-              <div>
-                <h3 className="font-serif text-base font-semibold text-[var(--ink-primary)]">
-                  Exclude Account From Recording
-                </h3>
-                <p className="text-xs text-[var(--ink-muted)] mt-0.5">
-                  Enter a Clerk User ID, registered email address, or username to block session recording.
-                </p>
-              </div>
-            </div>
-
-            {/* Manual Exclusion Form */}
-            <form onSubmit={handleAddManualExclusion} className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-              <div className="sm:col-span-5 space-y-1">
-                <label className="text-xs font-mono text-[var(--ink-muted)]">
-                  Account Identifier (Clerk ID, Email, or @Username) *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={manualExclusionInput}
-                  onChange={(e) => setManualExclusionInput(e.target.value)}
-                  placeholder="e.g. user_2... or admin@hatchpen.com"
-                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs font-mono text-[var(--ink-primary)] focus:outline-none focus:border-[var(--ink-primary)]"
-                />
-              </div>
-
-              <div className="sm:col-span-5 space-y-1">
-                <label className="text-xs font-mono text-[var(--ink-muted)]">
-                  Exclusion Reason (Optional)
-                </label>
-                <input
-                  type="text"
-                  value={manualExclusionReason}
-                  onChange={(e) => setManualExclusionReason(e.target.value)}
-                  placeholder="e.g. Administrator account / Internal QA"
-                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--ink-primary)] focus:outline-none focus:border-[var(--ink-primary)]"
-                />
-              </div>
-
-              <div className="sm:col-span-2">
-                <Button
-                  type="submit"
-                  variant="primary"
-                  size="md"
-                  className="w-full"
-                  disabled={isInspectletLoading || !manualExclusionInput.trim()}
-                >
-                  Block Account
-                </Button>
-              </div>
-            </form>
-
-            {/* Excluded Accounts Table / List */}
-            <div className="space-y-3 pt-2">
-              <h4 className="font-mono text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-                Currently Excluded Accounts ({inspectletSettings?.exclusions?.length || 0})
-              </h4>
-
-              {!inspectletSettings?.exclusions || inspectletSettings.exclusions.length === 0 ? (
-                <div className="py-8 text-center rounded-lg border border-dashed border-[var(--border-subtle)] p-6 space-y-1">
-                  <p className="font-serif text-sm text-[var(--ink-muted)]">
-                    No accounts are currently excluded.
-                  </p>
-                  <p className="text-xs text-[var(--ink-muted)]">
-                    Use the form above or click &ldquo;Exclude Recording&rdquo; on any user card in the Users registry.
-                  </p>
-                </div>
-              ) : (
-                <div className="overflow-x-auto rounded-lg border border-[var(--border-subtle)]">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-[var(--bg-subtle)] text-[var(--ink-muted)] font-mono uppercase text-[10px] border-b border-[var(--border-subtle)]">
-                      <tr>
-                        <th className="py-2.5 px-3.5">Identifier</th>
-                        <th className="py-2.5 px-3.5">Reason</th>
-                        <th className="py-2.5 px-3.5">Excluded On</th>
-                        <th className="py-2.5 px-3.5 text-right">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[var(--border-subtle)] font-mono">
-                      {inspectletSettings.exclusions.map((item) => (
-                        <tr key={item.id} className="hover:bg-[var(--bg-subtle)]/40 transition-colors">
-                          <td className="py-2.5 px-3.5 font-semibold text-[var(--ink-primary)]">
-                            {item.identifier}
-                          </td>
-                          <td className="py-2.5 px-3.5 text-[var(--ink-muted)] font-sans">
-                            {item.reason || 'Administrator exclusion'}
-                          </td>
-                          <td className="py-2.5 px-3.5 text-[var(--ink-muted)]">
-                            {new Date(item.createdAt).toLocaleDateString()}
-                          </td>
-                          <td className="py-2.5 px-3.5 text-right font-sans">
-                            <Button
-                              variant="subtle"
-                              size="sm"
-                              onClick={() => handleToggleInspectletExclusion(item.identifier, false)}
-                              disabled={isInspectletLoading}
-                            >
-                              Remove Exclusion
-                            </Button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          </div>
-        </section>
-      ) : activeAdminSection === 'indexing' ? (
-        /* SEO & INDEXNOW REAL-TIME AUTOMATION SECTION */
-        <section className="space-y-8">
-          {/* HEADER BANNER */}
-          <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/20 p-5 sm:p-6 shadow-xs">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <Radio className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
-                  <h2 className="font-serif text-lg sm:text-xl font-bold text-[var(--ink-primary)]">
-                    IndexNow &amp; Real-Time Search Engine Pings
-                  </h2>
-                  <span className="rounded-full bg-emerald-100 dark:bg-emerald-900 text-emerald-800 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700 px-2.5 py-0.5 text-[10px] font-mono font-bold">
-                    Protocol Active
-                  </span>
-                </div>
-                <p className="text-xs text-[var(--ink-muted)] max-w-2xl leading-relaxed">
-                  Bypasses slow crawler delays by pushing newly published chapters, manuscripts, and hub pages instantly to Microsoft Bing, Yandex, Seznam, and Naver with simultaneous WebSub RSS and Sitemap notifications.
-                </p>
-              </div>
-
-              <div className="flex items-center gap-3">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={loadIndexNowStatus}
-                  disabled={isLoadingIndexNow}
-                  className="font-mono text-xs flex items-center gap-1.5"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${isLoadingIndexNow ? 'animate-spin' : ''}`} />
-                  <span>Refresh Protocol Status</span>
-                </Button>
-              </div>
-            </div>
-
-            {/* Quick Status Bar */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-5 mt-5 border-t border-emerald-200/60 dark:border-emerald-900/40 font-mono text-xs">
-              <div className="flex items-center gap-2">
-                <span className="text-[var(--ink-muted)]">Active Key:</span>
-                <span className="font-semibold text-[var(--ink-primary)]">
-                  {indexNowStatus?.key || 'hatchpen-indexnow-key'}
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="text-[var(--ink-muted)]">Verification File:</span>
-                <a
-                  href={indexNowStatus?.verificationUrl || 'https://hatchpen.com/hatchpen-indexnow-key.txt'}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="font-semibold text-emerald-700 dark:text-emerald-300 underline inline-flex items-center gap-1"
-                >
-                  <span>key.txt</span>
-                  <ExternalLink className="h-3 w-3" />
-                </a>
-                <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold">✓ Live</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="text-[var(--ink-muted)]">Live Sitemap URLs:</span>
-                <span className="font-semibold text-[var(--ink-primary)]">
-                  {indexNowStatus?.totalIndexedUrlsInSitemap ? `${indexNowStatus.totalIndexedUrlsInSitemap} URLs` : '150+ URLs'}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* TWO COLUMN ACTIONS: BULK SUBMISSION & TARGETED URL PING */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* CARD 1: CATALOG-WIDE SUBMISSION */}
-            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 sm:p-6 shadow-xs flex flex-col justify-between space-y-4">
-              <div className="space-y-2">
-                <div className="flex items-center gap-2 text-[var(--ink-primary)] font-serif text-base font-bold">
-                  <Zap className="h-4 w-4 text-[var(--accent)]" />
-                  <h3>Submit Entire Catalog to IndexNow</h3>
-                </div>
-                <p className="text-xs text-[var(--ink-muted)] leading-relaxed">
-                  Queries all public, indexable stories, published chapters, author profiles, and curated browsing shelves directly from the database and dispatches them in one bulk batch to the IndexNow protocol network.
-                </p>
-              </div>
-
-              {indexNowSubmitResult && (
-                <div
-                  className={`p-3.5 rounded-lg border text-xs font-mono ${
-                    indexNowSubmitResult.success
-                      ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
-                      : 'bg-rose-50 dark:bg-rose-950/40 border-rose-300 dark:border-rose-800 text-rose-900 dark:text-rose-200'
-                  }`}
-                >
-                  <div className="font-semibold flex items-center gap-1.5">
-                    {indexNowSubmitResult.success ? (
-                      <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                    ) : (
-                      <AlertCircle className="h-4 w-4 text-rose-600 dark:text-rose-400" />
-                    )}
-                    <span>{indexNowSubmitResult.success ? 'Success' : 'Notice'}</span>
-                  </div>
-                  <p className="mt-1">{indexNowSubmitResult.message}</p>
-                  {indexNowSubmitResult.totalUrls > 0 && (
-                    <p className="text-[10px] mt-1 opacity-80">
-                      Total Dispatched: {indexNowSubmitResult.totalUrls} URLs
-                    </p>
-                  )}
-                </div>
-              )}
-
-              <div>
-                <Button
-                  variant="primary"
-                  size="md"
-                  onClick={handleBulkSubmitCatalogToIndexNow}
-                  disabled={isSubmittingCatalogIndexNow}
-                  className="w-full font-mono text-xs flex items-center justify-center gap-2"
-                >
-                  {isSubmittingCatalogIndexNow ? (
-                    <>
-                      <RefreshCw className="h-4 w-4 animate-spin" />
-                      <span>Submitting Catalog to IndexNow...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Radio className="h-4 w-4" />
-                      <span>Submit All Sitemap URLs to IndexNow Now</span>
-                    </>
-                  )}
-                </Button>
-              </div>
-            </div>
-
-            {/* CARD 2: TARGETED URL PING */}
-            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 sm:p-6 shadow-xs flex flex-col justify-between space-y-4">
-              <div className="space-y-2">
-                <div className="flex items-center gap-2 text-[var(--ink-primary)] font-serif text-base font-bold">
-                  <Send className="h-4 w-4 text-[var(--accent)]" />
-                  <h3>Ping Specific URL / Path</h3>
-                </div>
-                <p className="text-xs text-[var(--ink-muted)] leading-relaxed">
-                  Enter an absolute or relative HatchPen path (e.g. <code className="font-mono text-[11px] bg-[var(--bg-subtle)] px-1 py-0.5 rounded">/works/pleasure-after-dark</code>) to instantly ping Microsoft Bing, IndexNow, and sitemap listeners.
-                </p>
-              </div>
-
-              <form onSubmit={handleCustomPingUrl} className="space-y-3">
-                <div className="relative">
-                  <input
-                    type="text"
-                    value={customPingUrlInput}
-                    onChange={(e) => setCustomPingUrlInput(e.target.value)}
-                    placeholder="/works/slug or https://hatchpen.com/read/slug/ch-1"
-                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--ink-primary)] font-mono placeholder:text-[var(--ink-faint)] focus:outline-hidden focus:border-[var(--accent)]"
-                  />
-                </div>
-
-                {customPingResult && (
-                  <div
-                    className={`p-2.5 rounded-lg border text-xs font-mono ${
-                      customPingResult.success
-                        ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
-                        : 'bg-rose-50 dark:bg-rose-950/40 border-rose-300 dark:border-rose-800 text-rose-900 dark:text-rose-200'
-                    }`}
-                  >
-                    {customPingResult.message}
-                  </div>
-                )}
-
-                <Button
-                  type="submit"
-                  variant="subtle"
-                  size="md"
-                  disabled={isPingingCustomUrl || !customPingUrlInput.trim()}
-                  className="w-full font-mono text-xs flex items-center justify-center gap-2"
-                >
-                  {isPingingCustomUrl ? (
-                    <>
-                      <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                      <span>Dispatching Notification...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Send className="h-3.5 w-3.5" />
-                      <span>Ping Targeted URL</span>
-                    </>
-                  )}
-                </Button>
-              </form>
-            </div>
-          </div>
-
-          {/* NETWORK PARTICIPANTS & PROTOCOL DIAGNOSTICS */}
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 sm:p-6 shadow-xs space-y-4">
-            <h3 className="font-serif text-base font-bold text-[var(--ink-primary)]">
-              Supported Search Engine Networks &amp; Live Triggers
-            </h3>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="p-3.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-xs text-[var(--ink-primary)]">Microsoft Bing</span>
-                  <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 font-bold">Active</span>
-                </div>
-                <p className="text-[11px] text-[var(--ink-muted)]">
-                  IndexNow Protocol + Sitemap Ping (`https://www.bing.com/ping`)
-                </p>
-              </div>
-
-              <div className="p-3.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-xs text-[var(--ink-primary)]">Yandex Search</span>
-                  <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 font-bold">Active</span>
-                </div>
-                <p className="text-[11px] text-[var(--ink-muted)]">
-                  Direct IndexNow endpoint listener across Eastern Europe &amp; Global.
-                </p>
-              </div>
-
-              <div className="p-3.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-xs text-[var(--ink-primary)]">Seznam.cz &amp; Naver</span>
-                  <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 font-bold">Active</span>
-                </div>
-                <p className="text-[11px] text-[var(--ink-muted)]">
-                  Participating IndexNow search partners in EU and South Korea.
-                </p>
-              </div>
-
-              <div className="p-3.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/40 space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-xs text-[var(--ink-primary)]">WebSub &amp; Sitemaps</span>
-                  <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 font-bold">Active</span>
-                </div>
-                <p className="text-[11px] text-[var(--ink-muted)]">
-                  PubSubHubbub hub (`pubsubhubbub.appspot.com`) for real-time RSS updates.
-                </p>
-              </div>
-            </div>
-
-            <div className="p-3.5 rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50/50 dark:bg-amber-950/20 text-xs text-amber-900 dark:text-amber-200 space-y-1">
-              <span className="font-semibold font-mono text-[11px] uppercase tracking-wide">
-                Automatic Background Triggering Invariant:
-              </span>
-              <p className="leading-relaxed">
-                Whenever a writer publishes a new chapter or updates a manuscript via HatchPen Drafting Desk, the system automatically triggers a non-blocking background notification with the story URL, chapter URL, author profile, and literary genre hub URL without slowing down the writer's experience.
-              </p>
-            </div>
-          </div>
-        </section>
-      ) : activeAdminSection === 'contests' ? (
-        /* WRITING CONTESTS ADMINISTRATION SECTION */
-        <section className="space-y-8">
-          {/* BANNER */}
-          <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/50 dark:bg-amber-950/20 p-5 sm:p-6 shadow-xs">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <Trophy className="h-5 w-5 text-amber-600 dark:text-amber-400" />
-                  <h2 className="font-serif text-lg sm:text-xl font-bold text-[var(--ink-primary)]">
-                    Monthly Indie Writer Contest Administration
-                  </h2>
-                  <span className="rounded-full bg-amber-100 dark:bg-amber-900 text-amber-800 dark:text-amber-200 border border-amber-300 dark:border-amber-700 px-2.5 py-0.5 text-[10px] font-mono font-bold">
-                    ₹{adminContestData?.contest?.prize_inr || 2000} Payout
-                  </span>
-                </div>
-                <p className="text-xs text-[var(--ink-muted)] max-w-2xl leading-relaxed">
-                  Configure monthly contest themes, category restrictions, inspect participating manuscripts, access verified author UPI IDs, and declare official winners based on maximum reader likes.
-                </p>
-              </div>
-
-              <div className="flex items-center gap-3">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={loadAdminContest}
-                  disabled={isLoadingContest}
-                  className="font-mono text-xs flex items-center gap-1.5"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${isLoadingContest ? 'animate-spin' : ''}`} />
-                  <span>Refresh Entries</span>
-                </Button>
-              </div>
-            </div>
-          </div>
-
-          {/* TWO COLUMN GRID: CONTEST CONFIGURATION & CONTEST METRICS */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            {/* CONFIGURATION FORM */}
-            <div className="lg:col-span-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 sm:p-6 space-y-4">
-              <div className="flex items-center gap-2 text-[var(--ink-primary)] font-serif text-base font-bold">
-                <Sparkles className="h-4 w-4 text-[var(--accent)]" />
-                <h3>Contest Settings</h3>
-              </div>
-
-              <form onSubmit={handleSaveContest} className="space-y-3.5">
-                {adminContestData?.contest?.end_date &&
-                  new Date(adminContestData.contest.end_date).getTime() < Date.now() &&
-                  adminContestData.contest.status === 'active' && (
-                    <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] font-mono text-amber-700 dark:text-amber-300">
-                      Stored window expired ({String(adminContestData.contest.end_date).slice(0, 10)}). Save as Active to automatically roll dates to the current month.
-                    </div>
-                  )}
-
-                <div className="space-y-1">
-                  <label className="text-xs font-mono text-[var(--ink-muted)]">
-                    Contest Title
-                  </label>
-                  <input
-                    type="text"
-                    value={contestTitleInput}
-                    onChange={(e) => setContestTitleInput(e.target.value)}
-                    placeholder="e.g. The HatchPen Indie Writer Contest — ₹2,000 Cash Prize"
-                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--ink-primary)] font-medium focus:outline-hidden focus:border-[var(--ink-primary)]"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-mono text-[var(--ink-muted)]">
-                    Theme / Prompt Title
-                  </label>
-                  <input
-                    type="text"
-                    value={contestThemeInput}
-                    onChange={(e) => setContestThemeInput(e.target.value)}
-                    placeholder="e.g. Open Theme or Winter Thrillers"
-                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--ink-primary)] font-medium focus:outline-hidden focus:border-[var(--ink-primary)]"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-mono text-[var(--ink-muted)] flex items-center justify-between">
-                    <span>Genre (Important • Highlighted in Contest)</span>
-                    <span className="text-[10px] text-amber-600 dark:text-amber-400 font-semibold uppercase">Key Focus</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={contestGenreInput}
-                    onChange={(e) => setContestGenreInput(e.target.value)}
-                    placeholder="e.g. All Genres, Mystery & Thriller, Romance, Sci-Fi..."
-                    className="w-full rounded-lg border border-amber-500/40 bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--ink-primary)] font-medium focus:outline-hidden focus:border-amber-500"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-mono text-[var(--ink-muted)]">
-                    Category Restriction
-                  </label>
-                  <select
-                    value={contestCategoryInput}
-                    onChange={(e) => setContestCategoryInput(e.target.value)}
-                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--ink-primary)] font-medium focus:outline-hidden focus:border-[var(--ink-primary)]"
-                  >
-                    <option value="all">All Categories (Open)</option>
-                    <option value="Novels">Novels</option>
-                    <option value="Short Stories">Short Stories</option>
-                    <option value="Serialized Fiction">Serialized Fiction</option>
-                    <option value="Flash Fiction">Flash Fiction</option>
-                    <option value="Poetry">Poetry</option>
-                    <option value="Essays">Essays</option>
-                  </select>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <label className="text-xs font-mono text-[var(--ink-muted)]">
-                      Prize (INR)
-                    </label>
-                    <input
-                      type="number"
-                      value={contestPrizeInput}
-                      onChange={(e) => setContestPrizeInput(e.target.value)}
-                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--ink-primary)] font-mono focus:outline-hidden focus:border-[var(--ink-primary)]"
-                    />
-                  </div>
-
-                  <div className="space-y-1">
-                    <label className="text-xs font-mono text-[var(--ink-muted)]">
-                      Contest Status
-                    </label>
-                    <select
-                      value={contestStatusInput}
-                      onChange={(e) => setContestStatusInput(e.target.value as any)}
-                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--ink-primary)] font-medium focus:outline-hidden focus:border-[var(--ink-primary)]"
-                    >
-                      <option value="active">Active (Open)</option>
-                      <option value="evaluating">Evaluating (Review)</option>
-                      <option value="completed">Completed (Winner Set)</option>
-                      <option value="upcoming">Upcoming</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <label className="text-xs font-mono text-[var(--ink-muted)]">
-                      Start Date (UTC)
-                    </label>
-                    <input
-                      type="date"
-                      value={contestStartDateInput}
-                      onChange={(e) => setContestStartDateInput(e.target.value)}
-                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--ink-primary)] font-mono focus:outline-hidden focus:border-[var(--ink-primary)]"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-xs font-mono text-[var(--ink-muted)]">
-                      End Date (UTC)
-                    </label>
-                    <input
-                      type="date"
-                      value={contestEndDateInput}
-                      onChange={(e) => setContestEndDateInput(e.target.value)}
-                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--ink-primary)] font-mono focus:outline-hidden focus:border-[var(--ink-primary)]"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-mono text-[var(--ink-muted)]">
-                    Rules / Notes (Optional)
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={contestRulesInput}
-                    onChange={(e) => setContestRulesInput(e.target.value)}
-                    placeholder="e.g. Maximum verified reader likes wins."
-                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--ink-primary)] font-medium focus:outline-hidden focus:border-[var(--ink-primary)]"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  {(() => {
-                    const activeParticipantsCount = Number(
-                      adminContestData?.activeEntriesCount ??
-                        (adminContestData?.entries || []).filter(
-                          (e: any) =>
-                            e.isActiveParticipant !== false &&
-                            ['accepted', 'winner'].includes(String(e.status || '').toLowerCase()) &&
-                            String(e.work?.publication_status || '').toLowerCase() === 'published' &&
-                            String(e.work?.visibility || '').toLowerCase() === 'public'
-                        ).length
-                    )
-                    const totalRowsCount = Number(
-                      adminContestData?.totalEntriesCount ?? (adminContestData?.entries?.length || 0)
-                    )
-                    const boostNum = Math.max(0, Number(contestBoostInput) || 0)
-                    return (
-                      <>
-                        <div className="flex items-center justify-between">
-                          <label className="text-xs font-mono text-[var(--ink-muted)]">
-                            Extra Contestants Count (Boost)
-                          </label>
-                          <span className="text-[10px] font-mono text-[var(--ink-tertiary)]">
-                            Total Shown Publicly: {activeParticipantsCount + boostNum}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setContestBoostInput(String(Math.max(0, (Number(contestBoostInput) || 0) - 1)))}
-                            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs font-mono font-bold text-[var(--ink-primary)] hover:border-[var(--ink-primary)] cursor-pointer"
-                            aria-label="Decrease extra contestants count"
-                          >
-                            −
-                          </button>
-                          <input
-                            type="number"
-                            min={0}
-                            value={contestBoostInput}
-                            onChange={(e) => setContestBoostInput(e.target.value)}
-                            className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--ink-primary)] font-mono focus:outline-hidden focus:border-[var(--ink-primary)]"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setContestBoostInput(String(Math.max(0, (Number(contestBoostInput) || 0) + 1)))}
-                            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs font-mono font-bold text-[var(--ink-primary)] hover:border-[var(--ink-primary)] cursor-pointer"
-                            aria-label="Increase extra contestants count"
-                          >
-                            +
-                          </button>
-                        </div>
-                        <p className="text-[10px] text-[var(--ink-muted)] font-mono">
-                          Active real participants: {activeParticipantsCount}
-                          {totalRowsCount > activeParticipantsCount
-                            ? ` (${totalRowsCount} total rows excl. inactive)`
-                            : ''}. Public total = {activeParticipantsCount} active + {boostNum} boost.
-                        </p>
-                      </>
-                    )
-                  })()}
-                </div>
-
-                {contestUpdateNotice && (
-                  <p
-                    className={`text-xs font-mono font-medium ${
-                      contestUpdateNotice.type === 'error'
-                        ? 'text-red-600 dark:text-red-400'
-                        : 'text-emerald-600 dark:text-emerald-400'
-                    }`}
-                  >
-                    {contestUpdateNotice.message}
-                  </p>
-                )}
-
-                <Button
-                  type="submit"
-                  variant="primary"
-                  size="md"
-                  disabled={isSavingContest}
-                  className="w-full font-mono text-xs flex items-center justify-center gap-2 mt-2"
-                >
-                  {isSavingContest ? (
-                    <>
-                      <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                      <span>Saving Settings...</span>
-                    </>
-                  ) : (
-                    <span>Save Contest Configuration</span>
-                  )}
-                </Button>
-              </form>
-            </div>
-
-            {/* PARTICIPATING ENTRIES & UPI REGISTRY */}
-            <div className="lg:col-span-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 sm:p-6 space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-[var(--ink-primary)] font-serif text-base font-bold">
-                  <Users className="h-4 w-4 text-[var(--accent)]" />
-                  <h3>
-                    Active Participants (
-                    {adminContestData?.activeEntriesCount ??
-                      (adminContestData?.entries || []).filter((e: any) => e.isActiveParticipant !== false).length}
-                    )
-                  </h3>
-                </div>
-                <span className="text-xs font-mono text-[var(--ink-muted)]">
-                  Total Public: {(adminContestData?.activeEntriesCount ?? adminContestData?.entries?.length ?? 0) + Math.max(0, Number(contestBoostInput) || 0)}
-                </span>
-              </div>
-
-              {!adminContestData?.entries || adminContestData.entries.length === 0 ? (
-                <div className="py-12 text-center rounded-lg border border-dashed border-[var(--border-subtle)] p-6 space-y-2">
-                  <Trophy className="h-8 w-8 text-[var(--ink-tertiary)] mx-auto" />
-                  <p className="font-serif text-sm text-[var(--ink-muted)]">
-                    No manuscripts have been entered into this month's contest yet.
-                  </p>
-                  <p className="text-xs text-[var(--ink-muted)]">
-                    Authors can enter their stories via the public <code className="font-mono bg-[var(--bg-subtle)] px-1 py-0.5 rounded">/writing-contests</code> page.
-                  </p>
-                </div>
-              ) : (
-                <div className="overflow-x-auto rounded-lg border border-[var(--border-subtle)]">
-                  <table className="w-full text-left text-xs border-collapse">
-                    <thead className="bg-[var(--bg-subtle)] border-b border-[var(--border-subtle)] font-mono text-[11px] text-[var(--ink-muted)]">
-                      <tr>
-                        <th className="py-2.5 px-3">Rank</th>
-                        <th className="py-2.5 px-3">Manuscript</th>
-                        <th className="py-2.5 px-3">Author</th>
-                        <th className="py-2.5 px-3">UPI ID (For Payout)</th>
-                        <th className="py-2.5 px-3 text-right">Likes</th>
-                        <th className="py-2.5 px-3 text-right">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[var(--border-subtle)] font-sans">
-                      {[...adminContestData.entries]
-                        .sort((a, b) => Number(b.work?.like_count || 0) - Number(a.work?.like_count || 0))
-                        .map((entry, idx) => {
-                          const isWinner = adminContestData?.contest?.winner_work_id === entry.work?.id
-                          return (
-                            <tr
-                              key={entry.id}
-                              className={`hover:bg-[var(--bg-subtle)]/50 transition-colors ${
-                                isWinner ? 'bg-amber-500/10' : ''
-                              }`}
-                            >
-                              <td className="py-2.5 px-3 font-mono font-bold">
-                                {idx === 0 ? '🥇 #1' : idx === 1 ? '🥈 #2' : idx === 2 ? '🥉 #3' : `#${idx + 1}`}
-                              </td>
-                              <td className="py-2.5 px-3 max-w-[180px]">
-                                <a
-                                  href={`/works/${entry.work?.slug || entry.work?.id}`}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="font-medium text-[var(--ink-primary)] hover:underline truncate block"
-                                >
-                                  {entry.work?.title || 'Untitled Work'}
-                                </a>
-                                <span className="text-[10px] text-[var(--ink-tertiary)] flex flex-wrap items-center gap-1.5 mt-0.5">
-                                  <span>{entry.work?.category || 'Fiction'}</span>
-                                  {entry.work?.publication_status && (
-                                    <span
-                                      className={`px-1.5 py-0.5 rounded border font-mono text-[9px] uppercase font-semibold ${
-                                        String(entry.work.publication_status).toLowerCase() === 'published'
-                                          ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
-                                          : 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/20'
-                                      }`}
-                                    >
-                                      {entry.work.publication_status}
-                                    </span>
-                                  )}
-                                  {entry.work?.visibility && (
-                                    <span className="px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] border border-[var(--border-subtle)] font-mono text-[9px] uppercase text-[var(--ink-muted)]">
-                                      {entry.work.visibility}
-                                    </span>
-                                  )}
-                                </span>
-                              </td>
-                              <td className="py-2.5 px-3">
-                                <span className="font-medium text-[var(--ink-primary)] block">
-                                  {entry.author?.display_name || entry.author?.full_name || entry.author?.username}
-                                </span>
-                                <span className="font-mono text-[10px] text-[var(--ink-tertiary)]">
-                                  @{entry.author?.username}
-                                </span>
-                                {entry.isActiveParticipant === false && (
-                                  <span className="mt-0.5 inline-block px-1.5 py-0.5 rounded bg-red-500/10 border border-red-500/20 font-mono text-[9px] text-red-600 dark:text-red-400">
-                                    Inactive ({entry.status !== 'accepted' && entry.status !== 'winner' ? entry.status : 'Hidden/Draft'})
-                                  </span>
-                                )}
-                              </td>
-                              <td className="py-2.5 px-3 font-mono">
-                                <div className="flex items-center gap-1.5">
-                                  {entry.upi_id && entry.upi_id !== 'pending_winner_payout' ? (
-                                    <>
-                                      <span className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-semibold text-[11px] select-all">
-                                        {entry.upi_id}
-                                      </span>
-                                      <button
-                                        onClick={() => {
-                                          navigator.clipboard.writeText(entry.upi_id)
-                                          setCopiedId(entry.id)
-                                          setTimeout(() => setCopiedId(null), 2000)
-                                        }}
-                                        className="p-1 rounded hover:bg-[var(--bg-subtle)] text-[var(--ink-muted)] transition-colors cursor-pointer"
-                                        title="Copy UPI ID"
-                                      >
-                                        {copiedId === entry.id ? (
-                                          <Check className="h-3 w-3 text-emerald-600" />
-                                        ) : (
-                                          <Copy className="h-3 w-3" />
-                                        )}
-                                      </button>
-                                    </>
-                                  ) : (
-                                    <span className="px-2 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--ink-muted)] border border-[var(--border-subtle)] text-[11px]">
-                                      Pending Winner Payout
-                                    </span>
-                                  )}
-                                </div>
-                              </td>
-                              <td className="py-2.5 px-3 text-right font-mono font-bold text-[var(--ink-primary)]">
-                                {formatHeartCount(entry.work?.like_count || 0)}
-                              </td>
-                              <td className="py-2.5 px-3 text-right">
-                                {isWinner ? (
-                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500 text-white font-mono text-[10px] font-bold">
-                                    <Trophy className="h-3 w-3" />
-                                    <span>Winner</span>
-                                  </span>
-                                ) : (
-                                  <button
-                                    onClick={() => handleSelectWinner(entry.work?.id)}
-                                    disabled={isSavingContest}
-                                    className="px-2.5 py-1 rounded-md bg-[var(--ink-primary)] text-[var(--accent-contrast)] hover:opacity-90 font-mono text-[10px] font-medium transition-opacity cursor-pointer"
-                                  >
-                                    Declare Winner
-                                  </button>
-                                )}
-                              </td>
-                            </tr>
-                          )
-                        })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          </div>
-        </section>
-      ) : (
-        /* COMPANY ACCESS REQUESTS SECTION */
-        <section className="space-y-6">
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <Building2 className="h-5 w-5 text-[var(--accent)]" />
-                <h2 className="font-serif text-lg sm:text-xl font-bold text-[var(--ink-primary)]">
-                  Article Studio Requests
-                </h2>
-                <span className="rounded-full bg-[var(--bg-subtle)] border border-[var(--border-subtle)] px-2.5 py-0.5 text-[10px] font-mono font-semibold text-[var(--ink-muted)]">
-                  {companyRequests.filter((r) => r.status === 'pending').length} Pending
-                </span>
-              </div>
-              <p className="text-xs text-[var(--ink-muted)]">
-                Approve or reject user requests submitted from HatchPen Settings. Approved studios generate a <code className="font-mono">/company/&lt;slug&gt;/sign_up</code> Article Studio link.
-              </p>
-            </div>
-
-            <button
-              onClick={() => void loadCompanyAccessRequests()}
-              disabled={loadingCompanyRequests}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-subtle)] text-xs font-mono hover:opacity-80 cursor-pointer disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loadingCompanyRequests ? 'animate-spin' : ''}`} />
-              <span>Refresh Requests</span>
-            </button>
-          </div>
-
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-x-auto">
-            {loadingCompanyRequests && companyRequests.length === 0 ? (
-              <div className="py-12 text-center text-xs font-mono text-[var(--ink-muted)]">
-                Loading Article Studio requests...
-              </div>
-            ) : companyRequests.length === 0 ? (
-              <div className="py-14 px-6 text-center space-y-2">
-                <Building2 className="h-8 w-8 text-[var(--ink-tertiary)] mx-auto" />
-                <p className="text-xs text-[var(--ink-muted)]">
-                  No users have requested an Article Studio from Settings yet.
-                </p>
-              </div>
-            ) : (
-              <table className="w-full text-left text-xs border-collapse">
-                <thead className="bg-[var(--bg-subtle)] border-b border-[var(--border-subtle)] font-mono text-[11px] text-[var(--ink-muted)]">
-                  <tr>
-                    <th className="py-3 px-4">HatchPen User</th>
-                    <th className="py-3 px-4">Studio / Company</th>
-                    <th className="py-3 px-4">Requested URL</th>
-                    <th className="py-3 px-4">Note</th>
-                    <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4">Requested</th>
-                    <th className="py-3 px-4 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--border-subtle)]">
-                  {companyRequests.map((req) => (
-                    <tr key={req.id} className="hover:bg-[var(--bg-subtle)]/40">
-                      <td className="py-3 px-4">
-                        <div className="flex items-center gap-2.5">
-                          <UnisexAvatar
-                            size="sm"
-                            avatarPath={req.userAvatarPath}
-                            seed={req.userUsername}
-                          />
-                          <div>
-                            <p className="font-medium text-[var(--ink-primary)]">
-                              {req.userDisplayName}
-                            </p>
-                            <p className="text-[11px] font-mono text-[var(--ink-muted)]">
-                              @{req.userUsername}
-                            </p>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="py-3 px-4 font-medium">{req.companyName}</td>
-                      <td className="py-3 px-4 font-mono text-[11px]">{req.companySignupPath}</td>
-                      <td className="py-3 px-4 text-[var(--ink-muted)] max-w-[220px] truncate">
-                        {req.note || '—'}
-                      </td>
-                      <td className="py-3 px-4">
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold uppercase ${
-                            req.status === 'approved'
-                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                              : req.status === 'rejected'
-                                ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-                                : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                          }`}
-                        >
-                          {req.status}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 font-mono text-[11px] text-[var(--ink-muted)] whitespace-nowrap">
-                        {new Date(req.createdAt).toLocaleDateString()}
-                      </td>
-                      <td className="py-3 px-4 text-right space-x-2 whitespace-nowrap">
-                        {req.status !== 'approved' && (
-                          <button
-                            type="button"
-                            disabled={reviewingCompanyReqId === req.id}
-                            onClick={() => void handleReviewCompanyAccessRequest(req.id, 'approve')}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-mono text-[11px] font-semibold hover:bg-emerald-500/25 cursor-pointer disabled:opacity-50"
-                          >
-                            <CheckCircle2 className="h-3 w-3" />
-                            <span>Approve</span>
-                          </button>
-                        )}
-                        {req.status !== 'rejected' && (
-                          <button
-                            type="button"
-                            disabled={reviewingCompanyReqId === req.id}
-                            onClick={() => void handleReviewCompanyAccessRequest(req.id, 'reject')}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300 font-mono text-[11px] hover:bg-rose-500/20 cursor-pointer disabled:opacity-50"
-                          >
-                            <X className="h-3 w-3" />
-                            <span>Reject</span>
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-        </section>
-      )}
+      </div>
 
       {/* ACTS & CHAPTERS READERSHIP BREAKDOWN POPUP MODAL (ANIMATED) */}
       <AnimatePresence>

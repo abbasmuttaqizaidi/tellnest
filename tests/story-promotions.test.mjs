@@ -1,0 +1,539 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import {
+  PROMOTION_PLACEMENTS,
+  MAX_BINGEABLE_CHAPTERS,
+  MAX_PROMOTION_MONTHS,
+  DAYS_PER_MONTH,
+  calculatePlacementEstimate,
+  checkPromotionPlacementEligibility,
+} from '../src/lib/promotions.ts'
+import {
+  buildShortRazorpayReceipt,
+  resolveRazorpayConfigFromEnv,
+  verifyRazorpayPaymentSignature,
+  verifyRazorpayWebhookSignature,
+  executeCreatePromotionOrder,
+  executeVerifyPromotionPayment,
+  executeHandleRazorpayWebhook,
+  executeGetAdminLocalhostPromotions,
+  executeUndoLocalhostWorkPromotion,
+} from '../src/server/razorpay.ts'
+
+test('Promotions Placement Rules & Receipt Cap: canonical ₹499 Trending (Recommended), ₹299 Bingeable (<=2 chs), ₹899 Featured (Coming Soon), receipt <= 40 chars', () => {
+  assert.equal(MAX_BINGEABLE_CHAPTERS, 2)
+  assert.equal(MAX_PROMOTION_MONTHS, 1)
+  assert.equal(DAYS_PER_MONTH, 30)
+
+  assert.equal(PROMOTION_PLACEMENTS.trending.monthlyRateInr, 499)
+  assert.equal(PROMOTION_PLACEMENTS.trending.recommended, true)
+  assert.equal(PROMOTION_PLACEMENTS.bingeable.monthlyRateInr, 299)
+  assert.equal(PROMOTION_PLACEMENTS.featured.monthlyRateInr, 899)
+  assert.equal(PROMOTION_PLACEMENTS.featured.comingSoon, true)
+
+  assert.equal(checkPromotionPlacementEligibility('trending', 10).eligible, true)
+  assert.equal(checkPromotionPlacementEligibility('bingeable', 0).eligible, false)
+  assert.equal(checkPromotionPlacementEligibility('bingeable', 1).eligible, true)
+  assert.equal(checkPromotionPlacementEligibility('bingeable', 2).eligible, true)
+  assert.equal(checkPromotionPlacementEligibility('bingeable', 3).eligible, false)
+  assert.equal(checkPromotionPlacementEligibility('featured', 2).eligible, false)
+
+  assert.equal(calculatePlacementEstimate('trending').totalBudgetInr, 499)
+  assert.equal(calculatePlacementEstimate('bingeable').totalBudgetInr, 299)
+
+  const receipt = buildShortRazorpayReceipt('58640adb-e096-4a54-9bb7-de238b2a41ff')
+  assert.ok(receipt.length <= 40 && receipt.length > 5, `Receipt "${receipt}" must fit Razorpay 40-char limit`)
+
+  const testCfg = resolveRazorpayConfigFromEnv({
+    RAZORPAY_KEY_ID: 'rzp_test_abc123',
+    RAZORPAY_KEY_SECRET: 'sec_test',
+    RAZORPAY_WEBHOOK_SECRET: 'wh_test',
+    RAZORPAY_CHECKOUT_CONFIG_ID: 'config_UBgLxHHhOn8Oyv',
+  })
+  assert.equal(testCfg?.isTestMode, true)
+  assert.equal(testCfg?.checkoutConfigId, 'config_UBgLxHHhOn8Oyv')
+
+  const liveCfg = resolveRazorpayConfigFromEnv({
+    RAZORPAY_KEY_ID: 'rzp_live_xyz789',
+    RAZORPAY_KEY_SECRET: 'sec_live',
+    RAZORPAY_WEBHOOK_SECRET: 'wh_live',
+  })
+  assert.equal(liveCfg?.isTestMode, false)
+  assert.equal(liveCfg?.checkoutConfigId, undefined)
+  assert.equal(resolveRazorpayConfigFromEnv({}), null)
+})
+
+test('Razorpay Cryptography: verifies payment and raw-body webhook HMAC-SHA256 signatures strictly', async () => {
+  const secret = 'rzp_secret_for_tests'
+  const orderId = 'order_Test12345'
+  const paymentId = 'pay_Test67890'
+  const validSig = crypto.createHmac('sha256', secret).update(`${orderId}|${paymentId}`).digest('hex')
+
+  assert.equal(await verifyRazorpayPaymentSignature(orderId, paymentId, validSig, secret), true)
+  assert.equal(await verifyRazorpayPaymentSignature(orderId, paymentId, validSig.slice(0, -1) + '0', secret), false)
+  assert.equal(await verifyRazorpayPaymentSignature('order_Tampered', paymentId, validSig, secret), false)
+  assert.equal(await verifyRazorpayPaymentSignature(orderId, paymentId, 'short', secret), false)
+
+  const rawBody = JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: { id: paymentId, order_id: orderId, amount: 49900, currency: 'INR' } } } })
+  const whSecret = 'webhook_secret_xyz'
+  const whSig = crypto.createHmac('sha256', whSecret).update(rawBody).digest('hex')
+
+  assert.equal(await verifyRazorpayWebhookSignature(rawBody, whSig, whSecret), true)
+  assert.equal(await verifyRazorpayWebhookSignature(rawBody + ' ', whSig, whSecret), false)
+  assert.equal(await verifyRazorpayWebhookSignature(rawBody, 'bad_sig', whSecret), false)
+})
+
+test('Razorpay Order Creation: enforces auth, public visibility, non-religious rule, bingeable cap, active boost guard, and test mode tagging', async () => {
+  const testConfig = {
+    keyId: 'rzp_test_key',
+    keySecret: 'rzp_test_secret',
+    webhookSecret: 'rzp_wh_secret',
+    isTestMode: true,
+  }
+
+  const missingCfg = await executeCreatePromotionOrder(
+    { workId: '58640adb-e096-4a54-9bb7-de238b2a41ff', placement: 'trending' },
+    { getConfig: () => null }
+  )
+  assert.equal(missingCfg.success, false)
+  assert.equal(missingCfg.httpStatus, 500)
+  assert.match(missingCfg.message || '', /not configured/i)
+
+  const unauthCreate = await executeCreatePromotionOrder(
+    { workId: '58640adb-e096-4a54-9bb7-de238b2a41ff', placement: 'trending' },
+    { getConfig: () => testConfig, getAuthState: async () => ({ userId: null }) }
+  )
+  assert.equal(unauthCreate.success, false)
+  assert.equal(unauthCreate.httpStatus, 401)
+
+  const subMinAmount = await executeCreatePromotionOrder(
+    { workId: '58640adb-e096-4a54-9bb7-de238b2a41ff', placement: 'trending', amount: 50 },
+    { getConfig: () => testConfig, getAuthState: async () => ({ userId: 'clerk-1' }) }
+  )
+  assert.equal(subMinAmount.success, false)
+  assert.equal(subMinAmount.httpStatus, 400)
+
+  const createMockDb = ({ workRow, publishedChaptersCount = 1, activeOrders = [] }) => {
+    let insertedOrder = null
+    return {
+      getInserted: () => insertedOrder,
+      client: {
+        from(table) {
+          if (table === 'profiles') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({
+                    data: { id: 'author-1', username: 'writer1', display_name: 'Writer One' },
+                    error: null,
+                  }),
+                }),
+              }),
+            }
+          }
+          if (table === 'works') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({ data: workRow, error: null }),
+                }),
+              }),
+            }
+          }
+          if (table === 'chapters') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  eq: async () => ({ count: publishedChaptersCount, error: null }),
+                }),
+              }),
+            }
+          }
+          if (table === 'work_promotion_orders') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  eq: () => ({
+                    eq: () => ({
+                      gt: () => ({
+                        order: () => ({
+                          limit: async () => ({ data: activeOrders, error: null }),
+                        }),
+                      }),
+                    }),
+                  }),
+                }),
+              }),
+              insert: async (payload) => {
+                insertedOrder = payload
+                return { error: null }
+              },
+            }
+          }
+          throw new Error(`Unexpected table ${table}`)
+        },
+      },
+    }
+  }
+
+  // Unlisted work must fail before charging author
+  const unlistedDb = createMockDb({
+    workRow: {
+      id: '58640adb-e096-4a54-9bb7-de238b2a41ff',
+      title: 'Hidden Story',
+      author_id: 'author-1',
+      publication_status: 'published',
+      visibility: 'unlisted',
+      chapter_count: 1,
+    },
+  })
+  const unlistedRes = await executeCreatePromotionOrder(
+    { workId: '58640adb-e096-4a54-9bb7-de238b2a41ff', placement: 'trending' },
+    {
+      getConfig: () => testConfig,
+      getAuthState: async () => ({ userId: 'clerk-1' }),
+      createAdminClient: () => unlistedDb.client,
+    }
+  )
+  assert.equal(unlistedRes.success, false)
+  assert.match(unlistedRes.message || '', /Public/i)
+
+  // Religious work must fail because Home feeds exclude it
+  const religiousDb = createMockDb({
+    workRow: {
+      id: '58640adb-e096-4a54-9bb7-de238b2a41ff',
+      title: 'Sacred Verse',
+      author_id: 'author-1',
+      publication_status: 'published',
+      visibility: 'public',
+      chapter_count: 1,
+      categories: { name: 'Religion & Spirituality', slug: 'religion-spirituality' },
+    },
+  })
+  const religiousRes = await executeCreatePromotionOrder(
+    { workId: '58640adb-e096-4a54-9bb7-de238b2a41ff', placement: 'trending' },
+    {
+      getConfig: () => testConfig,
+      getAuthState: async () => ({ userId: 'clerk-1' }),
+      createAdminClient: () => religiousDb.client,
+    }
+  )
+  assert.equal(religiousRes.success, false)
+  assert.match(religiousRes.message || '', /excluded/i)
+
+  // Existing active non-expired promotion must block duplicate purchase
+  const dupDb = createMockDb({
+    workRow: {
+      id: '58640adb-e096-4a54-9bb7-de238b2a41ff',
+      title: 'Boosted Already',
+      author_id: 'author-1',
+      publication_status: 'published',
+      visibility: 'public',
+      chapter_count: 2,
+    },
+    activeOrders: [{ id: 'ord-existing', placement: 'trending', ends_at: '2099-01-01T00:00:00Z' }],
+  })
+  const dupRes = await executeCreatePromotionOrder(
+    { workId: '58640adb-e096-4a54-9bb7-de238b2a41ff', placement: 'trending' },
+    {
+      getConfig: () => testConfig,
+      getAuthState: async () => ({ userId: 'clerk-1' }),
+      createAdminClient: () => dupDb.client,
+    }
+  )
+  assert.equal(dupRes.success, false)
+  assert.match(dupRes.message || '', /already has an active Home promotion/i)
+
+  // Happy path Bingeable order creates exact 29900 paise INR order + tags is_test_mode
+  let receivedOrderArgs = null
+  const happyDb = createMockDb({
+    workRow: {
+      id: '58640adb-e096-4a54-9bb7-de238b2a41ff',
+      title: 'Two Chapter Hit',
+      author_id: 'author-1',
+      publication_status: 'published',
+      visibility: 'public',
+      chapter_count: 2,
+      categories: { name: 'Fantasy', slug: 'fantasy' },
+    },
+    publishedChaptersCount: 2,
+  })
+  const okRes = await executeCreatePromotionOrder(
+    { workId: '58640adb-e096-4a54-9bb7-de238b2a41ff', placement: 'bingeable' },
+    {
+      getConfig: () => ({ ...testConfig, checkoutConfigId: 'config_UBgLxHHhOn8Oyv' }),
+      getAuthState: async () => ({ userId: 'clerk-1' }),
+      createAdminClient: () => happyDb.client,
+      createRazorpayClient: () => ({
+        orders: {
+          create: async (args) => {
+            receivedOrderArgs = args
+            return { id: 'order_Binge299', amount: args.amount, currency: args.currency }
+          },
+        },
+      }),
+    }
+  )
+  assert.equal(okRes.success, true)
+  assert.equal(okRes.orderId, 'order_Binge299')
+  assert.equal(okRes.amountPaise, 29900)
+  assert.equal(okRes.isTestMode, true)
+  assert.equal(okRes.checkoutConfigId, 'config_UBgLxHHhOn8Oyv')
+  assert.equal(receivedOrderArgs.amount, 29900)
+  assert.equal(receivedOrderArgs.currency, 'INR')
+  assert.equal(receivedOrderArgs.checkout_config_id, 'config_UBgLxHHhOn8Oyv')
+  assert.ok(receivedOrderArgs.receipt.length <= 40)
+  assert.equal(happyDb.getInserted()?.is_test_mode, true)
+  assert.equal(happyDb.getInserted()?.status, 'created')
+
+  // Mode mismatch / missing checkout_config_id must automatically fall back cleanly without blocking order creation
+  const mismatchDb = createMockDb({
+    workRow: {
+      id: '58640adb-e096-4a54-9bb7-de238b2a41ff',
+      title: 'Two Chapter Hit',
+      author_id: 'author-1',
+      publication_status: 'published',
+      visibility: 'public',
+      chapter_count: 2,
+      categories: { name: 'Fantasy', slug: 'fantasy' },
+    },
+    publishedChaptersCount: 2,
+  })
+  let orderCreateCalls = 0
+  const fallbackRes = await executeCreatePromotionOrder(
+    { workId: '58640adb-e096-4a54-9bb7-de238b2a41ff', placement: 'bingeable' },
+    {
+      getConfig: () => ({ ...testConfig, checkoutConfigId: 'config_WrongMode999' }),
+      getAuthState: async () => ({ userId: 'clerk-1' }),
+      createAdminClient: () => mismatchDb.client,
+      createRazorpayClient: () => ({
+        orders: {
+          create: async (args) => {
+            orderCreateCalls++
+            if (args.checkout_config_id) {
+              throw { error: { description: 'The id provided does not exist' } }
+            }
+            return { id: 'order_Fallback299', amount: args.amount, currency: args.currency }
+          },
+        },
+      }),
+    }
+  )
+  assert.equal(orderCreateCalls, 2)
+  assert.equal(fallbackRes.success, true)
+  assert.equal(fallbackRes.orderId, 'order_Fallback299')
+  assert.equal(fallbackRes.checkoutConfigId, undefined)
+})
+
+test('Razorpay Verify & Webhook Idempotency: activates paid 30-day boost atomically without double activation', async () => {
+  const cfg = {
+    keyId: 'rzp_live_key',
+    keySecret: 'live_key_secret_999',
+    webhookSecret: 'live_wh_secret_888',
+    isTestMode: false,
+  }
+
+  let dbRow = {
+    id: 'promo-ord-1',
+    work_id: 'work-uuid-1',
+    work_title: 'Test Book',
+    author_id: 'author-1',
+    placement: 'trending',
+    amount_paise: 49900,
+    currency: 'INR',
+    duration_days: 30,
+    razorpay_order_id: 'order_Trend499',
+    razorpay_payment_id: null,
+    razorpay_signature: null,
+    is_test_mode: false,
+    status: 'created',
+    starts_at: null,
+    ends_at: null,
+    activated_via: null,
+  }
+
+  const mockAdmin = {
+    from(table) {
+      if (table === 'profiles') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({ data: { id: 'author-1' }, error: null }),
+            }),
+          }),
+        }
+      }
+      if (table === 'work_promotion_orders') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({ data: { ...dbRow }, error: null }),
+            }),
+          }),
+          update: (payload) => ({
+            eq: () => ({
+              in: () => ({
+                select: () => ({
+                  maybeSingle: async () => {
+                    if (dbRow.status === 'paid') {
+                      return { data: null, error: null }
+                    }
+                    dbRow = { ...dbRow, ...payload }
+                    return { data: { ...dbRow }, error: null }
+                  },
+                }),
+              }),
+              eq: async () => {
+                if (dbRow.status === 'created') dbRow = { ...dbRow, ...payload }
+                return { error: null }
+              },
+            }),
+          }),
+        }
+      }
+      throw new Error(`Unexpected table ${table}`)
+    },
+  }
+
+  const paymentId = 'pay_Captured123'
+  const validSig = crypto
+    .createHmac('sha256', cfg.keySecret)
+    .update(`order_Trend499|${paymentId}`)
+    .digest('hex')
+
+  // Bad signature rejects
+  const badVerify = await executeVerifyPromotionPayment(
+    {
+      workId: 'work-uuid-1',
+      razorpayOrderId: 'order_Trend499',
+      razorpayPaymentId: paymentId,
+      razorpaySignature: '0'.repeat(64),
+    },
+    { getConfig: () => cfg, getAuthState: async () => ({ userId: 'clerk-1' }), createAdminClient: () => mockAdmin }
+  )
+  assert.equal(badVerify.success, false)
+
+  // First valid verify activates immediately for 30 days
+  const firstVerify = await executeVerifyPromotionPayment(
+    {
+      workId: 'work-uuid-1',
+      razorpayOrderId: 'order_Trend499',
+      razorpayPaymentId: paymentId,
+      razorpaySignature: validSig,
+    },
+    { getConfig: () => cfg, getAuthState: async () => ({ userId: 'clerk-1' }), createAdminClient: () => mockAdmin }
+  )
+  assert.equal(firstVerify.success, true)
+  assert.equal(firstVerify.promotion?.placement, 'trending')
+  assert.equal(firstVerify.promotion?.amountInr, 499)
+  assert.equal(dbRow.activated_via, 'checkout_verify')
+  const startMs = new Date(dbRow.starts_at).getTime()
+  const endMs = new Date(dbRow.ends_at).getTime()
+  assert.equal(Math.round((endMs - startMs) / 86400000), 30)
+
+  // Webhook arriving afterwards sees alreadyActivated idempotently and returns 200
+  const whPayload = JSON.stringify({
+    event: 'payment.captured',
+    payload: {
+      payment: {
+        entity: {
+          id: paymentId,
+          order_id: 'order_Trend499',
+          amount: 49900,
+          currency: 'INR',
+        },
+      },
+    },
+  })
+  const whSig = crypto.createHmac('sha256', cfg.webhookSecret).update(whPayload).digest('hex')
+
+  const badWh = await executeHandleRazorpayWebhook(whPayload, 'bad_wh_sig', {
+    getConfig: () => cfg,
+    createAdminClient: () => mockAdmin,
+  })
+  assert.equal(badWh.status, 401)
+
+  const okWh = await executeHandleRazorpayWebhook(whPayload, whSig, {
+    getConfig: () => cfg,
+    createAdminClient: () => mockAdmin,
+  })
+  assert.equal(okWh.status, 200)
+  assert.equal(okWh.body.alreadyActivated, true)
+  assert.equal(dbRow.activated_via, 'checkout_verify', 'Idempotent webhook must preserve original activation without extending window')
+})
+
+test('Razorpay Wiring Invariants: Vite webhook route, test/live feed isolation, and scroll-lock-safe Checkout UI', () => {
+  const worksSrc = fs.readFileSync(path.resolve('src/server/works.ts'), 'utf8')
+  const viteSrc = fs.readFileSync(path.resolve('vite.config.ts'), 'utf8')
+  const modalSrc = fs.readFileSync(path.resolve('src/components/PromoteStoryModal.tsx'), 'utf8')
+  const checkoutSrc = fs.readFileSync(path.resolve('src/lib/razorpayCheckout.ts'), 'utf8')
+  const adminSrc = fs.readFileSync(path.resolve('src/routes/secret-adminpanel.tsx'), 'utf8')
+  const adminWorksSrc = fs.readFileSync(path.resolve('src/components/admin/AdminWorksSection.tsx'), 'utf8')
+
+  assert.ok(worksSrc.includes('work_promotion_orders') && worksSrc.includes("eq('is_test_mode', false)"), 'Home Trending/Bingeable queries must filter is_test_mode = false in prod')
+  assert.ok(viteSrc.includes("route: '/api/webhooks/razorpay'"), 'Nitro webhook route must be registered in vite.config.ts')
+  assert.ok(viteSrc.includes("route: '/api/create-order'") && viteSrc.includes("route: '/api/verify-payment'"), 'REST /api/create-order and /api/verify-payment handlers must be registered in vite.config.ts')
+  assert.ok(modalSrc.includes('createPromotionOrderServerFn') && modalSrc.includes('verifyPromotionPaymentServerFn'))
+  assert.ok(modalSrc.includes('useScrollLock(isOpen && !isCheckoutActive)'), 'Modal must release scroll lock while Razorpay iframe is active')
+  assert.ok(modalSrc.includes('checkout_config_id: checkoutConfigId'), 'Razorpay Checkout must forward checkout_config_id when configured')
+  assert.ok(modalSrc.includes("flows: ['qr', 'intent']") && modalSrc.includes("method: 'card'") && modalSrc.includes('show_default_blocks: false'), 'Razorpay Checkout fallback must restrict payment methods to Card and UPI QR/Intent')
+  assert.ok(modalSrc.includes('Recommended') && modalSrc.includes('Coming Soon') && modalSrc.includes('1 Month'))
+  assert.ok(checkoutSrc.includes('https://checkout.razorpay.com/v1/checkout.js'))
+  assert.ok(adminSrc.includes('adminUndoLocalhostWorkPromotionServerFn') && adminWorksSrc.includes('Undo Test Boost'), 'Admin panel must expose Undo Test Boost controls')
+})
+
+test('Admin Localhost Test Promotion Undo: cancels ONLY is_test_mode = true rows and enforces admin auth', async () => {
+  await assert.rejects(
+    async () => {
+      await executeGetAdminLocalhostPromotions('bad-token', { verifyAdminToken: () => false })
+    },
+    { message: /Unauthorized admin access/ }
+  )
+
+  await assert.rejects(
+    async () => {
+      await executeUndoLocalhostWorkPromotion('bad-token', { workId: 'w1' }, { verifyAdminToken: () => false })
+    },
+    { message: /Unauthorized admin access/ }
+  )
+
+  const filtersApplied = []
+  let updatedPayload = null
+  const mockAdmin = {
+    from(table) {
+      assert.equal(table, 'work_promotion_orders')
+      return {
+        update(payload) {
+          updatedPayload = payload
+          const chain = {
+            eq(col, val) {
+              filtersApplied.push([col, val])
+              return chain
+            },
+            async select() {
+              return { data: [{ id: 'ord-test-1', work_id: 'w-local-1' }], error: null }
+            },
+          }
+          return chain
+        },
+      }
+    },
+  }
+
+  const res = await executeUndoLocalhostWorkPromotion(
+    'valid-token',
+    { workId: 'w-local-1' },
+    { verifyAdminToken: () => true, createAdminClient: () => mockAdmin }
+  )
+
+  assert.equal(res.success, true)
+  assert.equal(res.cancelledCount, 1)
+  assert.equal(updatedPayload.status, 'cancelled')
+  assert.ok(
+    filtersApplied.some(([c, v]) => c === 'is_test_mode' && v === true),
+    'Admin localhost undo MUST strictly filter is_test_mode = true so live promotions are never touched'
+  )
+})

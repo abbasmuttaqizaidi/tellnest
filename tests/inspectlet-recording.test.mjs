@@ -153,12 +153,16 @@ test('Inspectlet Architecture 4: Root document mounts InspectletTracker and Admi
   assert.ok(rootCode.includes('InspectletTracker'), '__root.tsx must import and mount InspectletTracker')
   assert.ok(rootCode.includes('<InspectletTracker />'), '__root.tsx must render <InspectletTracker />')
 
-  // 2. secret-adminpanel.tsx provides Inspectlet Controls tab and exclusion toggle
+  // 2. secret-adminpanel.tsx + split AdminInspectletSection/AdminUsersSection provide Inspectlet Controls tab and exclusion toggle
   const adminCode = fs.readFileSync(path.join(rootDir, 'src/routes/secret-adminpanel.tsx'), 'utf-8')
-  assert.ok(adminCode.includes("activeAdminSection === 'inspectlet'"), 'Admin panel must have inspectlet section')
+  const adminInspectletSection = fs.readFileSync(path.join(rootDir, 'src/components/admin/AdminInspectletSection.tsx'), 'utf-8')
+  const adminUsersSection = fs.readFileSync(path.join(rootDir, 'src/components/admin/AdminUsersSection.tsx'), 'utf-8')
+  const adminInspectletRoute = fs.readFileSync(path.join(rootDir, 'src/routes/secret-adminpanel.inspectlet.tsx'), 'utf-8')
+  assert.ok(adminInspectletRoute.includes('AdminInspectletSection'), 'Inspectlet route must render AdminInspectletSection')
   assert.ok(adminCode.includes('handleToggleInspectletExclusion'), 'Admin panel must provide handleToggleInspectletExclusion')
   assert.ok(adminCode.includes('handleSaveInspectletConfig'), 'Admin panel must provide handleSaveInspectletConfig')
-  assert.ok(adminCode.includes('Exclude Recording'), 'User cards must have Exclude Recording button')
+  assert.ok(adminInspectletSection.includes('handleSaveInspectletConfig'), 'AdminInspectletSection must wire handleSaveInspectletConfig')
+  assert.ok(adminUsersSection.includes('Exclude Recording'), 'User cards must have Exclude Recording button')
 
   // 3. InspectletTracker.tsx & lib/inspectlet.ts have Localhost guard
   const trackerCode = fs.readFileSync(path.join(rootDir, 'src/components/InspectletTracker.tsx'), 'utf-8')

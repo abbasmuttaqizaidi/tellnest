@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 import { executeWriterWorkPublication } from '../src/server/writer.ts'
 
 test('Writer Publication: Rejects request with missing workId', async () => {
@@ -224,4 +226,15 @@ test('Writer Publication: Conceals work when publicationStatus is set to draft',
   assert.equal(updatedWorkPayload.last_activity_type, 'work_metadata_updated')
   assert.ok(updatedChapterPayload, 'Chapters must be updated when work is concealed')
   assert.equal(updatedChapterPayload.is_indexable, false, 'Chapters must become non-indexable when work is concealed')
+})
+
+test('Writer Publication UX: Publish Story enables when chapters exist, chapter pills clearly indicate chapter-only status, and Story Draft reminder shows', () => {
+  const manageSrc = fs.readFileSync(path.resolve('src/routes/write.manage.$workId.tsx'), 'utf8')
+  const writeIndexSrc = fs.readFileSync(path.resolve('src/routes/write.index.tsx'), 'utf8')
+
+  assert.ok(manageSrc.includes('ensureFirstChapterPublishedIfNeeded'), 'write.manage must auto-publish Chapter 1 cleanly when publishing a 1-chapter draft manuscript')
+  assert.ok(manageSrc.includes('disabled={isUpdatingPub || chapters.length === 0}'), 'Hero Publish Story button must only disable when 0 chapters exist')
+  assert.ok(manageSrc.includes('Publish Story Now') && manageSrc.includes('your whole story is still Draft'), 'write.manage must display prominent Story Draft banner when chapters are live but story is Draft')
+  assert.ok(manageSrc.includes("ch.status === 'published' ? 'Ch. Published' : 'Ch. Draft'"), 'Chapter toggle pills must explicitly state Ch. Draft / Ch. Published')
+  assert.ok(writeIndexSrc.includes('Ch. Ready • Publish Story'), '/write cards must distinguish chapter-ready Draft stories clearly')
 })

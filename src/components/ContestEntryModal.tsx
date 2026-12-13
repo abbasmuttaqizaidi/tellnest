@@ -24,6 +24,7 @@ import { Link } from '@tanstack/react-router'
 import { useApp } from '../context/AppContext'
 import { DropdownSelect, type SelectOption } from '../design-system'
 import { useScrollLock } from '../lib/scrollLock'
+import { clearWriterContestStatusCache } from '../lib/storyClientCache'
 
 interface ContestEntryModalProps {
   isOpen: boolean
@@ -164,6 +165,7 @@ export function ContestEntryModal({
       })
 
       if (res.success) {
+        clearWriterContestStatusCache()
         setErrorMessage(null)
         setAlreadyEnteredWorkId(targetWorkId)
         if (selectedWork) {

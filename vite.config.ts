@@ -123,6 +123,18 @@ const config = defineConfig({
           route: '/api/indexing/ping',
           handler: './src/server/indexing-handler.ts',
         },
+        {
+          route: '/api/webhooks/razorpay',
+          handler: './src/server/razorpay-webhook-handler.ts',
+        },
+        {
+          route: '/api/create-order',
+          handler: './src/server/razorpay-create-order-handler.ts',
+        },
+        {
+          route: '/api/verify-payment',
+          handler: './src/server/razorpay-verify-payment-handler.ts',
+        },
       ],
       errorHandler: './src/error.ts',
       vercel: {

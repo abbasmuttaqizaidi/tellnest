@@ -62,13 +62,16 @@ export interface ContestDependencies {
   createAdminClient?: () => SupabaseClient<any>
   getAuthState?: () => Promise<{ userId: string | null } | null>
   verifyAdminToken?: (token: string) => boolean
+  useCache?: boolean
 }
 
-// Fast in-memory cache for author's eligible contest works & public leaderboard
+// Fast in-memory cache for author's eligible contest works, writer contest status banner & public leaderboard
 const eligibleWorksCache = new Map<string, { data: any; timestamp: number }>()
 const ELIGIBLE_WORKS_CACHE_TTL_MS = 30_000 // 30 seconds TTL
 const activeContestCache = new Map<string, { data: ContestPublicPageData; timestamp: number }>()
 const ACTIVE_CONTEST_CACHE_TTL_MS = 60_000 // 60 seconds TTL
+const writerContestStatusCache = new Map<string, { data: any; timestamp: number }>()
+const WRITER_CONTEST_STATUS_CACHE_TTL_MS = 60_000 // 60 seconds TTL
 
 export function clearContestEligibleWorksCache(profileId?: string, contestId?: string) {
   if (profileId && contestId) {
@@ -85,6 +88,7 @@ export function clearContestEligibleWorksCache(profileId?: string, contestId?: s
 export function clearContestCaches(profileId?: string, contestId?: string) {
   clearContestEligibleWorksCache(profileId, contestId)
   activeContestCache.clear()
+  writerContestStatusCache.clear()
 }
 
 /**
@@ -577,15 +581,23 @@ export async function executeGetWriterContestStatus(
   hasEligibleUnsubmittedWorks: boolean
   eligibleWorksCount: number
 }> {
-  const getClient = deps.createAdminClient || createAdminClient
-  const client = getClient()
-
   const authFn = deps.getAuthState || (async () => await auth())
   const authState = await authFn()
   const clerkUserId = authState?.userId
   if (!clerkUserId) {
     return { contest: null, entry: null, hasEligibleUnsubmittedWorks: false, eligibleWorksCount: 0 }
   }
+
+  const useCache = deps.useCache ?? (!deps.createAdminClient && !deps.getAuthState)
+  if (useCache) {
+    const cached = writerContestStatusCache.get(clerkUserId)
+    if (cached && Date.now() - cached.timestamp < WRITER_CONTEST_STATUS_CACHE_TTL_MS) {
+      return cached.data
+    }
+  }
+
+  const getClient = deps.createAdminClient || createAdminClient
+  const client = getClient()
 
   const { data: profile } = await client
     .from('profiles')
@@ -683,7 +695,7 @@ export async function executeGetWriterContestStatus(
     }
   }
 
-  return {
+  const responsePayload = {
     contest,
     entry: entryData
       ? {
@@ -696,6 +708,15 @@ export async function executeGetWriterContestStatus(
     hasEligibleUnsubmittedWorks: !entryData && count > 0,
     eligibleWorksCount: count,
   }
+
+  if (useCache) {
+    writerContestStatusCache.set(clerkUserId, {
+      data: responsePayload,
+      timestamp: Date.now(),
+    })
+  }
+
+  return responsePayload
 }
 
 /**

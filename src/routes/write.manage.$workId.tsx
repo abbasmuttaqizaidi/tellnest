@@ -19,7 +19,6 @@ import {
   Plus,
   ChevronDown,
   Eye,
-  BookOpen,
   Settings,
   MoreVertical,
   CheckCircle2,
@@ -46,6 +45,7 @@ import {
   ArrowRight,
 } from 'lucide-react'
 import { CompactContestBanner } from '../components/CompactContestBanner'
+import { PromoteStoryModal } from '../components/PromoteStoryModal'
 import { ProtectedRoute } from '../components/ProtectedRoute'
 import { generateMeta } from '../lib/seo'
 import { getWorkSlug } from '../data/mockData'
@@ -194,6 +194,7 @@ function WorkManagementPage() {
   const [isOpeningEditor, setIsOpeningEditor] = useState(false)
   const [syncedWork, setSyncedWork] = useState<any | null>(null)
   const [isSyncing, setIsSyncing] = useState(false)
+  const [isPromoteModalOpen, setIsPromoteModalOpen] = useState(false)
 
   const contextWork = getWorkById(workId)
   const work = (loaderData?.work || contextWork) || syncedWork
@@ -642,14 +643,47 @@ function WorkManagementPage() {
     setPubModalOpen(true)
   }
 
+  const ensureFirstChapterPublishedIfNeeded = async (): Promise<boolean> => {
+    if (publishedChaptersCount > 0) return true
+    if (chapters.length === 0) {
+      showToast('Please add at least 1 chapter before publishing your story.')
+      return false
+    }
+    const sorted = [...chapters].sort((a, b) => (a.number || 0) - (b.number || 0))
+    const firstCh = sorted[0]
+    if (!firstCh?.id) return false
+
+    const res = await saveWriterChapterServerFn({
+      data: {
+        workId: work.id,
+        chapterId: firstCh.id,
+        title: firstCh.title || 'Chapter 1',
+        status: 'published',
+      },
+    })
+    if (!res?.success) {
+      showToast('Could not publish your first chapter. Please try again.')
+      return false
+    }
+    setChapters((prev) =>
+      prev.map((c) => (c.id === firstCh.id ? { ...c, status: 'published' } : c))
+    )
+    return true
+  }
+
   const handleSavePublication = async (e?: React.FormEvent) => {
     if (e) e.preventDefault()
-    if (modalPubStatus === 'Published' && publishedChaptersCount === 0) {
-      showToast('Cannot publish manuscript without at least 1 published chapter. Please publish Chapter 1 first.')
+    if (modalPubStatus === 'Published' && chapters.length === 0) {
+      showToast('Please add at least 1 chapter before publishing your story.')
       return
     }
     try {
       setIsUpdatingPub(true)
+      const didAutoPublishChapter = modalPubStatus === 'Published' && publishedChaptersCount === 0
+      if (modalPubStatus === 'Published') {
+        const ready = await ensureFirstChapterPublishedIfNeeded()
+        if (!ready) return
+      }
       const res = await updateWriterWorkPublicationServerFn({
         data: {
           workId: work.id,
@@ -682,7 +716,11 @@ function WorkManagementPage() {
         ])
         await router.invalidate()
 
-        showToast(`Manuscript is now ${newPubStatus} (${newVis})!`)
+        showToast(
+          didAutoPublishChapter
+            ? `Published Chapter 1 and your story (${newVis})! Readers can now discover it.`
+            : `Manuscript is now ${newPubStatus} (${newVis})!`
+        )
         setPubModalOpen(false)
       }
     } catch (err: any) {
@@ -694,12 +732,15 @@ function WorkManagementPage() {
   }
 
   const handleQuickPublish = async () => {
-    if (publishedChaptersCount === 0) {
-      showToast('Cannot publish manuscript without at least 1 published chapter. Please publish Chapter 1 first.')
+    if (chapters.length === 0) {
+      showToast('Please add at least 1 chapter before publishing your story.')
       return
     }
     try {
       setIsUpdatingPub(true)
+      const didAutoPublishChapter = publishedChaptersCount === 0
+      const ready = await ensureFirstChapterPublishedIfNeeded()
+      if (!ready) return
       const res = await updateWriterWorkPublicationServerFn({
         data: {
           workId: work.id,
@@ -722,7 +763,11 @@ function WorkManagementPage() {
           reloadWorksFromDb?.({ force: true }),
         ])
         await router.invalidate()
-        showToast('Manuscript published! It is now live to readers.')
+        showToast(
+          didAutoPublishChapter
+            ? 'Chapter 1 and your story are now published! Readers can view your book.'
+            : 'Story published! It is now live to readers.'
+        )
       }
     } catch (err: any) {
       showToast(err?.message || 'Failed to publish manuscript')
@@ -1076,7 +1121,6 @@ function WorkManagementPage() {
     setChapters((prev) =>
       prev.map((c) => (c.id === chapterId ? { ...c, status: nextStatus } : c))
     )
-    showToast(`Chapter status changed to ${nextStatus}`)
 
     // Persist to DB
     try {
@@ -1096,7 +1140,19 @@ function WorkManagementPage() {
           work.visibility = 'Draft'
         }
         await reloadWriterWorksFromDb?.()
-        showToast('Manuscript reverted to Draft as no published chapters remain.')
+        showToast(
+          `Chapter "${targetChapter.title}" moved to Draft — full story also reverted to Draft (no published chapters left).`
+        )
+      } else if (nextStatus === 'published' && publicationStatus === 'Draft') {
+        showToast(
+          `Chapter "${targetChapter.title}" is now published — your full story is still Draft. Click "Publish Story" above to make your book live!`
+        )
+      } else {
+        showToast(
+          nextStatus === 'published'
+            ? `Chapter "${targetChapter.title}" published!`
+            : `Chapter "${targetChapter.title}" moved to Draft.`
+        )
       }
     } catch (err: any) {
       console.error('[handleToggleStatus] Error updating status in DB:', err)
@@ -1264,7 +1320,7 @@ function WorkManagementPage() {
                   <span className={`h-1.5 w-1.5 rounded-full ${
                     publicationStatus === 'Published' ? 'bg-emerald-500' : publicationStatus === 'Archived' ? 'bg-stone-400' : 'bg-amber-500 animate-pulse'
                   }`} />
-                  <span>{publicationStatus}</span>
+                  <span>Story: {publicationStatus}</span>
                   <span className="text-[9px] opacity-60">({visibility})</span>
                 </button>
 
@@ -1384,52 +1440,63 @@ function WorkManagementPage() {
             </div>
           </div>
 
-          {/* Right: Streamlined Action Cluster (Publish, Lores, Add + 3-dots Menu) */}
+          {/* Right: Streamlined Action Cluster (Publish, Promote, Lores, Add + 3-dots Menu) */}
           <div className="flex flex-wrap items-center gap-2 w-full md:w-auto shrink-0 pt-2 md:pt-0 border-t md:border-t-0 border-[var(--border-subtle)]">
-            {/* 1. Publish Button */}
+            {/* 1. Publish Story Button */}
             {publicationStatus === 'Draft' ? (
               <button
                 type="button"
                 onClick={handleQuickPublish}
-                disabled={isUpdatingPub || publishedChaptersCount === 0}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 text-xs font-semibold shadow-xs transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                disabled={isUpdatingPub || chapters.length === 0}
+                className="inline-flex items-center justify-center rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 text-xs font-semibold shadow-xs transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                 title={
-                  publishedChaptersCount === 0
-                    ? 'Publish at least 1 chapter before publishing manuscript'
-                    : 'Publish entire manuscript to readers'
+                  chapters.length === 0
+                    ? 'Add at least 1 chapter before publishing your story'
+                    : publishedChaptersCount === 0
+                      ? 'Publish Chapter 1 and make your whole story live to readers'
+                      : 'Publish your whole story so readers can view it'
                 }
               >
-                <Globe className="h-3.5 w-3.5" />
-                <span>{isUpdatingPub ? 'Publishing...' : 'Publish'}</span>
+                <span>{isUpdatingPub ? 'Publishing...' : 'Publish Story'}</span>
               </button>
             ) : (
               <button
                 type="button"
                 onClick={openPubModal}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold shadow-xs transition-colors cursor-pointer ${
+                className={`inline-flex items-center justify-center rounded-lg px-3.5 py-2 text-xs font-semibold shadow-xs transition-colors cursor-pointer ${
                   publicationStatus === 'Published'
                     ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25'
                     : 'bg-stone-500/15 text-stone-700 dark:text-stone-300 border border-stone-500/30 hover:bg-stone-500/25'
                 }`}
                 title="Manage Publication & Visibility settings"
               >
-                <Globe className="h-3.5 w-3.5" />
                 <span>{publicationStatus}</span>
               </button>
             )}
 
-            {/* 2. Lores Button (Replaces Delete) */}
+            {/* 2. Promote Button (right of Publish button for published stories) */}
+            {publicationStatus === 'Published' && (
+              <button
+                type="button"
+                onClick={() => setIsPromoteModalOpen(true)}
+                className="inline-flex items-center justify-center rounded-lg border border-black bg-black hover:bg-stone-800 text-white dark:border-stone-700 dark:bg-stone-900 dark:hover:bg-stone-800 px-3.5 py-2 text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+                title="Promote this story on Home"
+              >
+                <span>Promote</span>
+              </button>
+            )}
+
+            {/* 3. Lores Button */}
             <button
               type="button"
               onClick={() => setLoreBibleModalOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-semibold text-[var(--ink-primary)] shadow-2xs transition-colors cursor-pointer"
+              className="inline-flex items-center justify-center rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-semibold text-[var(--ink-primary)] shadow-2xs transition-colors cursor-pointer"
               title="Manage manuscript characters, world lore, and interactive footnotes"
             >
-              <BookOpen className="h-4 w-4 text-black dark:text-white" />
               <span>Lores</span>
             </button>
 
-            {/* 3. Add Button with Popup Dropdown (+ Chapter / + Act) */}
+            {/* 4. Add Button with Popup Dropdown (+ Chapter / + Act) */}
             <div className="relative" ref={addDropdownRef}>
               <button
                 type="button"
@@ -1445,7 +1512,7 @@ function WorkManagementPage() {
                   preloadEditor()
                   setAddDropdownOpen((prev) => !prev)
                 }}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-semibold shadow-2xs transition-colors cursor-pointer ${
+                className={`inline-flex items-center justify-center rounded-lg border px-3.5 py-2 text-xs font-semibold shadow-2xs transition-colors cursor-pointer ${
                   isContestLocked
                     ? 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300'
                     : 'border-[var(--border-strong)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)] text-[var(--ink-primary)]'
@@ -1453,15 +1520,7 @@ function WorkManagementPage() {
                 title={isContestLocked ? 'Add locked (Contest Participant)' : 'Add Chapter or Act'}
                 aria-expanded={addDropdownOpen}
               >
-                {isContestLocked ? (
-                  <Lock className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-                ) : (
-                  <Plus className="h-4 w-4 text-black dark:text-white" strokeWidth={2.5} />
-                )}
                 <span>{isContestLocked ? 'Locked' : 'Add'}</span>
-                {!isContestLocked && (
-                  <ChevronDown className={`h-3 w-3 text-black dark:text-white transition-transform duration-150 ${addDropdownOpen ? 'rotate-180' : ''}`} />
-                )}
               </button>
 
               {addDropdownOpen && !isContestLocked && (
@@ -1491,7 +1550,7 @@ function WorkManagementPage() {
               )}
             </div>
 
-            {/* 4. More Options Dropdown (Vertical 3 Dots) */}
+            {/* 5. More Options Dropdown (Vertical 3 Dots) */}
             <div className="relative" ref={moreMenuRef}>
               <button
                 type="button"
@@ -1568,6 +1627,29 @@ function WorkManagementPage() {
 
         </div>
       </div>
+
+      {/* Story Still Draft Reminder Banner (when chapter(s) are published, so author knows full book isn't live yet) */}
+      {publicationStatus === 'Draft' && publishedChaptersCount > 0 && !isContestLocked && (
+        <div className="my-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs">
+          <div className="space-y-0.5">
+            <p className="font-serif text-sm font-bold text-[var(--ink-primary)]">
+              {publishedChaptersCount} {publishedChaptersCount === 1 ? 'chapter is' : 'chapters are'} published, but your whole story is still Draft
+            </p>
+            <p className="text-[11px] text-[var(--ink-muted)]">
+              Individual chapter pills only control each chapter. Click <strong>Publish Story Now</strong> so readers can open and boost your book.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleQuickPublish}
+            disabled={isUpdatingPub}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 text-xs font-semibold shadow-xs transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+          >
+            <Globe className="h-3.5 w-3.5" />
+            <span>{isUpdatingPub ? 'Publishing...' : 'Publish Story Now'}</span>
+          </button>
+        </div>
+      )}
 
       {/* Official Contest Participant Spotlight / Eligibility Banner */}
       {isContestLocked ? (
@@ -1880,9 +1962,9 @@ function WorkManagementPage() {
                                   ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25'
                                   : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 hover:bg-amber-500/25'
                               }`}
-                              title="Click to toggle chapter publish status"
+                              title="Toggles only this chapter's status — use 'Publish Story' above to publish the full book"
                             >
-                              {ch.status}
+                              {ch.status === 'published' ? 'Ch. Published' : 'Ch. Draft'}
                             </button>
 
                             {/* Links Button */}
@@ -2168,9 +2250,9 @@ function WorkManagementPage() {
                             ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25'
                             : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 hover:bg-amber-500/25'
                         }`}
-                        title="Click to toggle publish status"
+                        title="Toggles only this chapter's status — use 'Publish Story' above to publish the full book"
                       >
-                        {ch.status}
+                        {ch.status === 'published' ? 'Ch. Published' : 'Ch. Draft'}
                       </button>
 
                       {/* Links Button */}
@@ -2444,28 +2526,32 @@ function WorkManagementPage() {
                   <label className="block text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)] mb-1.5">
                     Publication Status
                   </label>
-                  {publishedChaptersCount === 0 && (
+                  {chapters.length === 0 ? (
                     <div className="mb-2.5 p-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-800 dark:text-amber-300">
-                      ⚠️ <strong>Cannot publish yet:</strong> Publish at least 1 chapter before making this story public.
+                      ⚠️ <strong>Cannot publish yet:</strong> Add at least 1 chapter before making this story public.
                     </div>
-                  )}
+                  ) : publishedChaptersCount === 0 ? (
+                    <div className="mb-2.5 p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-[11px] text-emerald-800 dark:text-emerald-300">
+                      ✓ Chapter 1 will be published automatically when you publish this story.
+                    </div>
+                  ) : null}
                   <div className="grid grid-cols-3 gap-2">
                     <button
                       type="button"
-                      disabled={publishedChaptersCount === 0}
+                      disabled={chapters.length === 0}
                       onClick={() => {
-                        if (publishedChaptersCount === 0) return
+                        if (chapters.length === 0) return
                         setModalPubStatus('Published')
                         if (modalVisibility === 'Draft') setModalVisibility('Public')
                       }}
                       className={`p-2.5 rounded-xl border text-left transition-all ${
-                        publishedChaptersCount === 0
+                        chapters.length === 0
                           ? 'opacity-40 cursor-not-allowed border-[var(--border-subtle)] bg-[var(--bg-canvas)]'
                           : modalPubStatus === 'Published'
                           ? 'border-emerald-600 bg-emerald-500/10 text-[var(--ink-primary)] shadow-2xs cursor-pointer'
                           : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--ink-muted)] hover:border-[var(--border-strong)] cursor-pointer'
                       }`}
-                      title={publishedChaptersCount === 0 ? 'Publish at least 1 chapter first' : undefined}
+                      title={chapters.length === 0 ? 'Add at least 1 chapter first' : undefined}
                     >
                       <div className="flex items-center gap-1.5 font-semibold text-xs text-emerald-700 dark:text-emerald-300">
                         <Globe className="h-3.5 w-3.5" />
@@ -2639,7 +2725,9 @@ function WorkManagementPage() {
                   <Info className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                   <span>
                     {modalPubStatus === 'Published'
-                      ? `Publishing makes your ${chapters.filter((c: any) => c.status === 'published').length} published chapter(s) accessible to readers.`
+                      ? publishedChaptersCount > 0
+                        ? `Publishing makes your ${publishedChaptersCount} published chapter(s) live to readers.`
+                        : 'Publishing will automatically publish Chapter 1 and make your story live to readers.'
                       : 'Setting status to Draft will conceal the work from public catalogs so you can write privately.'}
                   </span>
                 </div>
@@ -3306,6 +3394,12 @@ function WorkManagementPage() {
           </div>
         </div>
       )}
+
+      <PromoteStoryModal
+        isOpen={isPromoteModalOpen}
+        onClose={() => setIsPromoteModalOpen(false)}
+        work={work}
+      />
 
     </div>
   )

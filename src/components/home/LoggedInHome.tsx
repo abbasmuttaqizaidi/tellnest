@@ -35,6 +35,7 @@ import { formatViewCount, parseTotalReads } from '../../lib/utils'
 import {
   getWriterContestStatusServerFn,
 } from '../../server/contests'
+import { getOrFetchWriterContestStatus } from '../../lib/storyClientCache'
 import {
   getUserRecommendationSignalsServerFn,
   type UserRecommendationSignals,
@@ -301,7 +302,7 @@ export default function LoggedInHome({ forcedView, loaderData }: LoggedInHomePro
       return
     }
     let mounted = true
-    getWriterContestStatusServerFn()
+    getOrFetchWriterContestStatus(user.id, () => getWriterContestStatusServerFn())
       .then((res) => {
         if (!mounted) return
         if (res?.entry && res?.contest) {

@@ -2290,6 +2290,83 @@ export const getTopShelfServerFn = createServerFn({ method: 'GET' })
 const trendingWorksCache = new Map<string, { data: any[]; timestamp: number }>()
 const TRENDING_WORKS_CACHE_TTL_MS = 10 * 60 * 1000 // 10 minutes server-side cache
 
+async function fetchActivePromotedWorkRows(
+  admin: any,
+  placement: 'trending' | 'bingeable',
+  existingRows: any[],
+  extraFilters: { minChapters?: number; maxChapters?: number } = {}
+): Promise<{ rows: any[]; promotedIdSet: Set<string> }> {
+  const promotedIds: string[] = []
+  try {
+    const keyId =
+      (typeof process !== 'undefined' && process.env?.RAZORPAY_KEY_ID?.trim()) || ''
+    const isTestEnv = keyId
+      ? keyId.startsWith('rzp_test_')
+      : (typeof process !== 'undefined' && process.env?.NODE_ENV !== 'production')
+    const nowIso = new Date().toISOString()
+
+    let promoQuery = admin
+      .from('work_promotion_orders')
+      .select('work_id, starts_at')
+      .eq('placement', placement)
+      .eq('status', 'paid')
+      .gt('ends_at', nowIso)
+      .order('starts_at', { ascending: false })
+      .limit(20)
+
+    if (!isTestEnv) {
+      promoQuery = promoQuery.eq('is_test_mode', false)
+    }
+
+    const { data: promoRows, error: promoErr } = await promoQuery
+    if (!promoErr && Array.isArray(promoRows)) {
+      for (const row of promoRows) {
+        if (row?.work_id && !promotedIds.includes(row.work_id)) {
+          promotedIds.push(row.work_id)
+        }
+      }
+    }
+  } catch {}
+
+  const promotedIdSet = new Set(promotedIds)
+  if (promotedIdSet.size === 0) {
+    return { rows: existingRows, promotedIdSet }
+  }
+
+  const existingIds = new Set(existingRows.map((r: any) => r.id))
+  const missingIds = promotedIds.filter((id) => !existingIds.has(id))
+  let combinedRows = existingRows
+
+  if (missingIds.length > 0) {
+    try {
+      let missingQuery = admin
+        .from('works')
+        .select(LEAN_WORK_CARD_COLUMNS)
+        .in('id', missingIds)
+        .eq('visibility', 'public')
+        .eq('publication_status', 'published')
+      if (typeof extraFilters.minChapters === 'number') {
+        missingQuery = missingQuery.gte('chapter_count', extraFilters.minChapters)
+      }
+      if (typeof extraFilters.maxChapters === 'number') {
+        missingQuery = missingQuery.lte('chapter_count', extraFilters.maxChapters)
+      }
+      const { data: extraRows } = await missingQuery
+      if (Array.isArray(extraRows) && extraRows.length > 0) {
+        combinedRows = [...extraRows, ...existingRows]
+      }
+    } catch {}
+  }
+
+  const sorted = [...combinedRows].sort((a: any, b: any) => {
+    const aPromoted = promotedIdSet.has(a.id) ? 1 : 0
+    const bPromoted = promotedIdSet.has(b.id) ? 1 : 0
+    return bPromoted - aPromoted
+  })
+
+  return { rows: sorted, promotedIdSet }
+}
+
 export async function executeGetTrendingWorks(
   options: { limit?: number; genre?: string } = {},
   dependencies: PlatformWorksDependencies = {}
@@ -2325,7 +2402,16 @@ export async function executeGetTrendingWorks(
       .limit(limit * 2)
 
     if (!supaErr && Array.isArray(supaRows) && supaRows.length > 0) {
-      let mapped = supaRows.map((r) => mapLeanWorkCard(r)).filter((w) => !isReligiousWork(w))
+      const { rows: orderedRows, promotedIdSet } = await fetchActivePromotedWorkRows(
+        admin,
+        'trending',
+        supaRows
+      )
+      let mapped = orderedRows.map((r) => {
+        const card = mapLeanWorkCard(r)
+        if (promotedIdSet.has(card.id)) card.isPromoted = true
+        return card
+      }).filter((w) => !isReligiousWork(w))
       mapped.forEach((w, idx) => {
         w.trending = true
         w.trendingRank = idx + 1
@@ -2416,8 +2502,18 @@ export async function executeGetBingeableWorks(
     const { data: supaRows, error: supaErr } = await query
 
     if (!supaErr && Array.isArray(supaRows) && supaRows.length > 0) {
-      const mapped = supaRows
-        .map((r) => mapLeanWorkCard(r))
+      const { rows: orderedRows, promotedIdSet } = await fetchActivePromotedWorkRows(
+        admin,
+        'bingeable',
+        supaRows,
+        { minChapters: 1, maxChapters: 2 }
+      )
+      const mapped = orderedRows
+        .map((r) => {
+          const card = mapLeanWorkCard(r)
+          if (promotedIdSet.has(card.id)) card.isPromoted = true
+          return card
+        })
         .filter((w) => {
           const chCount = w.publishedChaptersCount ?? w.chaptersCount ?? 0
           return chCount >= 1 && chCount <= 2 && !isReligiousWork(w)

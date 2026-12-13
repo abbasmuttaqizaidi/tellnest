@@ -26,6 +26,7 @@ import {
   getWriterContestStatusServerFn,
   type ContestPublicPageData,
 } from '../server/contests'
+import { getOrFetchWriterContestStatus } from '../lib/storyClientCache'
 import { ContestEntryModal } from '../components/ContestEntryModal'
 import { useApp } from '../context/AppContext'
 import { formatHeartCount } from '../lib/utils'
@@ -233,10 +234,14 @@ function WritingContestsPage() {
   const [writerEntry, setWriterEntry] = useState<any | null>(null)
   const [copiedEntryShare, setCopiedEntryShare] = useState(false)
 
-  const loadWriterStatus = async () => {
+  const loadWriterStatus = async (forceRefresh = false) => {
     if (!isLoaded || !isSignedIn || !user?.id) return
     try {
-      const res = await getWriterContestStatusServerFn()
+      const res = await getOrFetchWriterContestStatus(
+        user.id,
+        () => getWriterContestStatusServerFn(),
+        { forceRefresh }
+      )
       setWriterEntry(res?.entry || null)
     } catch (err) {
       console.warn('[WritingContests] Failed to load writer contest status:', err)
@@ -727,7 +732,7 @@ function WritingContestsPage() {
             const [freshContest] = await Promise.all([
               getActiveContestServerFn({ data: 'monthly-indie-contest' }).catch(() => null),
               router.invalidate(),
-              loadWriterStatus(),
+              loadWriterStatus(true),
               reloadWriterWorksFromDb(),
             ])
             if (freshContest?.contest) {
