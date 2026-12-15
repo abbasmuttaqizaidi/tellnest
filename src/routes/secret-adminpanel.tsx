@@ -18,12 +18,14 @@ import {
   adminToggleWorkTrendingServerFn,
   adminToggleWorkHatchpenHitServerFn,
   adminReassignWorkServerFn,
+  getAdminPromotionFunnelServerFn,
   type AdminUser,
   type AdminDashboardData,
   type AdminWorkRow,
   type WorkActAnalytics,
   type AdminSendEmailInput,
   type AdminReassignWorkPayload,
+  type AdminPromotionFunnelSession,
 } from '../server/admin'
 import {
   adminGetInspectletSettingsServerFn,
@@ -87,6 +89,7 @@ import {
   Radio,
   Trophy,
   Building2,
+  Zap,
 } from 'lucide-react'
 
 import { generateMeta } from '../lib/seo'
@@ -364,6 +367,8 @@ function SecretAdminPanelPage() {
   const [postChapterContent, setPostChapterContent] = useState('')
   const [isPostingChapter, setIsPostingChapter] = useState(false)
   const [postChapterError, setPostChapterError] = useState<string | null>(null)
+  const [promotionFunnelSessions, setPromotionFunnelSessions] = useState<AdminPromotionFunnelSession[]>([])
+  const [loadingPromotionFunnel, setLoadingPromotionFunnel] = useState(false)
 
   // 1. Check existing session on mount
   useEffect(() => {
@@ -713,13 +718,14 @@ function SecretAdminPanelPage() {
     else setLoading(true)
 
     try {
-      const [userData, , inspSettings, companyReqsRes, contestRes, localTestPromosRes] = await Promise.all([
+      const [userData, , inspSettings, companyReqsRes, contestRes, localTestPromosRes, promoFunnelRes] = await Promise.all([
         getAdminUsersServerFn({ data: { adminToken: token } }),
         fetchWorks(token, 1),
         adminGetInspectletSettingsServerFn({ data: { adminToken: token } }).catch(() => null),
         adminListCompanyAccessRequestsServerFn({ data: { adminToken: token } }).catch(() => null),
         getAdminContestOverviewServerFn({ data: { adminToken: token } }).catch(() => null),
         adminGetLocalhostPromotionsServerFn({ data: { adminToken: token } }).catch(() => null),
+        getAdminPromotionFunnelServerFn({ data: { adminToken: token } }).catch(() => null),
       ])
       setDashboardData(userData)
       if (inspSettings) {
@@ -734,6 +740,9 @@ function SecretAdminPanelPage() {
       }
       if (localTestPromosRes?.promotions) {
         setLocalhostTestPromotions(localTestPromosRes.promotions)
+      }
+      if (promoFunnelRes?.sessions) {
+        setPromotionFunnelSessions(promoFunnelRes.sessions)
       }
     } catch (err: any) {
       console.error('[SecretAdminPanel] Error fetching registry data:', err)
@@ -758,8 +767,26 @@ function SecretAdminPanelPage() {
       void loadAdminContest()
     } else if (activeAdminSection === 'company-requests') {
       void loadCompanyAccessRequests()
+    } else if (activeAdminSection === 'promotions') {
+      void loadPromotionFunnel()
     }
   }, [isAuthenticated, adminToken, activeAdminSection])
+
+  const loadPromotionFunnel = async (overrideToken?: string) => {
+    const activeTok = overrideToken || adminToken
+    if (!activeTok) return
+    setLoadingPromotionFunnel(true)
+    try {
+      const res = await getAdminPromotionFunnelServerFn({
+        data: { adminToken: activeTok },
+      })
+      setPromotionFunnelSessions(res.sessions || [])
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to load boost funnel activity')
+    } finally {
+      setLoadingPromotionFunnel(false)
+    }
+  }
 
   // IndexNow Real-Time SEO Automation Handlers
   const loadCompanyAccessRequests = async (overrideToken?: string) => {
@@ -2306,6 +2333,9 @@ function SecretAdminPanelPage() {
     loadingCompanyRequests,
     reviewingCompanyReqId,
     handleReviewCompanyAccessRequest,
+    promotionFunnelSessions,
+    loadingPromotionFunnel,
+    loadPromotionFunnel,
   }
 
   // Loading Session Gate
@@ -2429,6 +2459,11 @@ function SecretAdminPanelPage() {
       subtitle: 'Configure contest dates, rules, verified entries, and winner payouts.',
       group: 'Growth & Outreach',
     },
+    promotions: {
+      title: 'Boost Funnel',
+      subtitle: 'Track users who opened the Promote modal and clicked the Boost button.',
+      group: 'Growth & Outreach',
+    },
     mailer: {
       title: 'Direct Mailer',
       subtitle: 'Send editorial announcements or 1-on-1 emails from @hatchpen.com.',
@@ -2454,12 +2489,20 @@ function SecretAdminPanelPage() {
   const activeSectionMeta = sectionMeta[activeAdminSection]
   const pendingCompanyCount = companyRequests.filter((r) => r.status === 'pending').length
 
+  const isLocalhostUi =
+    typeof window !== 'undefined' &&
+    ['localhost', '127.0.0.1'].includes(window.location.hostname.toLowerCase())
+  const visiblePromoFunnelCount = promotionFunnelSessions.filter(
+    (s) => isLocalhostUi || !s.isTestMode
+  ).length
+
   const sideMenuItems: Array<{
     section: AdminSectionKey
     group: 'Content & Users' | 'Growth & Outreach' | 'Trust & Access'
     to:
       | '/secret-adminpanel/works'
       | '/secret-adminpanel/users'
+      | '/secret-adminpanel/promotions'
       | '/secret-adminpanel/mailer'
       | '/secret-adminpanel/inspectlet'
       | '/secret-adminpanel/indexing'
@@ -2493,6 +2536,14 @@ function SecretAdminPanelPage() {
       label: 'Monthly Contests',
       icon: Trophy,
       badge: adminContestData?.activeEntriesCount ?? null,
+    },
+    {
+      section: 'promotions',
+      group: 'Growth & Outreach',
+      to: '/secret-adminpanel/promotions',
+      label: 'Boost Funnel',
+      icon: Zap,
+      badge: visiblePromoFunnelCount > 0 ? visiblePromoFunnelCount : null,
     },
     {
       section: 'mailer',

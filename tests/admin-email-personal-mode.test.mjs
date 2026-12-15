@@ -36,9 +36,9 @@ test('Email Layout Modes: generateAdminDirectEmailHtml outputs editorial newslet
     fromName: 'HatchPen Editorial',
   })
 
-  // Invariant 1: Must contain editorial banner and button styling
+  // Invariant 1: Must contain editorial banner and button styling without Editorial Note badge
   assert.ok(html.includes('#121214'), 'Newsletter layout must contain dark header banner')
-  assert.ok(html.includes('Editorial Note'), 'Newsletter layout must contain badge')
+  assert.ok(!html.includes('Editorial Note'), 'Newsletter layout must omit Editorial Note badge')
   assert.ok(html.includes('table role="presentation"'), 'Newsletter layout must contain presentation tables')
 })
 

@@ -12,6 +12,7 @@ test('Admin Panel Sub-Routes: maps every admin pathname accurately and registers
   assert.equal(resolveAdminSectionFromPathname('/secret-adminpanel/'), 'works')
   assert.equal(resolveAdminSectionFromPathname('/secret-adminpanel/works'), 'works')
   assert.equal(resolveAdminSectionFromPathname('/secret-adminpanel/users'), 'users')
+  assert.equal(resolveAdminSectionFromPathname('/secret-adminpanel/promotions'), 'promotions')
   assert.equal(resolveAdminSectionFromPathname('/secret-adminpanel/mailer'), 'mailer')
   assert.equal(resolveAdminSectionFromPathname('/secret-adminpanel/inspectlet'), 'inspectlet')
   assert.equal(resolveAdminSectionFromPathname('/secret-adminpanel/indexing'), 'indexing')
@@ -22,6 +23,7 @@ test('Admin Panel Sub-Routes: maps every admin pathname accurately and registers
     { file: 'src/routes/secret-adminpanel.index.tsx', component: 'AdminWorksSection' },
     { file: 'src/routes/secret-adminpanel.works.tsx', component: 'AdminWorksSection' },
     { file: 'src/routes/secret-adminpanel.users.tsx', component: 'AdminUsersSection' },
+    { file: 'src/routes/secret-adminpanel.promotions.tsx', component: 'AdminPromotionsSection' },
     { file: 'src/routes/secret-adminpanel.mailer.tsx', component: 'AdminMailerSection' },
     { file: 'src/routes/secret-adminpanel.inspectlet.tsx', component: 'AdminInspectletSection' },
     { file: 'src/routes/secret-adminpanel.indexing.tsx', component: 'AdminIndexingSection' },
@@ -39,6 +41,7 @@ test('Admin Panel Sub-Routes: maps every admin pathname accurately and registers
     'src/components/admin/AdminPanelContext.tsx',
     'src/components/admin/AdminWorksSection.tsx',
     'src/components/admin/AdminUsersSection.tsx',
+    'src/components/admin/AdminPromotionsSection.tsx',
     'src/components/admin/AdminMailerSection.tsx',
     'src/components/admin/AdminInspectletSection.tsx',
     'src/components/admin/AdminIndexingSection.tsx',

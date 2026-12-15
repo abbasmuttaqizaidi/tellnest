@@ -1,6 +1,7 @@
 export type AdminSectionKey =
   | 'works'
   | 'users'
+  | 'promotions'
   | 'mailer'
   | 'inspectlet'
   | 'indexing'
@@ -11,6 +12,7 @@ export const ADMIN_SECTION_ROUTES: Record<
   AdminSectionKey,
   | '/secret-adminpanel/works'
   | '/secret-adminpanel/users'
+  | '/secret-adminpanel/promotions'
   | '/secret-adminpanel/mailer'
   | '/secret-adminpanel/inspectlet'
   | '/secret-adminpanel/indexing'
@@ -19,6 +21,7 @@ export const ADMIN_SECTION_ROUTES: Record<
 > = {
   works: '/secret-adminpanel/works',
   users: '/secret-adminpanel/users',
+  promotions: '/secret-adminpanel/promotions',
   mailer: '/secret-adminpanel/mailer',
   inspectlet: '/secret-adminpanel/inspectlet',
   indexing: '/secret-adminpanel/indexing',
@@ -29,6 +32,7 @@ export const ADMIN_SECTION_ROUTES: Record<
 export function resolveAdminSectionFromPathname(pathname: string): AdminSectionKey {
   const clean = (pathname || '').replace(/\/+$/, '')
   if (clean.endsWith('/users')) return 'users'
+  if (clean.endsWith('/promotions')) return 'promotions'
   if (clean.endsWith('/mailer')) return 'mailer'
   if (clean.endsWith('/inspectlet')) return 'inspectlet'
   if (clean.endsWith('/indexing')) return 'indexing'

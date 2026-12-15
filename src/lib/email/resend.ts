@@ -571,11 +571,6 @@ export function generateAdminDirectEmailHtml({
                       A Quieter Place for Bolder Stories
                     </div>
                   </td>
-                  <td align="right" style="vertical-align: middle;">
-                    <span style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 11px; color: #d4d4d8; background-color: rgba(255,255,255,0.08); padding: 4px 8px; border-radius: 4px; font-weight: 500;">
-                      Editorial Note
-                    </span>
-                  </td>
                 </tr>
               </table>
             </td>

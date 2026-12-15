@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { CheckCircle2, Loader2, X } from 'lucide-react'
 import { useScrollLock } from '../lib/scrollLock'
@@ -10,12 +10,25 @@ import {
 } from '../lib/promotions'
 import { isReligiousWork } from '../lib/discover/filters'
 import { loadRazorpayCheckoutScript } from '../lib/razorpayCheckout'
+import { trackGoogleAnalyticsEvent } from '../lib/googleAnalytics'
 import {
   createPromotionOrderServerFn,
   getWorkPromotionStatusServerFn,
+  trackPromotionEventServerFn,
   verifyPromotionPaymentServerFn,
   type ActiveWorkPromotion,
 } from '../server/razorpay'
+
+function createFunnelSessionUuid(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0
+    const v = c === 'x' ? r : (r & 0x3) | 0x8
+    return v.toString(16)
+  })
+}
 
 interface PromoteStoryModalProps {
   isOpen: boolean
@@ -65,6 +78,9 @@ export function PromoteStoryModal({
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isCheckoutActive, setIsCheckoutActive] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const funnelSessionIdRef = useRef<string | null>(null)
+  const trackedOpenRef = useRef<boolean>(false)
+  const trackedClickRef = useRef<boolean>(false)
 
   useEffect(() => {
     setMounted(true)
@@ -80,7 +96,14 @@ export function PromoteStoryModal({
       setIsSubmitting(false)
       setIsCheckoutActive(false)
       setActivePromo(null)
+      funnelSessionIdRef.current = null
+      trackedOpenRef.current = false
+      trackedClickRef.current = false
       return
+    }
+
+    if (!funnelSessionIdRef.current) {
+      funnelSessionIdRef.current = createFunnelSessionUuid()
     }
 
     const handleKey = (e: KeyboardEvent) => {
@@ -96,10 +119,30 @@ export function PromoteStoryModal({
     if (!isOpen || !work?.id) return
     let cancelled = false
     setIsLoadingStatus(true)
+    const activeSessionId = createFunnelSessionUuid()
+    funnelSessionIdRef.current = activeSessionId
+    trackedOpenRef.current = false
+    trackedClickRef.current = false
+
     getWorkPromotionStatusServerFn({ data: { workId: work.id } })
       .then((res) => {
-        if (!cancelled) {
-          setActivePromo(res?.activePromotion || null)
+        if (cancelled) return
+        const existingPromo = res?.activePromotion || null
+        setActivePromo(existingPromo)
+
+        // Level 1 tracking: only record if this story is NOT already boosted
+        if (!existingPromo && !trackedOpenRef.current) {
+          trackedOpenRef.current = true
+          trackGoogleAnalyticsEvent('boost_modal_opened', {
+            work_id: work.id,
+          })
+          void trackPromotionEventServerFn({
+            data: {
+              funnelSessionId: activeSessionId,
+              eventType: 'modal_opened',
+              workId: work.id,
+            },
+          }).catch(() => {})
         }
       })
       .catch(() => {})
@@ -123,7 +166,25 @@ export function PromoteStoryModal({
   const canPurchase = selectedEligibility.eligible && !isUnlistedWork && !isReligiousBlocked
 
   const handleRequestPayment = async () => {
-    if (!work?.id || isSubmitting || isCheckoutActive || !canPurchase) return
+    if (!work?.id || isSubmitting || isCheckoutActive || !canPurchase || activePromo) return
+
+    // Level 2 tracking: non-blocking record when user actually clicks Boost button
+    if (!funnelSessionIdRef.current) {
+      funnelSessionIdRef.current = createFunnelSessionUuid()
+    }
+    if (!trackedClickRef.current) {
+      trackedClickRef.current = true
+      trackGoogleAnalyticsEvent('boost_button_clicked', {
+        work_id: work.id,
+      })
+      void trackPromotionEventServerFn({
+        data: {
+          funnelSessionId: funnelSessionIdRef.current,
+          eventType: 'boost_clicked',
+          workId: work.id,
+        },
+      }).catch(() => {})
+    }
 
     setIsSubmitting(true)
     setErrorMessage(null)

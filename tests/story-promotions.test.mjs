@@ -21,7 +21,12 @@ import {
   executeHandleRazorpayWebhook,
   executeGetAdminLocalhostPromotions,
   executeUndoLocalhostWorkPromotion,
+  executeTrackPromotionEvent,
 } from '../src/server/razorpay.ts'
+import {
+  groupPromotionEventsIntoFunnelSessions,
+  executeGetAdminPromotionFunnel,
+} from '../src/server/admin.ts'
 
 test('Promotions Placement Rules & Receipt Cap: canonical ₹499 Trending (Recommended), ₹299 Bingeable (<=2 chs), ₹899 Featured (Coming Soon), receipt <= 40 chars', () => {
   assert.equal(MAX_BINGEABLE_CHAPTERS, 2)
@@ -537,4 +542,176 @@ test('Admin Localhost Test Promotion Undo: cancels ONLY is_test_mode = true rows
     filtersApplied.some(([c, v]) => c === 'is_test_mode' && v === true),
     'Admin localhost undo MUST strictly filter is_test_mode = true so live promotions are never touched'
   )
+})
+
+test('2-Level Boost Funnel Tracking: records modal_opened & boost_clicked idempotently and skips already-boosted stories', async () => {
+  const validWorkId = '58640adb-e096-4a54-9bb7-de238b2a41ff'
+  const validSessionId = '11111111-2222-4333-8444-555555555555'
+
+  const badEvt = await executeTrackPromotionEvent({
+    funnelSessionId: 'bad-id',
+    eventType: 'modal_opened',
+    workId: validWorkId,
+  })
+  assert.equal(badEvt.success, false)
+
+  const unauthEvt = await executeTrackPromotionEvent(
+    { funnelSessionId: validSessionId, eventType: 'modal_opened', workId: validWorkId },
+    { getAuthState: async () => ({ userId: null }) }
+  )
+  assert.equal(unauthEvt.success, false)
+
+  const makeTrackingDb = ({ activeOrders = [] }) => {
+    const upserts = []
+    return {
+      getUpserts: () => upserts,
+      client: {
+        from(table) {
+          if (table === 'profiles') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({ data: { id: 'author-uuid-1' }, error: null }),
+                }),
+              }),
+            }
+          }
+          if (table === 'works') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({
+                    data: { id: validWorkId, title: 'Crimson Ink', author_id: 'author-uuid-1' },
+                    error: null,
+                  }),
+                }),
+              }),
+            }
+          }
+          if (table === 'work_promotion_orders') {
+            return {
+              select: () => ({
+                eq: () => ({
+                  eq: () => ({
+                    gt: () => ({
+                      limit: async () => ({ data: activeOrders, error: null }),
+                    }),
+                  }),
+                }),
+              }),
+            }
+          }
+          if (table === 'work_promotion_events') {
+            return {
+              upsert: async (payload, opts) => {
+                upserts.push({ payload, opts })
+                return { error: null }
+              },
+            }
+          }
+          throw new Error(`Unexpected table: ${table}`)
+        },
+      },
+    }
+  }
+
+  // Already boosted story -> MUST skip tracking
+  const boostedDb = makeTrackingDb({ activeOrders: [{ id: 'paid-promo-1' }] })
+  const skippedRes = await executeTrackPromotionEvent(
+    { funnelSessionId: validSessionId, eventType: 'modal_opened', workId: validWorkId },
+    {
+      getAuthState: async () => ({ userId: 'clerk-author-1' }),
+      createAdminClient: () => boostedDb.client,
+    }
+  )
+  assert.equal(skippedRes.success, true)
+  assert.equal(skippedRes.skipped, true)
+  assert.equal(skippedRes.reason, 'already_boosted')
+  assert.equal(boostedDb.getUpserts().length, 0)
+
+  // Unboosted story -> records Level 1 modal_opened & Level 2 boost_clicked cleanly
+  const unboostedDb = makeTrackingDb({ activeOrders: [] })
+  const l1Res = await executeTrackPromotionEvent(
+    { funnelSessionId: validSessionId, eventType: 'modal_opened', workId: validWorkId },
+    {
+      getAuthState: async () => ({ userId: 'clerk-author-1' }),
+      createAdminClient: () => unboostedDb.client,
+      getConfig: () => ({ keyId: 'rzp_live_1', keySecret: 's', webhookSecret: 'w', isTestMode: false }),
+    }
+  )
+  assert.equal(l1Res.success, true)
+  assert.equal(l1Res.skipped, undefined)
+
+  const l2Res = await executeTrackPromotionEvent(
+    { funnelSessionId: validSessionId, eventType: 'boost_clicked', workId: validWorkId },
+    {
+      getAuthState: async () => ({ userId: 'clerk-author-1' }),
+      createAdminClient: () => unboostedDb.client,
+      getConfig: () => ({ keyId: 'rzp_live_1', keySecret: 's', webhookSecret: 'w', isTestMode: false }),
+    }
+  )
+  assert.equal(l2Res.success, true)
+
+  const recorded = unboostedDb.getUpserts()
+  assert.equal(recorded.length, 2)
+  assert.equal(recorded[0].payload.event_type, 'modal_opened')
+  assert.equal(recorded[0].payload.work_title, 'Crimson Ink')
+  assert.equal(recorded[0].payload.is_test_mode, false)
+  assert.equal(recorded[0].opts.onConflict, 'funnel_session_id,event_type')
+  assert.equal(recorded[1].payload.event_type, 'boost_clicked')
+
+  // Admin aggregation + auth check
+  await assert.rejects(
+    async () => {
+      await executeGetAdminPromotionFunnel('bad-token', { verifyAdminToken: () => false })
+    },
+    { message: /Unauthorized/ }
+  )
+
+  const grouped = groupPromotionEventsIntoFunnelSessions([
+    {
+      funnel_session_id: 'sess-clicked',
+      event_type: 'boost_clicked',
+      work_id: validWorkId,
+      work_title: 'Crimson Ink',
+      author_id: 'author-uuid-1',
+      is_test_mode: false,
+      created_at: '2026-12-15T10:02:00.000Z',
+      author: { id: 'author-uuid-1', display_name: 'Aria', username: 'aria', avatar_path: null },
+      work: { id: validWorkId, title: 'Crimson Ink', slug: 'crimson-ink' },
+    },
+    {
+      funnel_session_id: 'sess-clicked',
+      event_type: 'modal_opened',
+      work_id: validWorkId,
+      work_title: 'Crimson Ink',
+      author_id: 'author-uuid-1',
+      is_test_mode: false,
+      created_at: '2026-12-15T10:01:00.000Z',
+      author: { id: 'author-uuid-1', display_name: 'Aria', username: 'aria', avatar_path: null },
+      work: { id: validWorkId, title: 'Crimson Ink', slug: 'crimson-ink' },
+    },
+    {
+      funnel_session_id: 'sess-open-only',
+      event_type: 'modal_opened',
+      work_id: validWorkId,
+      work_title: 'Crimson Ink',
+      author_id: 'author-uuid-1',
+      is_test_mode: true,
+      created_at: '2026-12-15T09:50:00.000Z',
+      author: { id: 'author-uuid-1', display_name: 'Aria', username: 'aria', avatar_path: null },
+      work: { id: validWorkId, title: 'Crimson Ink', slug: 'crimson-ink' },
+    },
+  ])
+  assert.equal(grouped.length, 2)
+  assert.equal(grouped[0].funnelSessionId, 'sess-clicked')
+  assert.equal(grouped[0].stage, 'clicked_boost')
+  assert.equal(grouped[0].modalOpenedAt, '2026-12-15T10:01:00.000Z')
+  assert.equal(grouped[0].boostClickedAt, '2026-12-15T10:02:00.000Z')
+  assert.equal(grouped[1].funnelSessionId, 'sess-open-only')
+  assert.equal(grouped[1].stage, 'opened_only')
+
+  const modalSrc = fs.readFileSync(path.resolve('src/components/PromoteStoryModal.tsx'), 'utf8')
+  assert.ok(modalSrc.includes('if (!existingPromo && !trackedOpenRef.current)'), 'PromoteStoryModal must skip Level 1 when story is already promoted')
+  assert.ok(modalSrc.includes("eventType: 'boost_clicked'"), 'PromoteStoryModal must track Level 2 click inside handleRequestPayment')
 })

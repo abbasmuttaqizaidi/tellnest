@@ -882,3 +882,119 @@ export const adminUndoLocalhostWorkPromotionServerFn = createServerFn({ method: 
       orderId: data.orderId,
     })
   })
+
+export type PromotionFunnelEventType = 'modal_opened' | 'boost_clicked'
+
+export interface TrackPromotionEventPayload {
+  funnelSessionId: string
+  eventType: PromotionFunnelEventType
+  workId: string
+}
+
+export interface TrackPromotionEventResult {
+  success: boolean
+  skipped?: boolean
+  reason?: string
+  message?: string
+}
+
+/**
+ * Records 2-level Boost Funnel intent (`modal_opened` or `boost_clicked`) idempotently.
+ * Automatically skips stories that already have an active paid promotion.
+ */
+export async function executeTrackPromotionEvent(
+  payload: TrackPromotionEventPayload,
+  deps: RazorpayDependencies = {}
+): Promise<TrackPromotionEventResult> {
+  const funnelSessionId = typeof payload?.funnelSessionId === 'string' ? payload.funnelSessionId.trim() : ''
+  const workId = typeof payload?.workId === 'string' ? payload.workId.trim() : ''
+  const eventType = payload?.eventType
+
+  if (!UUID_REGEX.test(funnelSessionId) || !UUID_REGEX.test(workId)) {
+    return { success: false, message: 'Invalid funnel session or work identifier.' }
+  }
+  if (eventType !== 'modal_opened' && eventType !== 'boost_clicked') {
+    return { success: false, message: 'Invalid promotion event type.' }
+  }
+
+  let clerkUserId = ''
+  try {
+    clerkUserId = await resolveAuthClerkId(deps)
+  } catch {
+    clerkUserId = ''
+  }
+
+  if (!clerkUserId) {
+    return { success: false, message: 'Authentication required.' }
+  }
+
+  const admin = deps.createAdminClient ? deps.createAdminClient() : createAdminClient()
+
+  const { data: profile } = await admin
+    .from('profiles')
+    .select('id')
+    .eq('clerk_user_id', clerkUserId)
+    .maybeSingle()
+
+  if (!profile?.id) {
+    return { success: false, message: 'Author profile not found.' }
+  }
+
+  const { data: work } = await admin
+    .from('works')
+    .select('id, title, author_id')
+    .eq('id', workId)
+    .maybeSingle()
+
+  if (!work?.id || work.author_id !== profile.id) {
+    return { success: false, message: 'Story not found or unauthorized.' }
+  }
+
+  // Never track boost funnel attempts on stories that already have an active paid boost
+  const nowIso = new Date().toISOString()
+  const { data: activeOrders } = await admin
+    .from('work_promotion_orders')
+    .select('id')
+    .eq('work_id', work.id)
+    .eq('status', 'paid')
+    .gt('ends_at', nowIso)
+    .limit(1)
+
+  if (Array.isArray(activeOrders) && activeOrders.length > 0) {
+    return { success: true, skipped: true, reason: 'already_boosted' }
+  }
+
+  const config = deps.getConfig ? deps.getConfig() : resolveRazorpayConfigFromEnv()
+  const isTestMode = config ? config.isTestMode : isServerRazorpayTestMode()
+
+  const { error: upsertErr } = await admin
+    .from('work_promotion_events')
+    .upsert(
+      {
+        funnel_session_id: funnelSessionId,
+        event_type: eventType,
+        work_id: work.id,
+        work_title: work.title || 'Untitled Story',
+        author_id: profile.id,
+        clerk_user_id: clerkUserId,
+        is_test_mode: isTestMode,
+      },
+      { onConflict: 'funnel_session_id,event_type', ignoreDuplicates: true }
+    )
+
+  if (upsertErr) {
+    return { success: false, message: upsertErr.message }
+  }
+
+  return { success: true }
+}
+
+export const trackPromotionEventServerFn = createServerFn({ method: 'POST' })
+  .validator((data: TrackPromotionEventPayload) => data)
+  .handler(async ({ data }) => {
+    try {
+      return await executeTrackPromotionEvent(data)
+    } catch {
+      return { success: false }
+    }
+  })

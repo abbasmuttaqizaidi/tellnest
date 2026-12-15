@@ -4846,6 +4846,122 @@ export const adminUpdateWorkImpressionsServerFn = createServerFn({ method: 'POST
     return executeAdminUpdateWorkImpressions(data)
   })
 
+export interface AdminPromotionFunnelSession {
+  funnelSessionId: string
+  author: {
+    id: string
+    name: string
+    handle: string
+    avatar: string | null
+  }
+  work: {
+    id: string | null
+    title: string
+    slug: string | null
+  }
+  modalOpenedAt: string | null
+  boostClickedAt: string | null
+  stage: 'opened_only' | 'clicked_boost'
+  isTestMode: boolean
+  lastEventAt: string
+}
+
+/**
+ * Pure helper: Aggregates raw `work_promotion_events` rows into per-session
+ * 2-level Boost Funnel entries (User + Story Name + Opened/Clicked timestamps).
+ */
+export function groupPromotionEventsIntoFunnelSessions(
+  events: any[]
+): AdminPromotionFunnelSession[] {
+  if (!Array.isArray(events) || events.length === 0) return []
+
+  const sessionMap = new Map<string, AdminPromotionFunnelSession>()
+
+  for (const row of events) {
+    const sid = String(row?.funnel_session_id || '').trim()
+    if (!sid) continue
+
+    const authorObj = Array.isArray(row.author) ? row.author[0] : row.author
+    const workObj = Array.isArray(row.work) ? row.work[0] : row.work
+
+    const existing = sessionMap.get(sid) || {
+      funnelSessionId: sid,
+      author: {
+        id: authorObj?.id || row.author_id || 'unknown',
+        name: authorObj?.display_name || authorObj?.username || 'HatchPen Author',
+        handle: authorObj?.username || 'unknown',
+        avatar: authorObj?.avatar_path || null,
+      },
+      work: {
+        id: workObj?.id || row.work_id || null,
+        title: workObj?.title || row.work_title || 'Untitled Story',
+        slug: workObj?.slug || null,
+      },
+      modalOpenedAt: null,
+      boostClickedAt: null,
+      stage: 'opened_only' as const,
+      isTestMode: Boolean(row.is_test_mode),
+      lastEventAt: row.created_at || new Date().toISOString(),
+    }
+
+    if (row.event_type === 'modal_opened') {
+      if (!existing.modalOpenedAt || new Date(row.created_at) < new Date(existing.modalOpenedAt)) {
+        existing.modalOpenedAt = row.created_at
+      }
+    } else if (row.event_type === 'boost_clicked') {
+      existing.boostClickedAt = row.created_at
+      existing.stage = 'clicked_boost'
+    }
+
+    if (row.created_at && new Date(row.created_at) > new Date(existing.lastEventAt)) {
+      existing.lastEventAt = row.created_at
+    }
+
+    sessionMap.set(sid, existing)
+  }
+
+  return Array.from(sessionMap.values()).sort(
+    (a, b) => new Date(b.lastEventAt).getTime() - new Date(a.lastEventAt).getTime()
+  )
+}
+
+export async function executeGetAdminPromotionFunnel(
+  adminToken: string,
+  deps: { createAdminClient?: () => any; verifyAdminToken?: (t: string) => boolean } = {}
+): Promise<{ sessions: AdminPromotionFunnelSession[] }> {
+  const verifyFn = deps.verifyAdminToken || isValidAdminToken
+  if (!verifyFn(adminToken)) {
+    throw new Error('Unauthorized: Valid admin authentication token required')
+  }
+
+  const admin = deps.createAdminClient ? deps.createAdminClient() : createAdminClient()
+
+  const { data: rows, error } = await admin
+    .from('work_promotion_events')
+    .select(
+      'id, funnel_session_id, event_type, work_id, work_title, author_id, clerk_user_id, is_test_mode, created_at, author:profiles(id, display_name, username, avatar_path), work:works(id, title, slug)'
+    )
+    .order('created_at', { ascending: false })
+    .limit(600)
+
+  if (error || !Array.isArray(rows)) {
+    return { sessions: [] }
+  }
+
+  return {
+    sessions: groupPromotionEventsIntoFunnelSessions(rows),
+  }
+}
+
+export const getAdminPromotionFunnelServerFn = createServerFn({ method: 'POST' })
+  .validator((params: { adminToken: string }) => {
+    if (!params?.adminToken) throw new Error('Admin authorization token is required')
+    return params
+  })
+  .handler(async ({ data }) => {
+    return executeGetAdminPromotionFunnel(data.adminToken)
+  })
+
 
 
 

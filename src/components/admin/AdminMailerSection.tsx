@@ -337,7 +337,7 @@ export function AdminMailerSection() {
                       )}
                     </div>
                     <p className="text-[10px] text-[var(--ink-muted)] mt-0.5 font-normal leading-normal">
-                      Dark header banner, "Editorial Note" badge, and large CTA button.
+                      Dark header banner and large CTA button.
                     </p>
                   </button>
                 </div>
@@ -588,9 +588,6 @@ export function AdminMailerSection() {
                     <div className="font-serif text-lg font-bold tracking-tight text-white">HatchPen</div>
                     <div className="text-[10px] text-neutral-400">A Quieter Place for Bolder Stories</div>
                   </div>
-                  <span className="text-[9px] font-mono text-neutral-300 bg-white/10 px-2 py-0.5 rounded">
-                    Editorial Note
-                  </span>
                 </div>
               ) : (
                 <div className="bg-emerald-50/60 dark:bg-emerald-950/20 px-4 py-2 border-b border-emerald-100 dark:border-emerald-900/40 flex items-center justify-between text-[10px] font-mono text-emerald-700 dark:text-emerald-400">

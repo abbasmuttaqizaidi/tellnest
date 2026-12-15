@@ -40,6 +40,7 @@ import { Route as SecretAdminpanelContestsRouteImport } from './routes/secret-ad
 import { Route as SecretAdminpanelIndexingRouteImport } from './routes/secret-adminpanel.indexing'
 import { Route as SecretAdminpanelInspectletRouteImport } from './routes/secret-adminpanel.inspectlet'
 import { Route as SecretAdminpanelMailerRouteImport } from './routes/secret-adminpanel.mailer'
+import { Route as SecretAdminpanelPromotionsRouteImport } from './routes/secret-adminpanel.promotions'
 import { Route as SecretAdminpanelUsersRouteImport } from './routes/secret-adminpanel.users'
 import { Route as SecretAdminpanelWorksRouteImport } from './routes/secret-adminpanel.works'
 import { Route as TagSlugRouteImport } from './routes/tag.$slug'
@@ -215,6 +216,12 @@ const SecretAdminpanelMailerRoute = SecretAdminpanelMailerRouteImport.update({
   path: '/mailer',
   getParentRoute: () => SecretAdminpanelRoute,
 } as any)
+const SecretAdminpanelPromotionsRoute =
+  SecretAdminpanelPromotionsRouteImport.update({
+    id: '/promotions',
+    path: '/promotions',
+    getParentRoute: () => SecretAdminpanelRoute,
+  } as any)
 const SecretAdminpanelUsersRoute = SecretAdminpanelUsersRouteImport.update({
   id: '/users',
   path: '/users',
@@ -320,6 +327,7 @@ export interface FileRoutesByFullPath {
   '/secret-adminpanel/indexing': typeof SecretAdminpanelIndexingRoute
   '/secret-adminpanel/inspectlet': typeof SecretAdminpanelInspectletRoute
   '/secret-adminpanel/mailer': typeof SecretAdminpanelMailerRoute
+  '/secret-adminpanel/promotions': typeof SecretAdminpanelPromotionsRoute
   '/secret-adminpanel/users': typeof SecretAdminpanelUsersRoute
   '/secret-adminpanel/works': typeof SecretAdminpanelWorksRoute
   '/tag/$slug': typeof TagSlugRoute
@@ -366,6 +374,7 @@ export interface FileRoutesByTo {
   '/secret-adminpanel/indexing': typeof SecretAdminpanelIndexingRoute
   '/secret-adminpanel/inspectlet': typeof SecretAdminpanelInspectletRoute
   '/secret-adminpanel/mailer': typeof SecretAdminpanelMailerRoute
+  '/secret-adminpanel/promotions': typeof SecretAdminpanelPromotionsRoute
   '/secret-adminpanel/users': typeof SecretAdminpanelUsersRoute
   '/secret-adminpanel/works': typeof SecretAdminpanelWorksRoute
   '/tag/$slug': typeof TagSlugRoute
@@ -414,6 +423,7 @@ export interface FileRoutesById {
   '/secret-adminpanel/indexing': typeof SecretAdminpanelIndexingRoute
   '/secret-adminpanel/inspectlet': typeof SecretAdminpanelInspectletRoute
   '/secret-adminpanel/mailer': typeof SecretAdminpanelMailerRoute
+  '/secret-adminpanel/promotions': typeof SecretAdminpanelPromotionsRoute
   '/secret-adminpanel/users': typeof SecretAdminpanelUsersRoute
   '/secret-adminpanel/works': typeof SecretAdminpanelWorksRoute
   '/tag/$slug': typeof TagSlugRoute
@@ -463,6 +473,7 @@ export interface FileRouteTypes {
     | '/secret-adminpanel/indexing'
     | '/secret-adminpanel/inspectlet'
     | '/secret-adminpanel/mailer'
+    | '/secret-adminpanel/promotions'
     | '/secret-adminpanel/users'
     | '/secret-adminpanel/works'
     | '/tag/$slug'
@@ -509,6 +520,7 @@ export interface FileRouteTypes {
     | '/secret-adminpanel/indexing'
     | '/secret-adminpanel/inspectlet'
     | '/secret-adminpanel/mailer'
+    | '/secret-adminpanel/promotions'
     | '/secret-adminpanel/users'
     | '/secret-adminpanel/works'
     | '/tag/$slug'
@@ -556,6 +568,7 @@ export interface FileRouteTypes {
     | '/secret-adminpanel/indexing'
     | '/secret-adminpanel/inspectlet'
     | '/secret-adminpanel/mailer'
+    | '/secret-adminpanel/promotions'
     | '/secret-adminpanel/users'
     | '/secret-adminpanel/works'
     | '/tag/$slug'
@@ -832,6 +845,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SecretAdminpanelMailerRouteImport
       parentRoute: typeof SecretAdminpanelRoute
     }
+    '/secret-adminpanel/promotions': {
+      id: '/secret-adminpanel/promotions'
+      path: '/promotions'
+      fullPath: '/secret-adminpanel/promotions'
+      preLoaderRoute: typeof SecretAdminpanelPromotionsRouteImport
+      parentRoute: typeof SecretAdminpanelRoute
+    }
     '/secret-adminpanel/users': {
       id: '/secret-adminpanel/users'
       path: '/users'
@@ -939,6 +959,7 @@ interface SecretAdminpanelRouteChildren {
   SecretAdminpanelIndexingRoute: typeof SecretAdminpanelIndexingRoute
   SecretAdminpanelInspectletRoute: typeof SecretAdminpanelInspectletRoute
   SecretAdminpanelMailerRoute: typeof SecretAdminpanelMailerRoute
+  SecretAdminpanelPromotionsRoute: typeof SecretAdminpanelPromotionsRoute
   SecretAdminpanelUsersRoute: typeof SecretAdminpanelUsersRoute
   SecretAdminpanelWorksRoute: typeof SecretAdminpanelWorksRoute
   SecretAdminpanelIndexRoute: typeof SecretAdminpanelIndexRoute
@@ -950,6 +971,7 @@ const SecretAdminpanelRouteChildren: SecretAdminpanelRouteChildren = {
   SecretAdminpanelIndexingRoute: SecretAdminpanelIndexingRoute,
   SecretAdminpanelInspectletRoute: SecretAdminpanelInspectletRoute,
   SecretAdminpanelMailerRoute: SecretAdminpanelMailerRoute,
+  SecretAdminpanelPromotionsRoute: SecretAdminpanelPromotionsRoute,
   SecretAdminpanelUsersRoute: SecretAdminpanelUsersRoute,
   SecretAdminpanelWorksRoute: SecretAdminpanelWorksRoute,
   SecretAdminpanelIndexRoute: SecretAdminpanelIndexRoute,
