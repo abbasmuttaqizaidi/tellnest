@@ -720,6 +720,6 @@ export async function sendAdminDirectEmail(
     subject: payload.subject,
     html,
     text,
-    replyTo: payload.replyTo || 'welcome@hatchpen.com',
+    replyTo: payload.replyTo || 'shreya.roy@hatchpen.com',
   })
 }

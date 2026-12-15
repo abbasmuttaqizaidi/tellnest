@@ -212,7 +212,7 @@ export function AdminMailerSection() {
                   type="email"
                   value={mailReplyTo}
                   onChange={(e) => setMailReplyTo(e.target.value)}
-                  placeholder="welcome@hatchpen.com"
+                  placeholder="shreya.roy@hatchpen.com"
                   className="rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-xs font-mono text-[var(--ink-primary)] focus:outline-none focus:border-[var(--ink-primary)] w-full sm:w-64"
                 />
               </div>
@@ -562,7 +562,7 @@ export function AdminMailerSection() {
               </div>
               <div className="flex items-center gap-2">
                 <span className="text-[var(--ink-muted)] w-14 shrink-0">Reply-To:</span>
-                <span className="text-[var(--ink-muted)] truncate">{mailReplyTo || 'welcome@hatchpen.com'}</span>
+                <span className="text-[var(--ink-muted)] truncate">{mailReplyTo || 'shreya.roy@hatchpen.com'}</span>
               </div>
               <div className="flex items-center gap-2">
                 <span className="text-[var(--ink-muted)] w-14 shrink-0">To:</span>

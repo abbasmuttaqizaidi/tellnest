@@ -64,5 +64,10 @@ test('Admin Panel Sub-Routes: maps every admin pathname accurately and registers
   assert.ok(!adminLayoutSrc.includes("activeAdminSection === 'users' ?"), 'Admin layout must delegate section rendering via <Outlet /> instead of inline tab switching')
   assert.ok(!adminLayoutSrc.includes('SECTION NAVIGATION TABS'), 'Old horizontal tabs block should be replaced by Side Menu routes')
   const mailerSrc = fs.readFileSync(path.resolve('src/components/admin/AdminMailerSection.tsx'), 'utf8')
-  assert.ok(!adminLayoutSrc.includes('zaidi.yam5@gmail.com') && !mailerSrc.includes('zaidi.yam5@gmail.com'), 'Admin Mailer must default Reply-To to HatchPen address instead of personal Gmail')
+  assert.ok(
+    adminLayoutSrc.includes("useState('shreya.roy@hatchpen.com')") &&
+      !adminLayoutSrc.includes('zaidi.yam5@gmail.com') &&
+      !mailerSrc.includes('zaidi.yam5@gmail.com'),
+    'Admin Mailer must default Reply-To to shreya.roy@hatchpen.com instead of personal Gmail'
+  )
 })

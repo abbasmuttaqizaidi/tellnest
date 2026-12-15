@@ -3878,7 +3878,7 @@ export const adminSendEmailServerFn = createServerFn({ method: 'POST' })
       ctaText: data.ctaText?.trim() || undefined,
       ctaUrl: data.ctaUrl?.trim() || undefined,
       from,
-      replyTo: data.replyTo?.trim() || 'welcome@hatchpen.com',
+      replyTo: data.replyTo?.trim() || 'shreya.roy@hatchpen.com',
       layoutMode: data.layoutMode || 'personal',
     })
 

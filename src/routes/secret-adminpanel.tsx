@@ -232,7 +232,7 @@ function SecretAdminPanelPage() {
   const [mailFromPreset, setMailFromPreset] = useState<'editorial' | 'team' | 'welcome' | 'notifications' | 'custom'>('editorial')
   const [mailCustomPrefix, setMailCustomPrefix] = useState('editorial')
   const [mailCustomName, setMailCustomName] = useState('HatchPen Editorial')
-  const [mailReplyTo, setMailReplyTo] = useState('welcome@hatchpen.com')
+  const [mailReplyTo, setMailReplyTo] = useState('shreya.roy@hatchpen.com')
   const [mailSubject, setMailSubject] = useState('')
   const [mailHeadline, setMailHeadline] = useState('')
   const [mailBody, setMailBody] = useState('')
@@ -2114,7 +2114,7 @@ function SecretAdminPanelPage() {
           ctaText: mailCtaText.trim() || undefined,
           ctaUrl: mailCtaUrl.trim() || undefined,
           fromSender: resolvedFromSender,
-          replyTo: mailReplyTo.trim() || 'welcome@hatchpen.com',
+          replyTo: mailReplyTo.trim() || 'shreya.roy@hatchpen.com',
           layoutMode: mailLayoutMode,
         },
       })
@@ -2163,7 +2163,7 @@ function SecretAdminPanelPage() {
           ctaText: mailCtaText.trim() || undefined,
           ctaUrl: mailCtaUrl.trim() || undefined,
           fromSender: resolvedFromSender,
-          replyTo: mailReplyTo.trim() || 'welcome@hatchpen.com',
+          replyTo: mailReplyTo.trim() || 'shreya.roy@hatchpen.com',
           layoutMode: mailLayoutMode,
         },
       })
