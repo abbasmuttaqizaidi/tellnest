@@ -229,7 +229,7 @@ function SecretAdminPanelPage() {
   const [mailFromPreset, setMailFromPreset] = useState<'editorial' | 'team' | 'welcome' | 'notifications' | 'custom'>('editorial')
   const [mailCustomPrefix, setMailCustomPrefix] = useState('editorial')
   const [mailCustomName, setMailCustomName] = useState('HatchPen Editorial')
-  const [mailReplyTo, setMailReplyTo] = useState('zaidi.yam5@gmail.com')
+  const [mailReplyTo, setMailReplyTo] = useState('welcome@hatchpen.com')
   const [mailSubject, setMailSubject] = useState('')
   const [mailHeadline, setMailHeadline] = useState('')
   const [mailBody, setMailBody] = useState('')
@@ -2071,7 +2071,10 @@ function SecretAdminPanelPage() {
       return
     }
 
-    const testEmail = 'zaidi.yam5@gmail.com'
+    const testEmail =
+      currentClerkUser?.primaryEmailAddress?.emailAddress ||
+      currentClerkUser?.emailAddresses?.[0]?.emailAddress ||
+      'welcome@hatchpen.com'
     setIsSendingTestMail(true)
     try {
       const res = await adminSendEmailServerFn({

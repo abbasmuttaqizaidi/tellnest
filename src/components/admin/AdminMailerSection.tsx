@@ -17,6 +17,7 @@ import { useAdminPanel } from './AdminPanelContext'
 
 export function AdminMailerSection() {
   const {
+    currentClerkUser,
     realUsersWithEmail,
     targetRecipientEmails,
     mailFromPreset,
@@ -211,7 +212,7 @@ export function AdminMailerSection() {
                   type="email"
                   value={mailReplyTo}
                   onChange={(e) => setMailReplyTo(e.target.value)}
-                  placeholder="zaidi.yam5@gmail.com"
+                  placeholder="welcome@hatchpen.com"
                   className="rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-2.5 py-1 text-xs font-mono text-[var(--ink-primary)] focus:outline-none focus:border-[var(--ink-primary)] w-full sm:w-64"
                 />
               </div>
@@ -262,10 +263,16 @@ export function AdminMailerSection() {
                     <span>{targetRecipientEmails.length} valid destination address{targetRecipientEmails.length === 1 ? '' : 'es'} parsed</span>
                     <button
                       type="button"
-                      onClick={() => setMailCustomRecipients('zaidi.yam5@gmail.com')}
+                      onClick={() =>
+                        setMailCustomRecipients(
+                          currentClerkUser?.primaryEmailAddress?.emailAddress ||
+                            currentClerkUser?.emailAddresses?.[0]?.emailAddress ||
+                            'welcome@hatchpen.com'
+                        )
+                      }
                       className="text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
                     >
-                      Fill with my email (zaidi.yam5@gmail.com)
+                      Fill with my email
                     </button>
                   </div>
                 </div>
@@ -482,7 +489,7 @@ export function AdminMailerSection() {
                   disabled={isSendingTestMail || !mailSubject.trim() || !mailBody.trim()}
                   onClick={handleSendTestEmailToMyself}
                   className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-subtle)] text-xs font-mono font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-surface)] disabled:opacity-40 transition-all cursor-pointer shadow-2xs"
-                  title="Send a real test email to zaidi.yam5@gmail.com to check inbox placement"
+                  title="Send a test email to your account to check inbox placement"
                 >
                   <Inbox className={`h-3.5 w-3.5 ${isSendingTestMail ? 'animate-spin' : ''}`} />
                   <span>{isSendingTestMail ? 'Dispatching Test...' : 'Send 1-Click Test to Myself'}</span>
