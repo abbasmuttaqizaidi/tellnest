@@ -60,15 +60,16 @@ export function AdminUsersSection() {
     openPostChapterModal,
   } = useAdminPanel()
 
-  const onlineCount = unifiedUsers.filter((u: any) => u.activeStatus === 'online').length
+  const onlineCount = unifiedUsers.filter((u: any) => !u.isMock && u.activeStatus === 'online').length
   const todayCount = unifiedUsers.filter(
-    (u: any) => u.activeStatus === 'online' || u.activeStatus === 'today'
+    (u: any) => !u.isMock && (u.activeStatus === 'online' || u.activeStatus === 'today')
   ).length
   const weekCount = unifiedUsers.filter(
     (u: any) =>
-      u.activeStatus === 'online' ||
-      u.activeStatus === 'today' ||
-      u.activeStatus === 'this_week'
+      !u.isMock &&
+      (u.activeStatus === 'online' ||
+        u.activeStatus === 'today' ||
+        u.activeStatus === 'this_week')
   ).length
   const authorsCount = unifiedUsers.filter((u: any) => u.works.length > 0).length
 
@@ -319,6 +320,14 @@ export function AdminUsersSection() {
                           </button>
                         </span>
                         <span>Joined {new Date(user.createdAt).toLocaleDateString()}</span>
+                        {!user.isMock && (
+                          <span>
+                            Last Login:{' '}
+                            {user.lastSignInAt
+                              ? formatRelativeTimestamp(user.lastSignInAt)
+                              : 'Never'}
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>

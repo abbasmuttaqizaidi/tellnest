@@ -100,44 +100,87 @@ export const syncClerkUserServerFn = createServerFn({ method: 'POST' })
 
 const userPresenceRateLimitMap = new Map<string, number>()
 
-/**
- * Server Function: Records lightweight presence heartbeat for authenticated user.
- * Throttled to max 1 DB update per 60 seconds per user.
- */
-export const recordUserPresenceServerFn = createServerFn({ method: 'POST' })
-  .validator((params: { clerkUserId: string }) => {
-    if (!params.clerkUserId || typeof params.clerkUserId !== 'string') {
-      throw new Error('clerkUserId is required')
-    }
-    return { clerkUserId: params.clerkUserId.trim() }
-  })
-  .handler(async ({ data: { clerkUserId } }) => {
-    const now = Date.now()
-    const lastPing = userPresenceRateLimitMap.get(clerkUserId) || 0
-    if (now - lastPing < 60_000) {
-      return { success: true, throttled: true }
-    }
-    userPresenceRateLimitMap.set(clerkUserId, now)
+export interface RecordUserPresenceDeps {
+  getAuthState?: () => Promise<{ userId?: string | null } | null>
+  createAdminClient?: () => any
+  now?: () => number
+  rateLimitMap?: Map<string, number>
+}
 
-    if (userPresenceRateLimitMap.size > 5000) {
-      for (const [key, ts] of userPresenceRateLimitMap.entries()) {
-        if (now - ts > 300_000) {
-          userPresenceRateLimitMap.delete(key)
-        }
+export async function executeRecordUserPresence(
+  requestedClerkUserId?: string,
+  deps: RecordUserPresenceDeps = {}
+): Promise<{ success: boolean; throttled?: boolean; unauthorized?: boolean; error?: string }> {
+  let sessionUserId = ''
+  try {
+    if (deps.getAuthState) {
+      const state = await deps.getAuthState()
+      sessionUserId = state?.userId?.trim() || ''
+    } else {
+      const { auth } = await import('@clerk/tanstack-react-start/server')
+      const state = await auth()
+      sessionUserId = state?.userId?.trim() || ''
+    }
+  } catch {
+    sessionUserId = ''
+  }
+
+  // Strictly bind presence updates to the authenticated session user (prevents spoofing)
+  if (!sessionUserId) {
+    return { success: false, unauthorized: true, error: 'Authentication required' }
+  }
+  if (requestedClerkUserId && requestedClerkUserId.trim() && requestedClerkUserId.trim() !== sessionUserId) {
+    return { success: false, unauthorized: true, error: 'Session user mismatch' }
+  }
+
+  const nowMs = deps.now ? deps.now() : Date.now()
+  const rateMap = deps.rateLimitMap || userPresenceRateLimitMap
+  const lastPing = rateMap.get(sessionUserId) || 0
+  if (nowMs - lastPing < 60_000) {
+    return { success: true, throttled: true }
+  }
+
+  if (rateMap.size > 5000) {
+    for (const [key, ts] of rateMap.entries()) {
+      if (nowMs - ts > 300_000) {
+        rateMap.delete(key)
       }
     }
+  }
 
-    try {
-      const { createAdminClient } = await import('../lib/supabase/server.ts')
-      const admin = createAdminClient()
-      await admin
-        .from('profiles')
-        .update({ last_seen_at: new Date().toISOString() })
-        .eq('clerk_user_id', clerkUserId)
-      return { success: true }
-    } catch {
-      return { success: false }
+  try {
+    const admin = deps.createAdminClient
+      ? deps.createAdminClient()
+      : (await import('../lib/supabase/server.ts')).createAdminClient()
+
+    const { error } = await admin
+      .from('profiles')
+      .update({ last_seen_at: new Date(nowMs).toISOString() })
+      .eq('clerk_user_id', sessionUserId)
+
+    if (error) {
+      console.error('[recordUserPresenceServerFn] Supabase update error:', error.message)
+      return { success: false, error: error.message }
     }
+
+    rateMap.set(sessionUserId, nowMs)
+    return { success: true }
+  } catch (err: any) {
+    console.error('[recordUserPresenceServerFn] Unexpected exception:', err?.message)
+    return { success: false, error: err?.message || 'Unexpected error' }
+  }
+}
+
+/**
+ * Server Function: Records lightweight presence heartbeat for authenticated user.
+ * Throttled to max 1 DB update per 60 seconds per authenticated user.
+ */
+export const recordUserPresenceServerFn = createServerFn({ method: 'POST' })
+  .validator((params?: { clerkUserId?: string }) => {
+    return { clerkUserId: typeof params?.clerkUserId === 'string' ? params.clerkUserId.trim() : '' }
+  })
+  .handler(async ({ data }) => {
+    return await executeRecordUserPresence(data?.clerkUserId)
   })
 
 /**

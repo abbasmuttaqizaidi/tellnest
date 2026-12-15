@@ -183,6 +183,7 @@ export async function syncClerkUserToProfile(params: {
     account_status: 'active',
     onboarding_completed: isReaderGate ? false : Boolean(params.onboardingCompleted),
     is_username_verified: !isReaderGate,
+    last_seen_at: new Date().toISOString(),
     preferences: {
       signup_source: params.signupSource || 'standard',
       reader_gate_converted: false,

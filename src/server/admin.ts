@@ -86,7 +86,72 @@ export interface AdminUserWork {
   saveCount: number
   likeCount?: number
   createdAt: string
+  lastEditedAt?: string | null
+  lastPublishedAt?: string | null
   categoryName?: string
+}
+
+export interface ComputeUserActivityInput {
+  profileLastSeenAt?: string | null
+  clerkLastSignInAt?: string | number | null
+  clerkLastActiveAt?: string | number | null
+  readingTimestamps?: Array<string | null | undefined>
+  savedTimestamps?: Array<string | null | undefined>
+  workTimestamps?: Array<string | null | undefined>
+  isMock?: boolean
+  nowMs?: number
+}
+
+function toValidTimestampMs(val: string | number | null | undefined): number | null {
+  if (val === null || val === undefined || val === '') return null
+  const ms = typeof val === 'number' ? val : new Date(val).getTime()
+  return Number.isFinite(ms) && ms > 0 ? ms : null
+}
+
+/**
+ * Computes accurate user activity state across DB presence pings (`last_seen_at`),
+ * Clerk session signals (`last_active_at`, `last_sign_in_at`), and real interactions
+ * (reading, library saves, editorial work edits). Mock personas stay `dormant`.
+ */
+export function computeUserActivitySummary(input: ComputeUserActivityInput): {
+  lastSignInAt: string | null
+  lastSeenAt: string | null
+  activeStatus: 'online' | 'today' | 'this_week' | 'dormant'
+} {
+  const signInMs = toValidTimestampMs(input.clerkLastSignInAt)
+  const lastSignInAt = signInMs ? new Date(signInMs).toISOString() : null
+
+  const timestamps: number[] = []
+  const pushTs = (val: string | number | null | undefined) => {
+    const ms = toValidTimestampMs(val)
+    if (ms !== null) timestamps.push(ms)
+  }
+
+  pushTs(input.profileLastSeenAt)
+  pushTs(input.clerkLastSignInAt)
+  pushTs(input.clerkLastActiveAt)
+  for (const r of input.readingTimestamps || []) pushTs(r)
+  for (const s of input.savedTimestamps || []) pushTs(s)
+  for (const w of input.workTimestamps || []) pushTs(w)
+
+  const maxTs = timestamps.length > 0 ? Math.max(...timestamps) : null
+  const lastSeenAt = maxTs ? new Date(maxTs).toISOString() : null
+
+  if (input.isMock || maxTs === null) {
+    return { lastSignInAt, lastSeenAt, activeStatus: 'dormant' }
+  }
+
+  const diffMs = Math.max(0, (input.nowMs ?? Date.now()) - maxTs)
+  let activeStatus: 'online' | 'today' | 'this_week' | 'dormant' = 'dormant'
+  if (diffMs <= 5 * 60 * 1000) {
+    activeStatus = 'online'
+  } else if (diffMs <= 24 * 60 * 60 * 1000) {
+    activeStatus = 'today'
+  } else if (diffMs <= 7 * 24 * 60 * 60 * 1000) {
+    activeStatus = 'this_week'
+  }
+
+  return { lastSignInAt, lastSeenAt, activeStatus }
 }
 
 export interface AdminUserReading {
@@ -223,33 +288,41 @@ export const getAdminUsersServerFn = createServerFn({ method: 'POST' })
     const clerkKeys = getClerkSecretKeys()
     const admin = createAdminClient()
 
-    // 1. Fetch Clerk Users across configured secret keys (test & live instances)
+    // 1. Fetch ALL Clerk Users across configured secret keys (paginated, limit=100 per page)
     let clerkUsers: any[] = []
     const seenClerkIds = new Set<string>()
 
     for (const key of clerkKeys) {
-      try {
-        const clerkRes = await fetch('https://api.clerk.com/v1/users?limit=100&order_by=-created_at', {
-          headers: {
-            Authorization: `Bearer ${key}`,
-            'Content-Type': 'application/json',
-          },
-        })
-        if (clerkRes.ok) {
+      const pageSize = 100
+      for (let page = 0; page < 25; page++) {
+        try {
+          const offset = page * pageSize
+          const clerkRes = await fetch(
+            `https://api.clerk.com/v1/users?limit=${pageSize}&offset=${offset}&order_by=-created_at`,
+            {
+              headers: {
+                Authorization: `Bearer ${key}`,
+                'Content-Type': 'application/json',
+              },
+            }
+          )
+          if (!clerkRes.ok) {
+            console.warn('[getAdminUsersServerFn] Clerk API returned status:', clerkRes.status, 'for key prefix:', key.slice(0, 7))
+            break
+          }
           const body = await clerkRes.json()
-          if (Array.isArray(body)) {
-            for (const u of body) {
-              if (u && u.id && !seenClerkIds.has(u.id)) {
-                seenClerkIds.add(u.id)
-                clerkUsers.push(u)
-              }
+          if (!Array.isArray(body) || body.length === 0) break
+          for (const u of body) {
+            if (u && u.id && !seenClerkIds.has(u.id)) {
+              seenClerkIds.add(u.id)
+              clerkUsers.push(u)
             }
           }
-        } else {
-          console.warn('[getAdminUsersServerFn] Clerk API returned status:', clerkRes.status, 'for key prefix:', key.slice(0, 7))
+          if (body.length < pageSize) break
+        } catch (err: any) {
+          console.error('[getAdminUsersServerFn] Error fetching Clerk users:', err?.message)
+          break
         }
-      } catch (err: any) {
-        console.error('[getAdminUsersServerFn] Error fetching Clerk users:', err?.message)
       }
     }
 
@@ -315,7 +388,6 @@ export const getAdminUsersServerFn = createServerFn({ method: 'POST' })
       const username = u.username || email.split('@')[0] || `user_${u.id.slice(0, 8)}`
       const avatarUrl = u.image_url || null
       const createdDate = u.created_at ? new Date(u.created_at).toISOString() : new Date().toISOString()
-      const lastSignIn = u.last_sign_in_at ? new Date(u.last_sign_in_at).toISOString() : null
 
       const matchingProfile = profiles.find((p) => p.clerk_user_id === u.id)
       const profileId = matchingProfile?.id || null
@@ -337,6 +409,8 @@ export const getAdminUsersServerFn = createServerFn({ method: 'POST' })
               saveCount: Number(w.save_count || 0),
               likeCount: Number(w.like_count || 0),
               createdAt: w.created_at,
+              lastEditedAt: w.last_edited_at || null,
+              lastPublishedAt: w.last_published_at || null,
               categoryName: w.category?.name || 'General Literature',
             }))
         : []
@@ -405,49 +479,15 @@ export const getAdminUsersServerFn = createServerFn({ method: 'POST' })
         ? (matchingProfile.preferences.privacy || {})
         : {}
 
-      // Deduce effective last seen timestamp across presence ping, Clerk sign-in, and recent interactions
-      const activityTimestamps: number[] = []
-      if (matchingProfile?.last_seen_at) {
-        const t = new Date(matchingProfile.last_seen_at).getTime()
-        if (!isNaN(t)) activityTimestamps.push(t)
-      }
-      if (lastSignIn) {
-        const t = new Date(lastSignIn).getTime()
-        if (!isNaN(t)) activityTimestamps.push(t)
-      }
-      for (const r of userReading) {
-        if (r.lastReadAt) {
-          const t = new Date(r.lastReadAt).getTime()
-          if (!isNaN(t)) activityTimestamps.push(t)
-        }
-      }
-      for (const s of userSaved) {
-        if (s.savedAt) {
-          const t = new Date(s.savedAt).getTime()
-          if (!isNaN(t)) activityTimestamps.push(t)
-        }
-      }
-      for (const w of userWorks) {
-        if (w.createdAt) {
-          const t = new Date(w.createdAt).getTime()
-          if (!isNaN(t)) activityTimestamps.push(t)
-        }
-      }
-
-      const maxActivityTs = activityTimestamps.length > 0 ? Math.max(...activityTimestamps) : null
-      const effectiveLastSeenAt = maxActivityTs ? new Date(maxActivityTs).toISOString() : null
-
-      let activeStatus: 'online' | 'today' | 'this_week' | 'dormant' = 'dormant'
-      if (maxActivityTs) {
-        const diffMs = Date.now() - maxActivityTs
-        if (diffMs <= 5 * 60 * 1000) {
-          activeStatus = 'online'
-        } else if (diffMs <= 24 * 60 * 60 * 1000) {
-          activeStatus = 'today'
-        } else if (diffMs <= 7 * 24 * 60 * 60 * 1000) {
-          activeStatus = 'this_week'
-        }
-      }
+      const activity = computeUserActivitySummary({
+        profileLastSeenAt: matchingProfile?.last_seen_at,
+        clerkLastSignInAt: u.last_sign_in_at,
+        clerkLastActiveAt: u.last_active_at,
+        readingTimestamps: userReading.map((r) => r.lastReadAt),
+        savedTimestamps: userSaved.map((s) => s.savedAt),
+        workTimestamps: userWorks.map((w) => w.lastEditedAt || w.lastPublishedAt || w.createdAt),
+        isMock: Boolean(matchingProfile?.is_mock),
+      })
 
       usersMap.set(u.id, {
         clerkId: u.id,
@@ -461,9 +501,9 @@ export const getAdminUsersServerFn = createServerFn({ method: 'POST' })
         bio: matchingProfile?.bio || null,
         location: matchingProfile?.location || null,
         createdAt: matchingProfile?.created_at || createdDate,
-        lastSignInAt: lastSignIn,
-        lastSeenAt: effectiveLastSeenAt,
-        activeStatus,
+        lastSignInAt: activity.lastSignInAt,
+        lastSeenAt: activity.lastSeenAt,
+        activeStatus: activity.activeStatus,
         status: (matchingProfile?.account_status as any) || 'active',
         works: userWorks,
         readingProgress: userReading,
@@ -498,6 +538,7 @@ export const getAdminUsersServerFn = createServerFn({ method: 'POST' })
         let resolvedLastName: string | null = null
         let resolvedAvatarUrl: string | null = null
         let resolvedLastSignIn: string | null = null
+        let resolvedLastActive: string | null = null
 
         // If clerk_user_id is a real Clerk user ID, attempt individual lookup against Clerk API
         if (p.clerk_user_id && p.clerk_user_id.startsWith('user_')) {
@@ -516,6 +557,7 @@ export const getAdminUsersServerFn = createServerFn({ method: 'POST' })
                 resolvedLastName = singleUser.last_name || null
                 resolvedAvatarUrl = singleUser.image_url || null
                 resolvedLastSignIn = singleUser.last_sign_in_at ? new Date(singleUser.last_sign_in_at).toISOString() : null
+                resolvedLastActive = singleUser.last_active_at ? new Date(singleUser.last_active_at).toISOString() : null
                 break
               }
             } catch {
@@ -538,7 +580,10 @@ export const getAdminUsersServerFn = createServerFn({ method: 'POST' })
             wordCount: w.word_count || 0,
             viewCount: Number(w.view_count || 0),
             saveCount: Number(w.save_count || 0),
+            likeCount: Number(w.like_count || 0),
             createdAt: w.created_at,
+            lastEditedAt: w.last_edited_at || null,
+            lastPublishedAt: w.last_published_at || null,
             categoryName: w.category?.name || 'General Literature',
           }))
 
@@ -555,42 +600,37 @@ export const getAdminUsersServerFn = createServerFn({ method: 'POST' })
             lastReadAt: rp.last_read_at,
           }))
 
+        const userSaved = libraryItems
+          .filter((li) => li.user_id === p.id)
+          .map((li) => ({
+            workId: li.work_id,
+            workTitle: li.work?.title || 'Saved Manuscript',
+            categoryName: li.work?.category?.name,
+            coverImage: li.work?.cover_image_path || null,
+            savedAt: li.created_at,
+          }))
+
+        const userFollows = follows
+          .filter((f) => f.follower_id === p.id)
+          .map((f) => ({
+            authorId: f.following_id,
+            authorName: f.following?.display_name || 'Resident Author',
+            handle: f.following?.username,
+          }))
+
         const pPrivacy = (p.preferences && typeof p.preferences === 'object')
           ? (p.preferences.privacy || {})
           : {}
 
-        const profileActivityTimestamps: number[] = []
-        if (p.last_seen_at) {
-          const t = new Date(p.last_seen_at).getTime()
-          if (!isNaN(t)) profileActivityTimestamps.push(t)
-        }
-        for (const r of userReading) {
-          if (r.lastReadAt) {
-            const t = new Date(r.lastReadAt).getTime()
-            if (!isNaN(t)) profileActivityTimestamps.push(t)
-          }
-        }
-        for (const w of userWorks) {
-          if (w.createdAt) {
-            const t = new Date(w.createdAt).getTime()
-            if (!isNaN(t)) profileActivityTimestamps.push(t)
-          }
-        }
-
-        const maxProfileTs = profileActivityTimestamps.length > 0 ? Math.max(...profileActivityTimestamps) : null
-        const pLastSeenAt = maxProfileTs ? new Date(maxProfileTs).toISOString() : null
-
-        let pActiveStatus: 'online' | 'today' | 'this_week' | 'dormant' = 'dormant'
-        if (maxProfileTs) {
-          const diffMs = Date.now() - maxProfileTs
-          if (diffMs <= 5 * 60 * 1000) {
-            pActiveStatus = 'online'
-          } else if (diffMs <= 24 * 60 * 60 * 1000) {
-            pActiveStatus = 'today'
-          } else if (diffMs <= 7 * 24 * 60 * 60 * 1000) {
-            pActiveStatus = 'this_week'
-          }
-        }
+        const pActivity = computeUserActivitySummary({
+          profileLastSeenAt: p.last_seen_at,
+          clerkLastSignInAt: resolvedLastSignIn,
+          clerkLastActiveAt: resolvedLastActive,
+          readingTimestamps: userReading.map((r) => r.lastReadAt),
+          savedTimestamps: userSaved.map((s) => s.savedAt),
+          workTimestamps: userWorks.map((w) => w.lastEditedAt || w.lastPublishedAt || w.createdAt),
+          isMock: Boolean(p.is_mock),
+        })
 
         const pRawPrefs = (p.preferences && typeof p.preferences === 'object')
           ? (p.preferences as Record<string, any>)
@@ -614,14 +654,14 @@ export const getAdminUsersServerFn = createServerFn({ method: 'POST' })
           bio: p.bio || null,
           location: p.location || null,
           createdAt: p.created_at,
-          lastSignInAt: resolvedLastSignIn,
-          lastSeenAt: pLastSeenAt,
-          activeStatus: pActiveStatus,
+          lastSignInAt: pActivity.lastSignInAt,
+          lastSeenAt: pActivity.lastSeenAt,
+          activeStatus: pActivity.activeStatus,
           status: p.account_status || 'active',
           works: userWorks,
           readingProgress: userReading,
-          savedWorks: [],
-          followedAuthors: [],
+          savedWorks: userSaved,
+          followedAuthors: userFollows,
           interests: pInterests,
           isMock: Boolean(p.is_mock),
           isPublic: p.is_public ?? false,
