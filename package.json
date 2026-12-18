@@ -10,6 +10,8 @@
     "generate-routes": "tsr generate",
     "build": "vite build",
     "preview": "vite preview",
+    "prepare": "git config core.hooksPath .githooks || true",
+    "test:auth": "node --experimental-strip-types --test tests/signup-flow-contract-guard.test.mjs tests/sso-callback-signup-recovery.test.mjs tests/mobile-oauth-loop-fix.test.mjs tests/auth-performance-fix.test.mjs tests/auth-flow-stress.test.mjs",
     "test": "node --experimental-strip-types --test tests/*.test.mjs"
   },
   "dependencies": {

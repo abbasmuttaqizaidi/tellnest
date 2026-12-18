@@ -1,0 +1,41 @@
+#!/bin/sh
+# Git pre-push hook (tracked in .githooks/pre-push):
+# Rejects push if signup flow contract guards, full test suite, or production build fail.
+
+echo "🔍 Running pre-push checks: signup flow guards, full test suite, and build verification..."
+
+# 1. Fail fast on Signup Flow & Auth Contract Guards
+npm run test:auth
+AUTH_EXIT=$?
+
+if [ $AUTH_EXIT -ne 0 ]; then
+  echo ""
+  echo "❌ Push rejected: Signup flow contract guard failed!"
+  echo "A change broke a critical signup, OAuth callback, or home-gating invariant."
+  exit 1
+fi
+
+# 2. Run complete project test suite
+npm test
+TEST_EXIT=$?
+
+if [ $TEST_EXIT -ne 0 ]; then
+  echo ""
+  echo "❌ Push rejected: Automated unit tests failed!"
+  echo "Please fix the failing tests before pushing."
+  exit 1
+fi
+
+# 3. Run Vite & SSR production build verification
+npm run build
+BUILD_EXIT=$?
+
+if [ $BUILD_EXIT -ne 0 ]; then
+  echo ""
+  echo "❌ Push rejected: Project build verification failed!"
+  echo "Please fix build errors before pushing."
+  exit 1
+fi
+
+echo "✅ All signup guards, tests, and build checks passed! Proceeding with push."
+exit 0
