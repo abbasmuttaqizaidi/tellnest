@@ -8,7 +8,8 @@ import { saveFunnelAttribution, setPendingAuthMethod } from '../lib/analytics/fu
 export function PublicWriteModal() {
   const { isPublicWriteModalOpen, closePublicWriteModal } = useApp()
   const { isSignedIn } = useUser()
-  const { isLoaded, signIn, signUp } = useSignIn()
+  const { signIn } = useSignIn()
+  const { signUp } = useSignUp()
   const clerk = useClerk()
   const [isGoogleLoading, setIsGoogleLoading] = useState(false)
 
@@ -49,6 +50,8 @@ export function PublicWriteModal() {
           signupSource: 'writer_cta',
         })
         markOAuthInFlight()
+        sessionStorage.setItem('hatchpen_signup_source', 'standard')
+        localStorage.setItem('hatchpen_signup_source', 'standard')
         sessionStorage.setItem('hatchpen_auth_return_url', '/write')
       }
 
@@ -165,6 +168,7 @@ export function PublicWriteModal() {
         </p>
 
         {/* Single-Click Google OAuth CTA */}
+        <div id="clerk-captcha" className="w-full flex justify-center mt-2" />
         <button
           type="button"
           disabled={isGoogleLoading}

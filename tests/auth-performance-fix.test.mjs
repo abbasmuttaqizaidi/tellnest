@@ -247,3 +247,30 @@ test('React Rule of Hooks Invariant: Homepage must execute ALL hooks uncondition
     'Must NOT contain any early component JSX returns before all hooks have been declared'
   )
 })
+
+test('Public Home Invariant: Public visitors on "/" never see PublicHomeSkeleton or section skeletons while signed-in users never see PublicHome', () => {
+  const indexContent = fs.readFileSync(path.resolve('src/routes/index.tsx'), 'utf8')
+  const publicHomeContent = fs.readFileSync(path.resolve('src/components/home/PublicHome.tsx'), 'utf8')
+  const authSessionContent = fs.readFileSync(path.resolve('src/lib/authSession.ts'), 'utf8')
+
+  assert.ok(
+    !indexContent.includes('PublicHomeSkeleton'),
+    'Index route must never render PublicHomeSkeleton for public visitors'
+  )
+  assert.ok(
+    indexContent.includes('return hasLikelyClientSessionOnHome() ? <LoggedInHomeSkeleton /> : <PublicHome />'),
+    'HomePendingComponent must render PublicHome for public visitors and LoggedInHomeSkeleton for signed-in users'
+  )
+  assert.ok(
+    publicHomeContent.includes('showSkeleton={false}'),
+    'PublicHome must suppress SectionCarouselSkeleton and TopShelfSectionSkeleton for public visitors'
+  )
+  assert.ok(
+    authSessionContent.includes('hasExplicitSignedOutUat'),
+    'hasActiveClientSession must respect __client_uat=0 so signed-out public visitors do not trigger LoggedInHomeSkeleton'
+  )
+  assert.ok(
+    authSessionContent.includes('hasLikelyClientSessionOnHome'),
+    'authSession.ts must export hasLikelyClientSessionOnHome so "/" and Header agree cleanly'
+  )
+})

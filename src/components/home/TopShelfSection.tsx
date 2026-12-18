@@ -18,6 +18,7 @@ export interface TopShelfSectionProps {
   className?: string
   id?: string
   showControls?: boolean
+  showSkeleton?: boolean
 }
 
 export function TopShelfSection({
@@ -29,6 +30,7 @@ export function TopShelfSection({
   className = '',
   id = 'top-shelf',
   showControls = true,
+  showSkeleton = true,
 }: TopShelfSectionProps) {
   const { allWorks, isWorkSaved, toggleSaveWork, isOwnWork, isWorksLoading } = useApp()
   const carouselRef = useRef<HTMLDivElement>(null)
@@ -60,7 +62,7 @@ export function TopShelfSection({
   }
 
   if (topShelfWorks.length === 0) {
-    if (isWorksLoading) {
+    if (isWorksLoading && showSkeleton) {
       return (
         <section
           id={id}

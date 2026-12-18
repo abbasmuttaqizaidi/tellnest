@@ -2,6 +2,11 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
+import {
+  extractClerkErrorMessage,
+  hasPendingClerkOAuthState,
+  isRecoverableClerkCallbackError,
+} from '../src/lib/authSession.ts'
 
 test('SSO Callback deterministically observes Clerk redirect callback, CAPTCHA state, and recovery', () => {
   const ssoCode = fs.readFileSync(path.resolve('src/routes/sso-callback.tsx'), 'utf-8')
@@ -48,6 +53,7 @@ test('SSO Callback deterministically observes Clerk redirect callback, CAPTCHA s
 })
 
 test('Login page resumes pending Clerk OAuth requirements and contest modal avoids auth routes', () => {
+  const ssoCode = fs.readFileSync(path.resolve('src/routes/sso-callback.tsx'), 'utf-8')
   const loginCode = fs.readFileSync(path.resolve('src/routes/login.tsx'), 'utf-8')
   const modalCode = fs.readFileSync(path.resolve('src/components/MobileContestAnnouncementModal.tsx'), 'utf-8')
 
@@ -64,5 +70,59 @@ test('Login page resumes pending Clerk OAuth requirements and contest modal avoi
       modalCode.includes("currentPath.startsWith('/login')") &&
       modalCode.includes("currentPath.startsWith('/onboarding')"),
     'MobileContestAnnouncementModal must not overlay /sso-callback, /login, or /onboarding on mobile'
+  )
+  assert.ok(
+    ssoCode.includes('hasPendingClerkOAuthState') &&
+      ssoCode.includes('isRecoverableClerkCallbackError') &&
+      ssoCode.includes('Retry Account Setup') &&
+      ssoCode.includes('handleManualRetry'),
+    'sso-callback must detect pending Clerk OAuth state, auto-retry recoverable transfer errors, and offer in-place Retry Account Setup'
+  )
+  assert.ok(
+    loginCode.includes("firstFactorStatus === 'transferable'") &&
+      loginCode.includes('pendingSignUp.create({ transfer: true })'),
+    'login.tsx must resume transferable OAuth sign-ups automatically if reached after callback'
+  )
+
+  const writeModalCode = fs.readFileSync(path.resolve('src/components/PublicWriteModal.tsx'), 'utf-8')
+  assert.ok(
+    writeModalCode.includes('useSignUp()') && writeModalCode.includes('id="clerk-captcha"'),
+    'PublicWriteModal must load signUp from useSignUp() and render #clerk-captcha'
+  )
+})
+
+test('Auth session recovery helpers handle transferable OAuth state and Turnstile/CAPTCHA errors accurately', () => {
+  assert.equal(
+    hasPendingClerkOAuthState({
+      client: { signIn: { firstFactorVerification: { status: 'transferable' } } },
+    }),
+    true
+  )
+  assert.equal(
+    hasPendingClerkOAuthState({
+      client: { signUp: { status: 'missing_requirements' } },
+    }),
+    true
+  )
+  assert.equal(hasPendingClerkOAuthState({ client: {} }), false)
+
+  assert.equal(
+    isRecoverableClerkCallbackError({ captchaError: 'captcha_script_failed_to_load' }),
+    true
+  )
+  assert.equal(
+    isRecoverableClerkCallbackError(
+      { errors: [{ code: 'user_locked', message: 'Account locked' }] },
+      { client: { signIn: { firstFactorVerification: { status: 'transferable' } } } }
+    ),
+    false
+  )
+  assert.equal(
+    extractClerkErrorMessage({ captchaError: 'modal_component_not_ready' }),
+    'Security verification is still initializing. Please tap Retry.'
+  )
+  assert.equal(
+    extractClerkErrorMessage({ errors: [{ longMessage: 'Transfer expired', message: 'Expired' }] }),
+    'Transfer expired'
   )
 })

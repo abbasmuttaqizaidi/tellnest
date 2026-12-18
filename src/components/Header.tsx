@@ -31,7 +31,12 @@ import { SPRINGS } from '../design-system/tokens'
 import { motion, AnimatePresence } from 'motion/react'
 import { UnisexAvatar, UnisexAvatarIcon } from './UnisexAvatar'
 import { HatchpenLogo } from './HatchpenLogo'
-import { hasActiveClientSession, clearClientSession, notifyClientLoggedOut } from '../lib/authSession'
+import {
+  hasActiveClientSession,
+  hasLikelyClientSessionOnHome,
+  clearClientSession,
+  notifyClientLoggedOut,
+} from '../lib/authSession'
 import { clearCompanySignupContext } from '../lib/companyAuthContext'
 import { ContestDetailsModal } from './ContestDetailsModal'
 import {
@@ -90,9 +95,14 @@ export default function Header({ serverAuthenticated, serverUser }: HeaderProps 
 
   const isClientClerkLoaded = Boolean(clerk?.loaded) && isLoaded
 
+  const isHomePathname = typeof window !== 'undefined' && window.location.pathname === '/'
+  const clientSessionActive = isHomePathname
+    ? hasLikelyClientSessionOnHome(Boolean(serverAuthenticated || serverUser?.isAuthenticated))
+    : hasActiveClientSession()
+
   const hasSessionIndicator =
     !isExplicitlyLoggedOut &&
-    (Boolean(serverAuthenticated) || Boolean(serverUser?.isAuthenticated) || hasActiveClientSession())
+    (Boolean(serverAuthenticated) || Boolean(serverUser?.isAuthenticated) || clientSessionActive)
 
   const isAuthResolving = !isClientClerkLoaded && hasSessionIndicator
 

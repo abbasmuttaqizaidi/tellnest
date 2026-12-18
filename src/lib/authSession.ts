@@ -5,7 +5,85 @@
  * hydration before the remote `@clerk/clerk-js` bundle has fully initialized.
  */
 
-export const OAUTH_IN_FLIGHT_TTL_MS = 3 * 60 * 1000 // 3 minutes
+export const OAUTH_IN_FLIGHT_TTL_MS = 10 * 60 * 1000 // 10 minutes
+
+export function hasPendingClerkOAuthState(clerk: any): boolean {
+  if (!clerk) return false
+  const signIn = clerk?.client?.signIn
+  const signUp = clerk?.client?.signUp
+  const firstFactorStatus = signIn?.firstFactorVerification?.status
+  const signUpExternalStatus = signUp?.verifications?.externalAccount?.status
+
+  return Boolean(
+    firstFactorStatus === 'transferable' ||
+      firstFactorStatus === 'verified' ||
+      signIn?.status === 'needs_second_factor' ||
+      signIn?.status === 'complete' ||
+      signUp?.status === 'missing_requirements' ||
+      signUp?.status === 'complete' ||
+      signUp?.protectCheck ||
+      signUpExternalStatus === 'transferable' ||
+      signUpExternalStatus === 'verified'
+  )
+}
+
+export function isRecoverableClerkCallbackError(err: any, clerk?: any): boolean {
+  const errCode = err?.errors?.[0]?.code || err?.code || err?.captchaError || ''
+  const rawMsg = (
+    err?.errors?.[0]?.longMessage ||
+    err?.errors?.[0]?.message ||
+    err?.message ||
+    err?.captchaError ||
+    ''
+  ).toLowerCase()
+
+  // Terminal account/session errors must not be blindly retried
+  const terminalCodes = new Set([
+    'user_locked',
+    'user_banned',
+    'user_deactivated',
+    'external_account_not_found',
+    'identifier_already_signed_in',
+    'session_exists',
+  ])
+  if (terminalCodes.has(errCode)) return false
+
+  if (
+    err?.captchaError ||
+    errCode === 'requires_captcha' ||
+    errCode === 'captcha_invalid' ||
+    errCode === 'captcha_unavailable' ||
+    errCode === 'captcha_script_failed_to_load' ||
+    errCode === 'modal_component_not_ready' ||
+    errCode === 'network_error' ||
+    rawMsg.includes('captcha') ||
+    rawMsg.includes('network') ||
+    rawMsg.includes('timeout') ||
+    rawMsg.includes('fetch')
+  ) {
+    return true
+  }
+
+  return Boolean(clerk?.client?.signIn?.firstFactorVerification?.status === 'transferable')
+}
+
+export function extractClerkErrorMessage(err: any): string | null {
+  const apiMsg = err?.errors?.[0]?.longMessage || err?.errors?.[0]?.message || err?.message
+  if (typeof apiMsg === 'string' && apiMsg.trim()) return apiMsg.trim()
+
+  const captchaErr = err?.captchaError
+  if (typeof captchaErr === 'string' && captchaErr.trim()) {
+    if (captchaErr === 'captcha_script_failed_to_load') {
+      return 'Security verification could not load on this connection. Please retry.'
+    }
+    if (captchaErr === 'modal_component_not_ready' || captchaErr === 'captcha_unavailable') {
+      return 'Security verification is still initializing. Please tap Retry.'
+    }
+    return 'Security verification did not complete. Please tap Retry.'
+  }
+
+  return null
+}
 
 export function hasClerkSessionCookie(): boolean {
   if (typeof document === 'undefined') return false
@@ -110,10 +188,12 @@ export function hasActiveClientSession(): boolean {
   }
 
   // 3. Clerk synchronous cookies:
-  // An authentic active session requires a valid, non-empty `__session` token.
-  // Note: __client_uat is a 1-year timestamp that persists even after session expiry/logout,
-  // so it does NOT alone signify an active authenticated session.
-  const hasSessionToken = hasClerkSessionCookie()
+  // If Clerk explicitly wrote __client_uat=0 (signed out), do not treat stale cookies as active.
+  const uatMatch = document.cookie.match(/(?:^|;\s*)__client_uat=([0-9]+)/)
+  const hasExplicitSignedOutUat = Boolean(uatMatch && Number(uatMatch[1]) === 0)
+
+  // An authentic active session requires a valid, non-empty `__session` token (or non-zero UAT with session).
+  const hasSessionToken = !hasExplicitSignedOutUat && hasClerkSessionCookie()
 
   // 4. Clean up stale HatchPen markers if session is gone
   const hasHatchpenMarker =
@@ -131,6 +211,23 @@ export function hasActiveClientSession(): boolean {
   }
 
   return true
+}
+
+export function hasLikelyClientSessionOnHome(isServerAuthenticated = false): boolean {
+  if (typeof window === 'undefined') return isServerAuthenticated
+  if (sessionStorage.getItem('hatchpen_just_logged_out') === 'true') return false
+  if (!hasActiveClientSession()) return false
+
+  const hasPersistedSessionMarker =
+    localStorage.getItem('hatchpen_has_session') === 'true' ||
+    document.cookie.includes('hatchpen_has_session=true')
+
+  return (
+    isServerAuthenticated ||
+    hasClerkSessionCookie() ||
+    hasClerkUatCookie() ||
+    hasPersistedSessionMarker
+  )
 }
 
 export function markClientSessionActive(): void {

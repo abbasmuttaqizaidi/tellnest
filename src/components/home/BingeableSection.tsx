@@ -17,6 +17,7 @@ export interface BingeableSectionProps {
   title?: string
   subtitle?: string
   showControls?: boolean
+  showSkeleton?: boolean
 }
 
 export function BingeableSection({
@@ -27,6 +28,7 @@ export function BingeableSection({
   title = 'Bingeable Reads for You',
   subtitle = 'Quick, complete stories and two-chapter arcs you can finish in one sitting.',
   showControls = true,
+  showSkeleton = true,
 }: BingeableSectionProps) {
   const { allWorks, isWorkSaved, toggleSaveWork, openAuthModal, isOwnWork, isWorksLoading } = useApp()
   const { isSignedIn } = useUser()
@@ -70,7 +72,7 @@ export function BingeableSection({
     toggleSaveWork(workId)
   }
 
-  const isLoading = isWorksLoading && bingeableWorksList.length === 0
+  const isLoading = showSkeleton && isWorksLoading && bingeableWorksList.length === 0
 
   return (
     <section id={id} className={`w-full space-y-4 ${className}`} style={{ contentVisibility: 'auto', containIntrinsicSize: '550px' }}>

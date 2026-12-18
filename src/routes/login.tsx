@@ -4,7 +4,7 @@ import { useSignIn, useSignUp, useUser, useClerk } from '@clerk/react'
 import { Loader2, ArrowRight, BookOpen, PenTool, CheckCircle2, LogOut } from 'lucide-react'
 import { HatchpenLogo } from '../components/HatchpenLogo'
 import { generateMeta } from '../lib/seo'
-import { markClientSessionActive, markOAuthInFlight } from '../lib/authSession'
+import { extractClerkErrorMessage, markClientSessionActive, markOAuthInFlight } from '../lib/authSession'
 import { clearCompanySignupContext } from '../lib/companyAuthContext'
 import { getUserOnboardingStatusServerFn } from '../server/authors'
 import { clearClientAuthUserCache } from './__root'
@@ -165,7 +165,9 @@ export default function LoginPage() {
     }
 
     const hash = typeof window !== 'undefined' ? window.location.hash : ''
+    const isTransferableSignIn = firstFactorStatus === 'transferable'
     const needsClerkContinuation =
+      isTransferableSignIn ||
       pendingSignUp?.status === 'missing_requirements' ||
       Boolean(pendingSignUp?.protectCheck) ||
       hash.startsWith('#/protect-check') ||
@@ -176,6 +178,31 @@ export default function LoginPage() {
     resumedPendingSignUpRef.current = true
 
     const resumeSignUp = async () => {
+      if (isTransferableSignIn && pendingSignUp && typeof pendingSignUp.create === 'function') {
+        try {
+          setIsGoogleLoading(true)
+          const transferred = await pendingSignUp.create({ transfer: true })
+          if (transferred?.status === 'complete' && transferred.createdSessionId) {
+            await clerk.setActive({ session: transferred.createdSessionId })
+            return
+          }
+          if (transferred?.status === 'missing_requirements') {
+            if (typeof (clerk as any).openSignUp === 'function') {
+              ;(clerk as any).openSignUp({
+                fallbackRedirectUrl: targetPath || '/',
+              })
+            }
+            return
+          }
+        } catch (err: any) {
+          const msg = extractClerkErrorMessage(err)
+          if (msg) setErrorMessage(msg)
+        } finally {
+          setIsGoogleLoading(false)
+        }
+        return
+      }
+
       if (
         pendingSignUp?.status === 'missing_requirements' &&
         Array.isArray(pendingSignUp.missingFields) &&

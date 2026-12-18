@@ -17,6 +17,7 @@ export interface TrendingSectionProps {
   title?: string
   subtitle?: string
   showControls?: boolean
+  showSkeleton?: boolean
 }
 
 const GENRE_TABS = [
@@ -34,6 +35,7 @@ export function TrendingSection({
   title = 'Trending Serials Today',
   subtitle = 'Community ranked serials updated with weekly canonical rankings.',
   showControls = true,
+  showSkeleton = true,
 }: TrendingSectionProps) {
   const { allWorks, isWorkSaved, toggleSaveWork, openAuthModal, isOwnWork, isWorksLoading } = useApp()
   const { isSignedIn } = useUser()
@@ -87,7 +89,7 @@ export function TrendingSection({
     toggleSaveWork(workId)
   }
 
-  const isLoading = isWorksLoading && trendingWorksList.length === 0
+  const isLoading = showSkeleton && isWorksLoading && trendingWorksList.length === 0
 
   return (
     <section id={id} className={`w-full space-y-4 ${className}`} style={{ contentVisibility: 'auto', containIntrinsicSize: '550px' }}>

@@ -15,13 +15,14 @@ import { getPlatformWorksServerFn } from '../server/works'
 import { getHomePageDataServerFn } from '../server/home'
 import PublicHome from '../components/home/PublicHome'
 import type { HomeLoaderData } from '../components/home/LoggedInHome'
-import { PublicHomeSkeleton, LoggedInHomeSkeleton } from '../components/home/HomeSkeletons'
+import { LoggedInHomeSkeleton } from '../components/home/HomeSkeletons'
 
 const LoggedInHome = React.lazy(() => import('../components/home/LoggedInHome'))
 import { getHeroImageSources } from '../config/hero'
 import { useApp } from '../context/AppContext'
 import {
   hasActiveClientSession,
+  hasLikelyClientSessionOnHome,
   isOAuthInFlightActive,
   markClientSessionActive,
   clearClientSession,
@@ -34,12 +35,9 @@ function HomePendingComponent() {
     const searchParams = new URLSearchParams(window.location.search)
     const viewParam = searchParams.get('view')
     if (viewParam === 'signed-in') return <LoggedInHomeSkeleton />
-    if (viewParam === 'public') return <PublicHomeSkeleton />
+    if (viewParam === 'public') return <PublicHome />
   }
-  const isLoggedOut =
-    typeof window !== 'undefined' && sessionStorage.getItem('hatchpen_just_logged_out') === 'true'
-  const isClientSession = !isLoggedOut && hasActiveClientSession()
-  return isClientSession ? <LoggedInHomeSkeleton /> : <PublicHomeSkeleton />
+  return hasLikelyClientSessionOnHome() ? <LoggedInHomeSkeleton /> : <PublicHome />
 }
 
 export const Route = createFileRoute('/')({
@@ -167,7 +165,7 @@ function HomePage() {
   const isExplicitlyLoggedOut =
     isLoggedOut || (typeof window !== 'undefined' && sessionStorage.getItem('hatchpen_just_logged_out') === 'true')
   const isServerAuthenticated = Boolean(loaderData?.authUser?.isAuthenticated)
-  const hasClientSession = hasActiveClientSession()
+  const hasClientSession = hasLikelyClientSessionOnHome(isServerAuthenticated)
   const isClientClerkLoaded = Boolean(clerk?.loaded) && isUserLoaded
 
   // Hook 4: Active session verification grace timer

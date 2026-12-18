@@ -624,6 +624,7 @@ export default function PublicHome({ loaderData }: PublicHomeProps = {}) {
           works={works}
           initialTrendingWorks={loaderData?.initialTrending || undefined}
           id="trending-serials"
+          showSkeleton={false}
         />
       </div>
 
@@ -635,6 +636,7 @@ export default function PublicHome({ loaderData }: PublicHomeProps = {}) {
           works={works}
           initialBingeableWorks={loaderData?.initialBingeable || undefined}
           id="bingeable-reads"
+          showSkeleton={false}
         />
       </div>
 
@@ -646,6 +648,7 @@ export default function PublicHome({ loaderData }: PublicHomeProps = {}) {
           works={works}
           initialTopShelfWorks={loaderData?.initialTopShelf || undefined}
           id="top-shelf"
+          showSkeleton={false}
         />
       </div>
 
