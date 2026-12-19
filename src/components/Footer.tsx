@@ -164,6 +164,15 @@ export default function Footer() {
               </li>
               <li>
                 <Link
+                  to="/story-metrics-guide"
+                  title="Difference Between Likes, Views, Impressions, and Saves on HatchPen Stories"
+                  className="hover:text-[var(--ink-primary)] transition-colors no-underline text-inherit text-[11px] sm:text-xs py-0.5 inline-block text-[var(--ink-muted)]"
+                >
+                  Likes, Views, Saves &amp; Impressions
+                </Link>
+              </li>
+              <li>
+                <Link
                   to="/pricing"
                   className="hover:text-[var(--ink-primary)] transition-colors no-underline text-inherit text-[11px] sm:text-xs py-0.5 inline-block text-[var(--ink-muted)]"
                 >

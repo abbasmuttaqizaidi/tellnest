@@ -1314,8 +1314,16 @@ function WorkDetailPage() {
                 </span>
                 <span>impressions</span>
               </span>
-              <span className="text-[10px] text-[var(--ink-faint)] uppercase tracking-wider">
-                Private to Author & Admin
+              <span className="flex items-center gap-2 text-[10px] text-[var(--ink-faint)] uppercase tracking-wider">
+                <Link
+                  to="/story-metrics-guide"
+                  className="underline hover:text-[var(--ink-primary)] transition-colors normal-case tracking-normal"
+                  title="Learn the difference between Likes, Views, and Impressions on HatchPen"
+                >
+                  How metrics work
+                </Link>
+                <span>•</span>
+                <span>Private to Author & Admin</span>
               </span>
             </div>
           )}

@@ -220,3 +220,29 @@ test('Novel Metrics UI: Impressions, Likes, and Views are rendered across Writer
     '/works/$workId must display live views, likes, and author impressions'
   )
 })
+
+test('Story Metrics Guide SEO Page: Route, FAQPage Schema, Sitemap, Robots, and Footer Links', () => {
+  const guideSrc = fs.readFileSync(path.resolve('src/routes/story-metrics-guide.tsx'), 'utf8')
+  assert.ok(
+    guideSrc.includes("createFileRoute('/story-metrics-guide')") &&
+      guideSrc.includes('canonicalUrl: \'https://hatchpen.com/story-metrics-guide\'') &&
+      guideSrc.includes("'@type': 'FAQPage'") &&
+      guideSrc.includes("'@type': 'Article'") &&
+      !guideSrc.includes('noindex: true'),
+    'story-metrics-guide must be indexable with canonical URL, Article schema, and FAQPage schema'
+  )
+  assert.ok(
+    guideSrc.includes('What Is the Difference Between Likes, Views, Impressions, and Saves on HatchPen Stories') &&
+      guideSrc.includes('Library Saves'),
+    'story-metrics-guide must include clear search-intent H1 heading and Library Saves explanation'
+  )
+
+  const sitemapSrc = fs.readFileSync(path.resolve('src/server/sitemap.ts'), 'utf8')
+  assert.ok(sitemapSrc.includes('/story-metrics-guide'), 'sitemap.ts must include /story-metrics-guide')
+
+  const robotsTxt = fs.readFileSync(path.resolve('public/robots.txt'), 'utf8')
+  assert.ok(robotsTxt.includes('Allow: /story-metrics-guide'), 'robots.txt must allow /story-metrics-guide')
+
+  const footerSrc = fs.readFileSync(path.resolve('src/components/Footer.tsx'), 'utf8')
+  assert.ok(footerSrc.includes('to="/story-metrics-guide"'), 'Footer must link to /story-metrics-guide')
+})

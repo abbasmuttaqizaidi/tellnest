@@ -25,6 +25,7 @@ import { Route as SearchRouteImport } from './routes/search'
 import { Route as SecretAdminpanelRouteImport } from './routes/secret-adminpanel'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SsoCallbackRouteImport } from './routes/sso-callback'
+import { Route as StoryMetricsGuideRouteImport } from './routes/story-metrics-guide'
 import { Route as TermsRouteImport } from './routes/terms'
 import { Route as WattpadAlternativeRouteImport } from './routes/wattpad-alternative'
 import { Route as WritingContestsRouteImport } from './routes/writing-contests'
@@ -134,6 +135,11 @@ const SettingsRoute = SettingsRouteImport.update({
 const SsoCallbackRoute = SsoCallbackRouteImport.update({
   id: '/sso-callback',
   path: '/sso-callback',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const StoryMetricsGuideRoute = StoryMetricsGuideRouteImport.update({
+  id: '/story-metrics-guide',
+  path: '/story-metrics-guide',
   getParentRoute: () => rootRouteImport,
 } as any)
 const TermsRoute = TermsRouteImport.update({
@@ -313,6 +319,7 @@ export interface FileRoutesByFullPath {
   '/secret-adminpanel': typeof SecretAdminpanelRouteWithChildren
   '/settings': typeof SettingsRoute
   '/sso-callback': typeof SsoCallbackRoute
+  '/story-metrics-guide': typeof StoryMetricsGuideRoute
   '/terms': typeof TermsRoute
   '/wattpad-alternative': typeof WattpadAlternativeRoute
   '/writing-contests': typeof WritingContestsRoute
@@ -360,6 +367,7 @@ export interface FileRoutesByTo {
   '/search': typeof SearchRoute
   '/settings': typeof SettingsRoute
   '/sso-callback': typeof SsoCallbackRoute
+  '/story-metrics-guide': typeof StoryMetricsGuideRoute
   '/terms': typeof TermsRoute
   '/wattpad-alternative': typeof WattpadAlternativeRoute
   '/writing-contests': typeof WritingContestsRoute
@@ -409,6 +417,7 @@ export interface FileRoutesById {
   '/secret-adminpanel': typeof SecretAdminpanelRouteWithChildren
   '/settings': typeof SettingsRoute
   '/sso-callback': typeof SsoCallbackRoute
+  '/story-metrics-guide': typeof StoryMetricsGuideRoute
   '/terms': typeof TermsRoute
   '/wattpad-alternative': typeof WattpadAlternativeRoute
   '/writing-contests': typeof WritingContestsRoute
@@ -459,6 +468,7 @@ export interface FileRouteTypes {
     | '/secret-adminpanel'
     | '/settings'
     | '/sso-callback'
+    | '/story-metrics-guide'
     | '/terms'
     | '/wattpad-alternative'
     | '/writing-contests'
@@ -506,6 +516,7 @@ export interface FileRouteTypes {
     | '/search'
     | '/settings'
     | '/sso-callback'
+    | '/story-metrics-guide'
     | '/terms'
     | '/wattpad-alternative'
     | '/writing-contests'
@@ -554,6 +565,7 @@ export interface FileRouteTypes {
     | '/secret-adminpanel'
     | '/settings'
     | '/sso-callback'
+    | '/story-metrics-guide'
     | '/terms'
     | '/wattpad-alternative'
     | '/writing-contests'
@@ -603,6 +615,7 @@ export interface RootRouteChildren {
   SecretAdminpanelRoute: typeof SecretAdminpanelRouteWithChildren
   SettingsRoute: typeof SettingsRoute
   SsoCallbackRoute: typeof SsoCallbackRoute
+  StoryMetricsGuideRoute: typeof StoryMetricsGuideRoute
   TermsRoute: typeof TermsRoute
   WattpadAlternativeRoute: typeof WattpadAlternativeRoute
   WritingContestsRoute: typeof WritingContestsRoute
@@ -738,6 +751,13 @@ declare module '@tanstack/react-router' {
       path: '/sso-callback'
       fullPath: '/sso-callback'
       preLoaderRoute: typeof SsoCallbackRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/story-metrics-guide': {
+      id: '/story-metrics-guide'
+      path: '/story-metrics-guide'
+      fullPath: '/story-metrics-guide'
+      preLoaderRoute: typeof StoryMetricsGuideRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/terms': {
@@ -997,6 +1017,7 @@ const rootRouteChildren: RootRouteChildren = {
   SecretAdminpanelRoute: SecretAdminpanelRouteWithChildren,
   SettingsRoute: SettingsRoute,
   SsoCallbackRoute: SsoCallbackRoute,
+  StoryMetricsGuideRoute: StoryMetricsGuideRoute,
   TermsRoute: TermsRoute,
   WattpadAlternativeRoute: WattpadAlternativeRoute,
   WritingContestsRoute: WritingContestsRoute,

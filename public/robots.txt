@@ -12,6 +12,7 @@ Allow: /browse/
 Allow: /hatchpen-hits
 Allow: /writing-contests
 Allow: /wattpad-alternative
+Allow: /story-metrics-guide
 Allow: /rss.xml
 Allow: /feed.xml
 Allow: /rss/

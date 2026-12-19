@@ -301,6 +301,11 @@ export async function buildSitemapEntries(options?: BuildSitemapOptions): Promis
     changefreq: 'daily',
     priority: 0.9,
   })
+  addEntry({
+    loc: `${CANONICAL_BASE_URL}/story-metrics-guide`,
+    changefreq: 'weekly',
+    priority: 0.8,
+  })
 
   const BROWSE_COLLECTION_SLUGS = [
     'hatchpen-hits',

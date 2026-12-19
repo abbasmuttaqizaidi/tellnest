@@ -39,6 +39,11 @@ const config = defineConfig({
             'Cache-Control': 'public, max-age=0, s-maxage=600, stale-while-revalidate=86400',
           },
         },
+        '/story-metrics-guide': {
+          headers: {
+            'Cache-Control': 'public, max-age=0, s-maxage=600, stale-while-revalidate=86400',
+          },
+        },
         '/compare/**': {
           headers: {
             'Cache-Control': 'public, max-age=0, s-maxage=600, stale-while-revalidate=86400',

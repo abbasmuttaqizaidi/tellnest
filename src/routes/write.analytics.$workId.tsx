@@ -125,9 +125,16 @@ function WorkAnalyticsPage() {
           </p>
         </div>
 
-        <span className="font-mono text-xs text-[var(--ink-faint)]">
-          Last 30 Days Activity
-        </span>
+        <div className="flex items-center gap-3 font-mono text-xs text-[var(--ink-faint)]">
+          <Link
+            to="/story-metrics-guide"
+            className="underline hover:text-[var(--ink-primary)] transition-colors"
+          >
+            Likes, Views, Saves &amp; Impressions Guide
+          </Link>
+          <span>•</span>
+          <span>Last 30 Days Activity</span>
+        </div>
       </div>
 
       {/* 4 Top Level Creator Metrics */}
