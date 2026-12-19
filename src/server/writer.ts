@@ -128,6 +128,7 @@ export interface WriterWorkListItem {
   genreSlug: string
   chaptersCount: number
   totalReads: string
+  impressionCount?: number
   totalSaves: number
   likeCount?: number
   lastUpdated: string
@@ -309,6 +310,7 @@ export async function executeGetWriterWorks(
       genreSlug: 'literary-fiction',
       chaptersCount: mappedChapters.length || w.chapter_count || 0,
       totalReads: viewCountNum.toLocaleString(),
+      impressionCount: Number(w.impression_count || 0),
       totalSaves: saveCountNum,
       likeCount: Number(w.like_count || 0),
       lastUpdated: formattedDate,
@@ -1038,18 +1040,42 @@ export async function executeSaveWriterChapter(data: SaveWriterChapterPayload, a
       if (status !== undefined) {
         updateData.status = status
         if (status === 'published') {
-          updateData.published_at = nowIso
-          // Chapter is indexable only if parent work is public, published, and indexable
           const { data: parentWork } = await admin
             .from('works')
             .select('visibility, publication_status, is_indexable')
             .eq('id', workUuid)
             .maybeSingle()
 
+          const isParentStoryPublished =
+            (parentWork?.publication_status || '').toLowerCase() === 'published'
+
+          if (!isParentStoryPublished) {
+            let existingStatus = ''
+            try {
+              const chStatusQuery = admin
+                .from('chapters')
+                .select('status')
+                .eq('id', data.chapterId)
+              const chStatusRes =
+                typeof chStatusQuery?.maybeSingle === 'function'
+                  ? await chStatusQuery.maybeSingle()
+                  : await chStatusQuery
+              existingStatus = (chStatusRes?.data?.status || '').toLowerCase()
+            } catch {}
+
+            if (existingStatus !== 'published') {
+              throw new Error(
+                'Cannot publish an individual chapter while the entire story is not published. Please publish the full story first.'
+              )
+            }
+          }
+
+          updateData.published_at = nowIso
+          // Chapter is indexable only if parent work is public, published, and indexable
           const isParentEligible =
             parentWork &&
             (parentWork.visibility || '').toLowerCase() === 'public' &&
-            (parentWork.publication_status || '').toLowerCase() === 'published' &&
+            isParentStoryPublished &&
             parentWork.is_indexable === true
 
           isChapterIndexable = Boolean(isParentEligible)
@@ -1277,6 +1303,20 @@ export const createWriterChapterServerFn = createServerFn({ method: 'POST' })
     const cleanContent = typeof data.content === 'string' ? data.content.replace(/\\+[ \t]*(?=\r?\n|$)/g, '') : ''
     const wordCount = cleanContent.trim().split(/\s+/).filter(Boolean).length
     const readingTime = Math.max(1, Math.ceil(wordCount / 220))
+    const requestedStatus = (data.status || 'draft').toLowerCase() === 'published' ? 'published' : 'draft'
+
+    if (requestedStatus === 'published') {
+      const { data: parentWork } = await admin
+        .from('works')
+        .select('publication_status')
+        .eq('id', workUuid)
+        .maybeSingle()
+      if ((parentWork?.publication_status || '').toLowerCase() !== 'published') {
+        throw new Error(
+          'Cannot publish an individual chapter while the entire story is not published. Please publish the full story first.'
+        )
+      }
+    }
 
     const { data: createdCh, error: createErr } = await admin
       .from('chapters')
@@ -1292,7 +1332,7 @@ export const createWriterChapterServerFn = createServerFn({ method: 'POST' })
         word_count: wordCount,
         reading_time_minutes: readingTime,
         banner_image_path: data.bannerImage?.trim() || null,
-        status: data.status || 'draft',
+        status: requestedStatus,
         is_indexable: false,
         view_count: 0,
         created_at: nowIso,
@@ -1842,6 +1882,7 @@ export interface UpdateWriterWorkPublicationPayload {
   visibility: 'public' | 'unlisted' | 'draft' | 'private'
   publicationStatus: 'published' | 'draft' | 'archived'
   status?: 'ongoing' | 'completed' | 'on_hiatus' | 'cancelled'
+  publishChapterId?: string
 }
 
 /**
@@ -1912,7 +1953,38 @@ export async function executeWriterWorkPublication(
       console.warn('[executeWriterWorkPublication] Error verifying published chapters:', chErr?.message)
     }
 
-    const pubCount = Array.isArray(pubChs) ? pubChs.length : 0
+    let pubCount = Array.isArray(pubChs) ? pubChs.length : 0
+    if (pubCount === 0 && data.publishChapterId?.trim()) {
+      const targetChId = data.publishChapterId.trim()
+      const { data: chRow, error: chFetchErr } = await admin
+        .from('chapters')
+        .select('id, status')
+        .eq('id', targetChId)
+        .eq('work_id', workUuid)
+        .maybeSingle()
+
+      if (chFetchErr || !chRow?.id) {
+        throw new Error('Selected initial chapter could not be found for this manuscript.')
+      }
+
+      const { error: chPubErr } = await admin
+        .from('chapters')
+        .update({
+          status: 'published',
+          published_at: nowIso,
+          updated_at: nowIso,
+          is_indexable: normalizedVisibility === 'public',
+        })
+        .eq('id', targetChId)
+        .eq('work_id', workUuid)
+
+      if (chPubErr) {
+        throw new Error(`Failed to publish initial chapter: ${chPubErr.message}`)
+      }
+      pubCount = 1
+      updatePayload.chapter_count = 1
+    }
+
     if (pubCount === 0) {
       throw new Error('Cannot publish manuscript without at least 1 published chapter. Please publish Chapter 1 first.')
     }

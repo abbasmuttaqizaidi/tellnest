@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { executeWriterWorkPublication } from '../src/server/writer.ts'
+import { executeWriterWorkPublication, executeSaveWriterChapter } from '../src/server/writer.ts'
 
 test('Writer Publication: Rejects request with missing workId', async () => {
   await assert.rejects(
@@ -235,6 +235,219 @@ test('Writer Publication UX: Publish Story enables when chapters exist, chapter 
   assert.ok(manageSrc.includes('ensureFirstChapterPublishedIfNeeded'), 'write.manage must auto-publish Chapter 1 cleanly when publishing a 1-chapter draft manuscript')
   assert.ok(manageSrc.includes('disabled={isUpdatingPub || chapters.length === 0}'), 'Hero Publish Story button must only disable when 0 chapters exist')
   assert.ok(manageSrc.includes('Publish Story Now') && manageSrc.includes('your whole story is still Draft'), 'write.manage must display prominent Story Draft banner when chapters are live but story is Draft')
-  assert.ok(manageSrc.includes("ch.status === 'published' ? 'Ch. Published' : 'Ch. Draft'"), 'Chapter toggle pills must explicitly state Ch. Draft / Ch. Published')
+  assert.ok(
+    manageSrc.includes("id: 'published', label: 'Ch. Published'") &&
+      manageSrc.includes("id: 'draft', label: 'Ch. Draft'"),
+    'Chapter status options must explicitly state Ch. Draft / Ch. Published'
+  )
+  assert.ok(
+    manageSrc.includes('<DropdownSelect') &&
+      manageSrc.includes('options={chapterStatusOptions}') &&
+      manageSrc.includes("opt.id === 'published' && !isStoryPublished"),
+    'write.manage must use standard DropdownSelect and disable Ch. Published option when full story is not published'
+  )
+  assert.ok(
+    manageSrc.includes('if (nextStatus === \'published\' && !isStoryPublished)'),
+    'write.manage handleToggleStatus must block publishing an individual chapter while story is unpublished'
+  )
+  const editorSrc = fs.readFileSync(path.resolve('src/routes/write.editor.$workId.$chapterId.tsx'), 'utf8')
+  assert.ok(
+    editorSrc.includes('if (!isManuscriptPublished)') && editorSrc.includes('publishChapterId: String(activeChapterId)'),
+    'write.editor must block standalone single-chapter publish when manuscript is unpublished and pass publishChapterId when publishing both'
+  )
   assert.ok(writeIndexSrc.includes('Ch. Ready • Publish Story'), '/write cards must distinguish chapter-ready Draft stories clearly')
+
+  const dropdownSrc = fs.readFileSync(path.resolve('src/design-system/DropdownSelect.tsx'), 'utf8')
+  assert.ok(
+    dropdownSrc.includes('createPortal') && dropdownSrc.includes("xs: 'px-2.5 py-1 text-xs rounded-md'"),
+    'Standard DropdownSelect must support compact xs sizing and portal rendering for chapter cards'
+  )
+})
+
+function buildChapterMockAdmin({ workPubStatus = 'draft', chapterStatus = 'draft', workVisibility = 'draft' } = {}) {
+  const workUuid = '11111111-1111-4111-8111-111111111111'
+  const chapterUuid = '22222222-2222-4222-8222-222222222222'
+  let capturedChapterUpdate = null
+
+  const admin = {
+    from: (table) => {
+      if (table === 'contest_entries') {
+        return {
+          select: () => ({
+            eq: () => ({
+              in: () => ({
+                maybeSingle: async () => ({ data: null, error: null }),
+              }),
+            }),
+          }),
+        }
+      }
+      if (table === 'works') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: {
+                  id: workUuid,
+                  slug: 'test-work',
+                  title: 'Test Work',
+                  publication_status: workPubStatus,
+                  visibility: workVisibility,
+                  is_indexable: workPubStatus === 'published' && workVisibility === 'public',
+                },
+                error: null,
+              }),
+            }),
+          }),
+          update: () => ({
+            eq: () => ({
+              select: () => ({
+                single: async () => ({
+                  data: {
+                    id: workUuid,
+                    slug: 'test-work',
+                    publication_status: 'published',
+                    visibility: 'public',
+                    status: 'ongoing',
+                    published_at: new Date().toISOString(),
+                  },
+                  error: null,
+                }),
+              }),
+              then: (resolve) => resolve({ error: null }),
+            }),
+          }),
+        }
+      }
+      if (table === 'chapters') {
+        return {
+          select: (cols) => {
+            if (cols === 'word_count, reading_time_minutes, status') {
+              return {
+                eq: async () => ({
+                  data: [{ word_count: 100, reading_time_minutes: 1, status: capturedChapterUpdate?.status || chapterStatus }],
+                  error: null,
+                }),
+              }
+            }
+            return {
+              eq: (col1, val1) => {
+                // Single-column eq().maybeSingle() for existing chapter status check
+                return {
+                  maybeSingle: async () => ({
+                    data: { id: chapterUuid, status: chapterStatus },
+                    error: null,
+                  }),
+                  eq: (_col2, val2) => {
+                    if (val2 === 'published') {
+                      // Published chapter count check
+                      return Promise.resolve({ data: [], error: null })
+                    }
+                    return {
+                      maybeSingle: async () => ({
+                        data: val1 === chapterUuid ? { id: chapterUuid, status: chapterStatus } : null,
+                        error: null,
+                      }),
+                    }
+                  },
+                }
+              },
+            }
+          },
+          update: (payload) => {
+            capturedChapterUpdate = payload
+            return {
+              eq: () => ({
+                select: async () => ({ data: [{ id: chapterUuid }], error: null }),
+                eq: async () => ({ data: [{ id: chapterUuid }], error: null }),
+                then: (resolve) => resolve({ error: null }),
+              }),
+            }
+          },
+        }
+      }
+      return {
+        select: () => ({
+          eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }),
+        }),
+      }
+    },
+  }
+
+  return {
+    admin,
+    workUuid,
+    chapterUuid,
+    getCapturedChapterUpdate: () => capturedChapterUpdate,
+  }
+}
+
+test('Single Chapter Publish Guard: Rejects publishing a draft chapter when entire story is Draft or Archived', async () => {
+  for (const workPubStatus of ['draft', 'archived']) {
+    const { admin, workUuid, chapterUuid, getCapturedChapterUpdate } = buildChapterMockAdmin({
+      workPubStatus,
+      chapterStatus: 'draft',
+    })
+
+    await assert.rejects(
+      async () => {
+        await executeSaveWriterChapter(
+          {
+            workId: workUuid,
+            chapterId: chapterUuid,
+            title: 'Chapter 1',
+            status: 'published',
+          },
+          admin
+        )
+      },
+      { message: /Cannot publish an individual chapter while the entire story is not published/ }
+    )
+    assert.equal(getCapturedChapterUpdate(), null, `Chapter update must not run when story is ${workPubStatus}`)
+  }
+})
+
+test('Single Chapter Publish Guard: Allows publishing a chapter when entire story is Published', async () => {
+  const { admin, workUuid, chapterUuid, getCapturedChapterUpdate } = buildChapterMockAdmin({
+    workPubStatus: 'published',
+    workVisibility: 'public',
+    chapterStatus: 'draft',
+  })
+
+  const res = await executeSaveWriterChapter(
+    {
+      workId: workUuid,
+      chapterId: chapterUuid,
+      title: 'Chapter 1',
+      status: 'published',
+    },
+    admin
+  )
+
+  assert.equal(res.success, true)
+  assert.equal(getCapturedChapterUpdate()?.status, 'published')
+})
+
+test('Writer Publication: Atomically publishes initial chapter when publishChapterId is supplied with full story publication', async () => {
+  const { admin, workUuid, chapterUuid, getCapturedChapterUpdate } = buildChapterMockAdmin({
+    workPubStatus: 'draft',
+    chapterStatus: 'draft',
+  })
+
+  const res = await executeWriterWorkPublication(
+    {
+      workId: workUuid,
+      publicationStatus: 'published',
+      visibility: 'public',
+      publishChapterId: chapterUuid,
+    },
+    admin
+  )
+
+  assert.equal(res.success, true)
+  assert.equal(res.publicationStatus, 'published')
+  assert.ok(
+    getCapturedChapterUpdate()?.status === 'published' || getCapturedChapterUpdate()?.is_indexable === true,
+    'Initial chapter must be published and synchronized when full story publishes'
+  )
 })

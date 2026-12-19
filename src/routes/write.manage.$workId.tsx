@@ -69,7 +69,7 @@ import {
   updateWriterWorkMetadataServerFn,
 } from '../server/writer'
 import { getPublicWorkServerFn } from '../server/works'
-import { formatViewCount } from '../lib/utils'
+import { formatViewCount, formatHeartCount } from '../lib/utils'
 
 const LANGUAGE_OPTIONS: SelectOption[] = [
   { id: 'English', label: 'English' },
@@ -90,6 +90,11 @@ const VISIBILITY_OPTIONS: SelectOption[] = [
   { id: 'Draft', label: 'Private Draft' },
   { id: 'Public', label: 'Public Discovery' },
   { id: 'Unlisted', label: 'Unlisted' },
+]
+
+const CHAPTER_STATUS_OPTIONS: SelectOption[] = [
+  { id: 'published', label: 'Ch. Published' },
+  { id: 'draft', label: 'Ch. Draft' },
 ]
 
 const POPULAR_SUGGESTIONS = [
@@ -475,6 +480,12 @@ function WorkManagementPage() {
   }
   const [chapters, setChapters] = useState<any[]>(() => (work?.chapters || []).map(normalizeChapter))
   const [acts, setActs] = useState<any[]>(() => (work?.acts || []).map(normalizeAct))
+  const [liveMetrics, setLiveMetrics] = useState(() => ({
+    impressionCount: Number((work as any)?.impressionCount ?? (work as any)?.impression_count ?? 0),
+    likeCount: Number((work as any)?.likeCount ?? (work as any)?.like_count ?? 0),
+    totalReads: (work as any)?.totalReads ?? (work as any)?.view_count ?? 0,
+    totalSaves: Number((work as any)?.totalSaves ?? (work as any)?.save_count ?? 0),
+  }))
   const [chapterFilter, setChapterFilter] = useState<string>('all')
   const [chapterSort, setChapterSort] = useState<string>('number')
   const [searchQuery, setSearchQuery] = useState<string>('')
@@ -489,6 +500,13 @@ function WorkManagementPage() {
   )
   const [workStatus, setWorkStatus] = useState<'Ongoing' | 'Completed'>(
     work?.status === 'Completed' ? 'Completed' : 'Ongoing'
+  )
+
+  const isStoryPublished = publicationStatus === 'Published'
+  const chapterStatusOptions: SelectOption[] = CHAPTER_STATUS_OPTIONS.map((opt) =>
+    opt.id === 'published' && !isStoryPublished
+      ? { ...opt, disabled: true, description: 'Publish entire story first' }
+      : opt
   )
 
   // Publication Modal State
@@ -584,6 +602,12 @@ function WorkManagementPage() {
           if (freshWork.visibility) setVisibility(freshWork.visibility)
           if (freshWork.status) setWorkStatus(freshWork.status)
           if (freshWork.cover) setCoverUrl(freshWork.cover)
+          setLiveMetrics({
+            impressionCount: Number((freshWork as any).impressionCount ?? 0),
+            likeCount: Number((freshWork as any).likeCount ?? 0),
+            totalReads: freshWork.totalReads ?? 0,
+            totalSaves: Number(freshWork.totalSaves ?? 0),
+          })
           if (work) {
             if (freshWork.title) work.title = freshWork.title
             if (freshWork.subtitle !== undefined) work.subtitle = freshWork.subtitle
@@ -593,6 +617,10 @@ function WorkManagementPage() {
             if (freshWork.tags) work.tags = freshWork.tags
             if (freshWork.language) work.language = freshWork.language
             if (freshWork.isMature !== undefined) work.isMature = freshWork.isMature
+            ;(work as any).impressionCount = Number((freshWork as any).impressionCount ?? 0)
+            ;(work as any).likeCount = Number((freshWork as any).likeCount ?? 0)
+            work.totalReads = freshWork.totalReads ?? work.totalReads
+            work.totalSaves = Number(freshWork.totalSaves ?? work.totalSaves ?? 0)
           }
         }
       })
@@ -643,32 +671,22 @@ function WorkManagementPage() {
     setPubModalOpen(true)
   }
 
-  const ensureFirstChapterPublishedIfNeeded = async (): Promise<boolean> => {
-    if (publishedChaptersCount > 0) return true
+  const ensureFirstChapterPublishedIfNeeded = async (): Promise<{
+    ready: boolean
+    publishChapterId?: string
+  }> => {
+    if (publishedChaptersCount > 0) return { ready: true }
     if (chapters.length === 0) {
       showToast('Please add at least 1 chapter before publishing your story.')
-      return false
+      return { ready: false }
     }
     const sorted = [...chapters].sort((a, b) => (a.number || 0) - (b.number || 0))
     const firstCh = sorted[0]
-    if (!firstCh?.id) return false
+    if (!firstCh?.id) return { ready: false }
 
-    const res = await saveWriterChapterServerFn({
-      data: {
-        workId: work.id,
-        chapterId: firstCh.id,
-        title: firstCh.title || 'Chapter 1',
-        status: 'published',
-      },
-    })
-    if (!res?.success) {
-      showToast('Could not publish your first chapter. Please try again.')
-      return false
-    }
-    setChapters((prev) =>
-      prev.map((c) => (c.id === firstCh.id ? { ...c, status: 'published' } : c))
-    )
-    return true
+    // Story + Chapter 1 publish atomically via updateWriterWorkPublicationServerFn({ publishChapterId })
+    // because individual chapters cannot be published before the entire story is published.
+    return { ready: true, publishChapterId: firstCh.id }
   }
 
   const handleSavePublication = async (e?: React.FormEvent) => {
@@ -680,9 +698,11 @@ function WorkManagementPage() {
     try {
       setIsUpdatingPub(true)
       const didAutoPublishChapter = modalPubStatus === 'Published' && publishedChaptersCount === 0
+      let publishChapterId: string | undefined
       if (modalPubStatus === 'Published') {
-        const ready = await ensureFirstChapterPublishedIfNeeded()
-        if (!ready) return
+        const prep = await ensureFirstChapterPublishedIfNeeded()
+        if (!prep.ready) return
+        publishChapterId = prep.publishChapterId
       }
       const res = await updateWriterWorkPublicationServerFn({
         data: {
@@ -690,6 +710,7 @@ function WorkManagementPage() {
           publicationStatus: modalPubStatus.toLowerCase() as any,
           visibility: modalVisibility.toLowerCase() as any,
           status: modalStatus.toLowerCase() as any,
+          ...(publishChapterId ? { publishChapterId } : {}),
         },
       })
 
@@ -701,6 +722,23 @@ function WorkManagementPage() {
         setPublicationStatus(newPubStatus)
         setVisibility(newVis)
         setWorkStatus(newStat)
+
+        if (publishChapterId) {
+          const targetCh = chapters.find((c) => c.id === publishChapterId)
+          setChapters((prev) =>
+            prev.map((c) => (c.id === publishChapterId ? { ...c, status: 'published' } : c))
+          )
+          if (targetCh) {
+            updateChapterContent(
+              work.id,
+              targetCh.id,
+              targetCh.title || 'Chapter 1',
+              targetCh.content || '',
+              'published',
+              targetCh.bannerImage
+            )
+          }
+        }
 
         if (work) {
           work.publicationStatus = newPubStatus
@@ -739,19 +777,36 @@ function WorkManagementPage() {
     try {
       setIsUpdatingPub(true)
       const didAutoPublishChapter = publishedChaptersCount === 0
-      const ready = await ensureFirstChapterPublishedIfNeeded()
-      if (!ready) return
+      const prep = await ensureFirstChapterPublishedIfNeeded()
+      if (!prep.ready) return
       const res = await updateWriterWorkPublicationServerFn({
         data: {
           workId: work.id,
           publicationStatus: 'published',
           visibility: 'public',
           status: workStatus.toLowerCase() as any,
+          ...(prep.publishChapterId ? { publishChapterId: prep.publishChapterId } : {}),
         },
       })
       if (res.success) {
         setPublicationStatus('Published')
         setVisibility('Public')
+        if (prep.publishChapterId) {
+          const targetCh = chapters.find((c) => c.id === prep.publishChapterId)
+          setChapters((prev) =>
+            prev.map((c) => (c.id === prep.publishChapterId ? { ...c, status: 'published' } : c))
+          )
+          if (targetCh) {
+            updateChapterContent(
+              work.id,
+              targetCh.id,
+              targetCh.title || 'Chapter 1',
+              targetCh.content || '',
+              'published',
+              targetCh.bannerImage
+            )
+          }
+        }
         if (work) {
           work.publicationStatus = 'Published'
           work.visibility = 'Public'
@@ -1104,7 +1159,7 @@ function WorkManagementPage() {
     }
   }
 
-  const handleToggleStatus = async (chapterId: string) => {
+  const handleToggleStatus = async (chapterId: string, explicitStatus?: 'published' | 'draft') => {
     if (isContestLocked) {
       showToast(
         `Cannot change chapter status: "${work.title}" has been entered into ${contestTitle}. Contest manuscripts are permanently locked against modifications.`,
@@ -1115,7 +1170,16 @@ function WorkManagementPage() {
     const targetChapter = chapters.find((c) => c.id === chapterId)
     if (!targetChapter) return
 
-    const nextStatus = targetChapter.status === 'published' ? 'draft' : 'published'
+    const nextStatus = explicitStatus ?? (targetChapter.status === 'published' ? 'draft' : 'published')
+    if (nextStatus === targetChapter.status) return
+
+    if (nextStatus === 'published' && !isStoryPublished) {
+      showToast(
+        'Cannot publish an individual chapter while the entire story is not published. Please publish the full story first.',
+        'error'
+      )
+      return
+    }
 
     // Optimistic update
     setChapters((prev) =>
@@ -1142,10 +1206,6 @@ function WorkManagementPage() {
         await reloadWriterWorksFromDb?.()
         showToast(
           `Chapter "${targetChapter.title}" moved to Draft — full story also reverted to Draft (no published chapters left).`
-        )
-      } else if (nextStatus === 'published' && publicationStatus === 'Draft') {
-        showToast(
-          `Chapter "${targetChapter.title}" is now published — your full story is still Draft. Click "Publish Story" above to make your book live!`
         )
       } else {
         showToast(
@@ -1415,17 +1475,21 @@ function WorkManagementPage() {
                 <span>•</span>
                 <span>{totalWordCount.toLocaleString()} words</span>
                 <span>•</span>
-                <span title={`${(Number(work.impressionCount) || 0).toLocaleString()} Unique Folio Impressions`}>
-                  {formatViewCount(work.impressionCount || 0, true)} impressions
+                <span title={`${(liveMetrics.impressionCount || 0).toLocaleString()} Unique Folio Impressions`}>
+                  {formatViewCount(liveMetrics.impressionCount || 0, true)} impressions
                 </span>
                 <span>•</span>
-                <span title={`${formatViewCount(work.totalReads, false)} Lifetime Reads`}>
-                  {formatViewCount(work.totalReads, true)} reads
+                <span title={`${formatHeartCount(liveMetrics.likeCount || 0, false)} Total Likes`}>
+                  {formatHeartCount(liveMetrics.likeCount || 0, true)} likes
                 </span>
-                {work.totalSaves > 0 && (
+                <span>•</span>
+                <span title={`${formatViewCount(liveMetrics.totalReads, false)} Lifetime Views (Reads)`}>
+                  {formatViewCount(liveMetrics.totalReads, true)} views
+                </span>
+                {liveMetrics.totalSaves > 0 && (
                   <>
                     <span>•</span>
-                    <span>{work.totalSaves} saves</span>
+                    <span>{liveMetrics.totalSaves.toLocaleString()} saves</span>
                   </>
                 )}
                 {acts.length > 0 && (
@@ -1935,7 +1999,7 @@ function WorkManagementPage() {
                           </div>
 
                           {/* Chapter Action Controls */}
-                          <div className="flex items-center gap-2 sm:justify-end shrink-0 pl-9 sm:pl-0">
+                          <div className="flex flex-wrap items-center gap-2 sm:justify-end shrink-0 pl-9 sm:pl-0">
                             {/* Move Act Dropdown (Only if multiple acts exist) */}
                             {acts.length > 1 && (
                               <select
@@ -1953,19 +2017,16 @@ function WorkManagementPage() {
                               </select>
                             )}
 
-                            {/* Status Toggle Pill */}
-                            <button
-                              type="button"
-                              onClick={() => handleToggleStatus(ch.id)}
-                              className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
-                                ch.status === 'published'
-                                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25'
-                                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 hover:bg-amber-500/25'
-                              }`}
-                              title="Toggles only this chapter's status — use 'Publish Story' above to publish the full book"
-                            >
-                              {ch.status === 'published' ? 'Ch. Published' : 'Ch. Draft'}
-                            </button>
+                            {/* Standard Chapter Status Dropdown */}
+                            <DropdownSelect
+                              size="xs"
+                              portal
+                              options={chapterStatusOptions}
+                              value={ch.status === 'published' ? 'published' : 'draft'}
+                              disabled={isContestLocked}
+                              className="w-auto min-w-[128px] space-y-0"
+                              onChange={(val) => handleToggleStatus(ch.id, val as 'published' | 'draft')}
+                            />
 
                             {/* Links Button */}
                             <button
@@ -2081,7 +2142,7 @@ function WorkManagementPage() {
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-2 sm:justify-end shrink-0 pl-9 sm:pl-0">
+                        <div className="flex flex-wrap items-center gap-2 sm:justify-end shrink-0 pl-9 sm:pl-0">
                           <select
                             value=""
                             onChange={(e) => handleAssignChapterAct(ch.id, e.target.value)}
@@ -2095,17 +2156,15 @@ function WorkManagementPage() {
                             ))}
                           </select>
 
-                          <button
-                            type="button"
-                            onClick={() => handleToggleStatus(ch.id)}
-                            className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
-                              ch.status === 'published'
-                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
-                                : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30'
-                            }`}
-                          >
-                            {ch.status}
-                          </button>
+                          <DropdownSelect
+                            size="xs"
+                            portal
+                            options={chapterStatusOptions}
+                            value={ch.status === 'published' ? 'published' : 'draft'}
+                            disabled={isContestLocked}
+                            className="w-auto min-w-[128px] space-y-0"
+                            onChange={(val) => handleToggleStatus(ch.id, val as 'published' | 'draft')}
+                          />
 
                           {/* Links Button */}
                           <button
@@ -2240,20 +2299,17 @@ function WorkManagementPage() {
                     </div>
 
                     {/* Chapter Actions */}
-                    <div className="flex items-center gap-2 sm:justify-end shrink-0 pl-9 sm:pl-0">
-                      {/* Status Toggle Pill */}
-                      <button
-                        type="button"
-                        onClick={() => handleToggleStatus(ch.id)}
-                        className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
-                          ch.status === 'published'
-                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25'
-                            : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 hover:bg-amber-500/25'
-                        }`}
-                        title="Toggles only this chapter's status — use 'Publish Story' above to publish the full book"
-                      >
-                        {ch.status === 'published' ? 'Ch. Published' : 'Ch. Draft'}
-                      </button>
+                    <div className="flex flex-wrap items-center gap-2 sm:justify-end shrink-0 pl-9 sm:pl-0">
+                      {/* Standard Chapter Status Dropdown */}
+                      <DropdownSelect
+                        size="xs"
+                        portal
+                        options={chapterStatusOptions}
+                        value={ch.status === 'published' ? 'published' : 'draft'}
+                        disabled={isContestLocked}
+                        className="w-auto min-w-[128px] space-y-0"
+                        onChange={(val) => handleToggleStatus(ch.id, val as 'published' | 'draft')}
+                      />
 
                       {/* Links Button */}
                       <button

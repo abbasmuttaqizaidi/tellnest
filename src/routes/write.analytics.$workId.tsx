@@ -8,11 +8,12 @@ import {
   TrendingUp,
   BarChart2,
   Calendar,
-  Clock
+  Clock,
+  Heart,
 } from 'lucide-react'
 import { ProtectedRoute } from '../components/ProtectedRoute'
 import { generateMeta } from '../lib/seo'
-import { formatViewCount } from '../lib/utils'
+import { formatViewCount, formatHeartCount } from '../lib/utils'
 import { getWriterWorkDetailsServerFn } from '../server/writer'
 import { getPublicWorkServerFn } from '../server/works'
 import { getWorkSlug } from '../data/mockData'
@@ -133,13 +134,13 @@ function WorkAnalyticsPage() {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 my-8">
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
           <div className="flex items-center justify-between text-[var(--ink-muted)] mb-2">
-            <span className="font-mono text-[10px] uppercase tracking-wider">Total Chapter Reads</span>
+            <span className="font-mono text-[10px] uppercase tracking-wider">Total Views (Reads)</span>
             <Eye className="h-4 w-4" />
           </div>
-          <p className="font-serif text-2xl font-semibold text-[var(--ink-primary)]" title={`${formatViewCount(work.totalReads, false)} Reads`}>
+          <p className="font-serif text-2xl font-semibold text-[var(--ink-primary)]" title={`${formatViewCount(work.totalReads, false)} Views`}>
             {formatViewCount(work.totalReads, true)}
           </p>
-          <p className="font-mono text-[11px] text-emerald-600 dark:text-emerald-400 mt-1">+18.4% vs last cycle</p>
+          <p className="font-mono text-[11px] text-[var(--ink-faint)] mt-1">Lifetime story &amp; chapter views</p>
         </div>
 
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
@@ -159,20 +160,25 @@ function WorkAnalyticsPage() {
 
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
           <div className="flex items-center justify-between text-[var(--ink-muted)] mb-2">
-            <span className="font-mono text-[10px] uppercase tracking-wider">Library Saves</span>
-            <Bookmark className="h-4 w-4" />
+            <span className="font-mono text-[10px] uppercase tracking-wider">Total Likes</span>
+            <Heart className="h-4 w-4" />
           </div>
-          <p className="font-serif text-2xl font-semibold text-[var(--ink-primary)]">{(work.totalSaves || 0).toLocaleString()}</p>
-          <p className="font-mono text-[11px] text-emerald-600 dark:text-emerald-400 mt-1">+420 this week</p>
+          <p
+            className="font-serif text-2xl font-semibold text-[var(--ink-primary)]"
+            title={`${formatHeartCount((work as any).likeCount ?? (work as any).like_count ?? 0, false)} Likes`}
+          >
+            {formatHeartCount((work as any).likeCount ?? (work as any).like_count ?? 0, true)}
+          </p>
+          <p className="font-mono text-[11px] text-[var(--ink-faint)] mt-1">Verified reader appreciation</p>
         </div>
 
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
           <div className="flex items-center justify-between text-[var(--ink-muted)] mb-2">
-            <span className="font-mono text-[10px] uppercase tracking-wider">Followers Gained</span>
-            <TrendingUp className="h-4 w-4" />
+            <span className="font-mono text-[10px] uppercase tracking-wider">Library Saves</span>
+            <Bookmark className="h-4 w-4" />
           </div>
-          <p className="font-serif text-2xl font-semibold text-[var(--ink-primary)]">+890</p>
-          <p className="font-mono text-[11px] text-[var(--ink-faint)] mt-1">From this manuscript</p>
+          <p className="font-serif text-2xl font-semibold text-[var(--ink-primary)]">{(work.totalSaves || 0).toLocaleString()}</p>
+          <p className="font-mono text-[11px] text-[var(--ink-faint)] mt-1">Added to reader libraries</p>
         </div>
       </div>
 

@@ -714,6 +714,11 @@ function ChapterEditorPage() {
       showToast('This manuscript is participating in a contest and is locked against modifications.')
       return
     }
+    if (!isManuscriptPublished) {
+      setPublishManuscriptModalOpen(true)
+      showToast('Cannot publish an individual chapter while the entire story is not published. Publish the full story first.')
+      return
+    }
     if (chosenActId) {
       setActId(chosenActId)
       latestStateRef.current.actId = chosenActId
@@ -872,7 +877,38 @@ function ChapterEditorPage() {
         setPersistedChapterId(activeChapterId)
       }
 
-      // Step 2: Publish Chapter in database (DB constraint requires >= 1 published chapter)
+      // Step 2: Persist latest chapter edits as draft before atomic story + chapter publication
+      const draftOrExistingStatus = ((currentChapter.status || 'draft').toLowerCase() === 'published'
+        ? 'published'
+        : 'draft') as 'draft' | 'published'
+
+      await saveWriterChapterServerFn({
+        data: JSON.parse(JSON.stringify({
+          workId: String(work.id),
+          chapterId: String(activeChapterId),
+          title: String(curTitle || ''),
+          subtitle: String(curSubtitle || ''),
+          content: String(curContent || ''),
+          status: draftOrExistingStatus,
+          actId: curActId ? String(curActId) : null,
+          bannerImage: bannerImage ? String(bannerImage).trim() : null,
+          expectedUpdatedAt: loadedUpdatedAt ? String(loadedUpdatedAt) : new Date().toISOString(),
+          force: true,
+        })),
+      })
+
+      // Step 3: Atomically publish both Manuscript & this initial Chapter to public readers
+      await updateWriterWorkPublicationServerFn({
+        data: {
+          workId: String(work.id),
+          publicationStatus: 'published',
+          visibility: 'public',
+          status: (work.status || 'ongoing').toLowerCase() as any,
+          publishChapterId: String(activeChapterId),
+        },
+      })
+
+      // Step 4: Synchronize in-memory work and chapter state
       latestStateRef.current.status = 'published'
       updateChapterContent(work.id, activeChapterId, curTitle, curContent, 'published', bannerImage)
       if (Array.isArray(work.chapters)) {
@@ -886,33 +922,6 @@ function ChapterEditorPage() {
           found.banner_image_path = bannerImage || undefined
         }
       }
-
-      await saveWriterChapterServerFn({
-        data: JSON.parse(JSON.stringify({
-          workId: String(work.id),
-          chapterId: String(activeChapterId),
-          title: String(curTitle || ''),
-          subtitle: String(curSubtitle || ''),
-          content: String(curContent || ''),
-          status: 'published' as const,
-          actId: curActId ? String(curActId) : null,
-          bannerImage: bannerImage ? String(bannerImage).trim() : null,
-          expectedUpdatedAt: loadedUpdatedAt ? String(loadedUpdatedAt) : new Date().toISOString(),
-          force: true,
-        })),
-      })
-
-      // Step 3: Publish Manuscript to public readers
-      await updateWriterWorkPublicationServerFn({
-        data: {
-          workId: String(work.id),
-          publicationStatus: 'published',
-          visibility: 'public',
-          status: (work.status || 'ongoing').toLowerCase() as any,
-        },
-      })
-
-      // Synchronize in-memory work state
       work.publicationStatus = 'Published'
       ;(work as any).publication_status = 'published'
       work.visibility = 'Public'

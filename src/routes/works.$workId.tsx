@@ -442,7 +442,13 @@ function WorkDetailPage() {
         viewerKey,
         workId: work.id,
       },
-    }).catch(() => {})
+    })
+      .then((res) => {
+        if (res?.isNewImpression) {
+          setWorkImpressionCount((prev) => prev + 1)
+        }
+      })
+      .catch(() => {})
   }, [work?.id, isUserLoaded, user?.id])
   const authorId = work?.author?.id || 'author-unknown'
   const authorName = work?.author?.name || 'Hatchpen Author'
@@ -543,6 +549,13 @@ function WorkDetailPage() {
   const [workHeartCount, setWorkHeartCount] = useState<number>(() => {
     return Number(work?.likeCount ?? (work as any)?.like_count ?? 0)
   })
+  const [workImpressionCount, setWorkImpressionCount] = useState<number>(() => {
+    return Number(work?.impressionCount ?? (work as any)?.impression_count ?? 0)
+  })
+
+  useEffect(() => {
+    setWorkImpressionCount(Number(work?.impressionCount ?? (work as any)?.impression_count ?? 0))
+  }, [work?.id, work?.impressionCount, (work as any)?.impression_count])
   const [workSaveCount, setWorkSaveCount] = useState<number>(() => {
     return Number(work?.totalSaves ?? (work as any)?.save_count ?? 0)
   })
@@ -1246,9 +1259,9 @@ function WorkDetailPage() {
 
           {/* Reading Statistics Row */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 py-4 border-t border-[var(--border-subtle)] font-mono text-center">
-            <div title={`${formatViewCount(work.totalReads, false)} Total Reads`}>
+            <div title={`${formatViewCount(work.totalReads, false)} Total Views (Reads)`}>
               <p className="text-lg font-semibold text-[var(--ink-primary)]">{formatViewCount(work.totalReads, true)}</p>
-              <p className="text-[10px] text-[var(--ink-muted)] uppercase tracking-wider">Total Reads</p>
+              <p className="text-[10px] text-[var(--ink-muted)] uppercase tracking-wider">Views</p>
             </div>
             <div title={`${(Number(workSaveCount) || 0).toLocaleString()} Saves`}>
               <p className="text-lg font-semibold text-[var(--ink-primary)]">{formatViewCount(workSaveCount, true)}</p>
@@ -1270,13 +1283,13 @@ function WorkDetailPage() {
               <p className="text-lg font-semibold text-[var(--ink-primary)]">{chaptersList.length || work.publishedChaptersCount || work.chaptersCount || 0}</p>
               <p className="text-[10px] text-[var(--ink-muted)] uppercase tracking-wider">Chapters</p>
             </div>
-            <div title={`${formatHeartCount(workHeartCount, false)} Total Hearts`}>
+            <div title={`${formatHeartCount(workHeartCount, false)} Total Likes (Hearts)`}>
               <p className="text-lg font-semibold text-[var(--ink-primary)] flex items-center justify-center gap-1.5">
                 <Heart className="h-3.5 w-3.5 fill-current text-[var(--ink-primary)]" />
                 {formatHeartCount(workHeartCount, true)}
               </p>
               <p className="text-[10px] text-[var(--ink-muted)] uppercase tracking-wider flex items-center justify-center gap-1">
-                <span>Total Hearts</span>
+                <span>Likes</span>
                 {adminToken && (
                   <button
                     type="button"
@@ -1297,7 +1310,7 @@ function WorkDetailPage() {
               <span className="flex items-center gap-1.5">
                 <Eye className="h-3.5 w-3.5 text-[var(--ink-faint)]" />
                 <span className="font-semibold text-[var(--ink-primary)]">
-                  {(Number(work.impressionCount) || 0).toLocaleString()}
+                  {workImpressionCount.toLocaleString()}
                 </span>
                 <span>impressions</span>
               </span>

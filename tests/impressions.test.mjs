@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
+import { executeGetWriterWorks } from '../src/server/writer.ts'
 
 // ==============================================================================
 // HatchPen Unique Story Impressions Test Suite
@@ -114,4 +117,106 @@ test('Unique Story Impressions: Schema enforces 1 impression per viewer per work
 
   const countAfterSecondUser = await db.query(`SELECT impression_count FROM works WHERE id = $1;`, [workId])
   assert.equal(Number(countAfterSecondUser.rows[0].impression_count), 2, 'Impression count must increase to 2 for distinct user')
+})
+
+test('Writer Studio Metrics: executeGetWriterWorks exposes impressionCount, likeCount, and totalReads for every novel', async () => {
+  const mockAdmin = {
+    from: (table) => {
+      if (table === 'profiles') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: { id: 'prof-1', clerk_user_id: 'user_test_metrics', username: 'writer1', display_name: 'Writer 1' },
+                error: null,
+              }),
+            }),
+          }),
+        }
+      }
+      if (table === 'works') {
+        return {
+          select: () => ({
+            eq: () => ({
+              order: async () => ({
+                data: [
+                  {
+                    id: 'work-metrics-1',
+                    title: 'Midnight Ledger',
+                    slug: 'midnight-ledger',
+                    description: 'Test synopsis',
+                    cover_image_path: null,
+                    status: 'ongoing',
+                    visibility: 'public',
+                    publication_status: 'published',
+                    published_at: new Date().toISOString(),
+                    chapter_count: 2,
+                    word_count: 1500,
+                    view_count: 342,
+                    impression_count: 1280,
+                    save_count: 19,
+                    like_count: 47,
+                    created_at: new Date().toISOString(),
+                    updated_at: new Date().toISOString(),
+                    last_activity_at: new Date().toISOString(),
+                    category: { id: 'cat-1', name: 'Novels', slug: 'novels' },
+                    chapters: [{ id: 'ch-1', chapter_number: 1, title: 'Ch 1', status: 'published', updated_at: new Date().toISOString() }],
+                  },
+                ],
+                error: null,
+              }),
+            }),
+          }),
+        }
+      }
+      return {
+        select: () => ({
+          in: () => ({
+            eq: async () => ({ data: [], error: null }),
+          }),
+          eq: () => ({
+            in: async () => ({ data: [], error: null }),
+          }),
+        }),
+      }
+    },
+  }
+
+  const res = await executeGetWriterWorks('user_test_metrics', { createAdminClient: () => mockAdmin })
+  assert.equal(res.works.length, 1)
+  assert.equal(res.works[0].impressionCount, 1280)
+  assert.equal(res.works[0].likeCount, 47)
+  assert.equal(res.works[0].totalReads, '342')
+})
+
+test('Novel Metrics UI: Impressions, Likes, and Views are rendered across Writer Studio, Manage, Analytics, and Folio pages', () => {
+  const writeIndexSrc = fs.readFileSync(path.resolve('src/routes/write.index.tsx'), 'utf8')
+  assert.ok(
+    writeIndexSrc.includes('impressions') && writeIndexSrc.includes('likes') && writeIndexSrc.includes('views'),
+    '/write cards must display impressions, likes, and views'
+  )
+
+  const manageSrc = fs.readFileSync(path.resolve('src/routes/write.manage.$workId.tsx'), 'utf8')
+  assert.ok(
+    manageSrc.includes('liveMetrics.impressionCount') &&
+      manageSrc.includes('liveMetrics.likeCount') &&
+      manageSrc.includes('liveMetrics.totalReads'),
+    '/write/manage must display live impressions, likes, and views'
+  )
+
+  const analyticsSrc = fs.readFileSync(path.resolve('src/routes/write.analytics.$workId.tsx'), 'utf8')
+  assert.ok(
+    analyticsSrc.includes('Total Views') &&
+      analyticsSrc.includes('Story Impressions') &&
+      analyticsSrc.includes('Total Likes'),
+    '/write/analytics must display Total Views, Story Impressions, and Total Likes'
+  )
+
+  const folioSrc = fs.readFileSync(path.resolve('src/routes/works.$workId.tsx'), 'utf8')
+  assert.ok(
+    folioSrc.includes('workImpressionCount') &&
+      folioSrc.includes('workHeartCount') &&
+      folioSrc.includes('work.totalReads'),
+    '/works/$workId must display live views, likes, and author impressions'
+  )
 })

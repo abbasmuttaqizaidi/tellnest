@@ -18,7 +18,10 @@ import {
   FileUp,
   RefreshCw,
   Megaphone,
+  Eye,
+  Heart,
 } from 'lucide-react'
+import { formatViewCount, formatHeartCount } from '../lib/utils'
 import { CompactContestBanner } from '../components/CompactContestBanner'
 import { deleteWriterWorkServerFn } from '../server/writer'
 import { getWriterContestStatusServerFn } from '../server/contests'
@@ -495,6 +498,30 @@ function WriterStudioPage() {
                         <span>{work.chaptersCount} {work.chaptersCount === 1 ? 'ch' : 'chs'}</span>
                         <span>•</span>
                         <span>{work.category}</span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-[10px] text-[var(--ink-muted)] mt-1.5">
+                        <span
+                          className="inline-flex items-center gap-1"
+                          title={`${(Number(work.impressionCount) || 0).toLocaleString()} Impressions`}
+                        >
+                          <Eye className="h-3 w-3 opacity-70 shrink-0" />
+                          <span>{formatViewCount(work.impressionCount || 0, true)} impressions</span>
+                        </span>
+                        <span
+                          className="inline-flex items-center gap-1"
+                          title={`${formatHeartCount(work.likeCount || 0, false)} Likes`}
+                        >
+                          <Heart className="h-3 w-3 opacity-70 shrink-0" />
+                          <span>{formatHeartCount(work.likeCount || 0, true)} likes</span>
+                        </span>
+                        <span
+                          className="inline-flex items-center gap-1"
+                          title={`${formatViewCount(work.totalReads || 0, false)} Views`}
+                        >
+                          <BookOpen className="h-3 w-3 opacity-70 shrink-0" />
+                          <span>{formatViewCount(work.totalReads || 0, true)} views</span>
+                        </span>
                       </div>
                     </div>
 

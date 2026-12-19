@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState, useRef, useEffect, useId, type FC } from 'react'
+import { createPortal } from 'react-dom'
 import { motion, AnimatePresence } from 'motion/react'
 import { ChevronDown, Check } from 'lucide-react'
 import { cn } from '../lib/utils'
@@ -24,7 +25,8 @@ export interface DropdownSelectProps {
   error?: string
   disabled?: boolean
   className?: string
-  size?: 'sm' | 'md' | 'lg'
+  size?: 'xs' | 'sm' | 'md' | 'lg'
+  portal?: boolean
 }
 
 export const DropdownSelect: FC<DropdownSelectProps> = ({
@@ -39,29 +41,59 @@ export const DropdownSelect: FC<DropdownSelectProps> = ({
   disabled = false,
   className = '',
   size = 'md',
+  portal = false,
 }) => {
   const [internalValue, setInternalValue] = useState<string>(
     defaultValue || options[0]?.id || ''
   )
   const [isOpen, setIsOpen] = useState(false)
+  const [portalCoords, setPortalCoords] = useState<{
+    top: number
+    left: number
+    width: number
+    openUpward: boolean
+  } | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
+  const portalMenuRef = useRef<HTMLDivElement>(null)
   const uniqueId = useId()
 
   const isControlled = controlledValue !== undefined
   const activeValue = isControlled ? controlledValue : internalValue
   const selectedOption = options.find((opt) => opt.id === activeValue)
 
-  // Close on outside click
+  // Close on outside click & keep portal menu aligned to trigger
   useEffect(() => {
     if (!isOpen) return
 
+    const updatePortalPosition = () => {
+      if (!portal || !containerRef.current || typeof window === 'undefined') return
+      const rect = containerRef.current.getBoundingClientRect()
+      const menuWidth = Math.max(rect.width, 152)
+      const estHeight = Math.min(240, options.length * 40 + 16)
+      const openUpward = window.innerHeight - rect.bottom < estHeight && rect.top > estHeight
+      const clampedLeft = Math.max(
+        12,
+        Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 12)
+      )
+      setPortalCoords({
+        top: openUpward ? rect.top - 4 : rect.bottom + 4,
+        left: clampedLeft,
+        width: menuWidth,
+        openUpward,
+      })
+    }
+
+    updatePortalPosition()
+
     const handleClickOutside = (event: MouseEvent | TouchEvent) => {
+      const target = event.target as Node
       if (
-        containerRef.current &&
-        !containerRef.current.contains(event.target as Node)
+        (containerRef.current && containerRef.current.contains(target)) ||
+        (portalMenuRef.current && portalMenuRef.current.contains(target))
       ) {
-        setIsOpen(false)
+        return
       }
+      setIsOpen(false)
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -73,13 +105,21 @@ export const DropdownSelect: FC<DropdownSelectProps> = ({
     document.addEventListener('mousedown', handleClickOutside, true)
     document.addEventListener('touchstart', handleClickOutside, true)
     document.addEventListener('keydown', handleKeyDown)
+    if (portal) {
+      window.addEventListener('scroll', updatePortalPosition, true)
+      window.addEventListener('resize', updatePortalPosition)
+    }
 
     return () => {
       document.removeEventListener('mousedown', handleClickOutside, true)
       document.removeEventListener('touchstart', handleClickOutside, true)
       document.removeEventListener('keydown', handleKeyDown)
+      if (portal) {
+        window.removeEventListener('scroll', updatePortalPosition, true)
+        window.removeEventListener('resize', updatePortalPosition)
+      }
     }
-  }, [isOpen])
+  }, [isOpen, portal, options.length])
 
   const handleSelect = (option: SelectOption) => {
     if (option.disabled || disabled) return
@@ -118,10 +158,101 @@ export const DropdownSelect: FC<DropdownSelectProps> = ({
   }
 
   const sizeClasses = {
+    xs: 'px-2.5 py-1 text-xs rounded-md',
     sm: 'px-3 py-2 text-xs rounded-lg',
     md: 'px-3.5 py-2.5 text-sm rounded-xl',
     lg: 'px-4 py-3 text-base rounded-xl',
   }[size]
+
+  const menuContent = (
+    <motion.div
+      ref={portal ? portalMenuRef : undefined}
+      initial={{ opacity: 0, y: 4, scale: 0.98 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={{ opacity: 0, y: 4, scale: 0.98 }}
+      transition={{ duration: 0.15, ease: 'easeOut' }}
+      role="listbox"
+      tabIndex={-1}
+      onKeyDown={handleListKeyDown}
+      style={
+        portal && portalCoords
+          ? {
+              position: 'fixed',
+              top: portalCoords.top,
+              left: portalCoords.left,
+              width: portalCoords.width,
+              transform: portalCoords.openUpward ? 'translateY(-100%)' : undefined,
+            }
+          : undefined
+      }
+      className={cn(
+        'max-h-60 overflow-y-auto rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1 shadow-xl focus:outline-none',
+        portal ? 'z-[90]' : 'absolute left-0 right-0 z-50 mt-1'
+      )}
+    >
+      {options.length === 0 ? (
+        <div className="p-3 text-center text-xs font-mono text-[var(--ink-muted)]">
+          No options available
+        </div>
+      ) : (
+        options.map((option) => {
+          const isSelected = option.id === activeValue
+          return (
+            <button
+              key={option.id}
+              type="button"
+              role="option"
+              aria-selected={isSelected}
+              disabled={option.disabled}
+              onClick={() => handleSelect(option)}
+              className={cn(
+                'flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs transition-colors cursor-pointer select-none',
+                isSelected
+                  ? 'bg-[var(--ink-primary)] text-[var(--accent-contrast)] font-medium'
+                  : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]',
+                option.disabled &&
+                  'opacity-40 cursor-not-allowed hover:bg-transparent'
+              )}
+            >
+              <div className="flex items-center gap-2.5 truncate min-w-0">
+                {option.icon && (
+                  <span
+                    className={cn(
+                      'flex-shrink-0',
+                      isSelected
+                        ? 'text-[var(--accent-contrast)]'
+                        : 'text-[var(--ink-muted)]'
+                    )}
+                  >
+                    {option.icon}
+                  </span>
+                )}
+                <div className="flex flex-col min-w-0">
+                  <span className="truncate">{option.label}</span>
+                  {option.description && (
+                    <span
+                      className={cn(
+                        'text-[10px] truncate',
+                        isSelected
+                          ? 'text-[var(--accent-contrast)]/80'
+                          : 'text-[var(--ink-muted)]'
+                      )}
+                    >
+                      {option.description}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {isSelected && (
+                <Check className="h-3.5 w-3.5 shrink-0 stroke-[2.5]" />
+              )}
+            </button>
+          )
+        })
+      )}
+    </motion.div>
+  )
 
   return (
     <div ref={containerRef} className={cn('relative w-full space-y-1.5', className)}>
@@ -181,82 +312,13 @@ export const DropdownSelect: FC<DropdownSelectProps> = ({
         </button>
 
         {/* Dropdown Menu */}
-        <AnimatePresence>
-          {isOpen && (
-            <motion.div
-              initial={{ opacity: 0, y: 4, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 4, scale: 0.98 }}
-              transition={{ duration: 0.15, ease: 'easeOut' }}
-              role="listbox"
-              tabIndex={-1}
-              onKeyDown={handleListKeyDown}
-              className="absolute left-0 right-0 z-50 mt-1 max-h-60 overflow-y-auto rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1 shadow-xl focus:outline-none"
-            >
-              {options.length === 0 ? (
-                <div className="p-3 text-center text-xs font-mono text-[var(--ink-muted)]">
-                  No options available
-                </div>
-              ) : (
-                options.map((option) => {
-                  const isSelected = option.id === activeValue
-                  return (
-                    <button
-                      key={option.id}
-                      type="button"
-                      role="option"
-                      aria-selected={isSelected}
-                      disabled={option.disabled}
-                      onClick={() => handleSelect(option)}
-                      className={cn(
-                        'flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs transition-colors cursor-pointer select-none',
-                        isSelected
-                          ? 'bg-[var(--ink-primary)] text-[var(--accent-contrast)] font-medium'
-                          : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]',
-                        option.disabled &&
-                          'opacity-40 cursor-not-allowed hover:bg-transparent'
-                      )}
-                    >
-                      <div className="flex items-center gap-2.5 truncate min-w-0">
-                        {option.icon && (
-                          <span
-                            className={cn(
-                              'flex-shrink-0',
-                              isSelected
-                                ? 'text-[var(--accent-contrast)]'
-                                : 'text-[var(--ink-muted)]'
-                            )}
-                          >
-                            {option.icon}
-                          </span>
-                        )}
-                        <div className="flex flex-col min-w-0">
-                          <span className="truncate">{option.label}</span>
-                          {option.description && (
-                            <span
-                              className={cn(
-                                'text-[10px] truncate',
-                                isSelected
-                                  ? 'text-[var(--accent-contrast)]/80'
-                                  : 'text-[var(--ink-muted)]'
-                              )}
-                            >
-                              {option.description}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      {isSelected && (
-                        <Check className="h-3.5 w-3.5 shrink-0 stroke-[2.5]" />
-                      )}
-                    </button>
-                  )
-                })
-              )}
-            </motion.div>
-          )}
-        </AnimatePresence>
+        {portal ? (
+          isOpen && portalCoords && typeof document !== 'undefined'
+            ? createPortal(menuContent, document.body)
+            : null
+        ) : (
+          <AnimatePresence>{isOpen && menuContent}</AnimatePresence>
+        )}
       </div>
 
       {helperText && !error && (
