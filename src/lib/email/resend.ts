@@ -14,6 +14,14 @@ export interface SendEmailPayload {
   text?: string
   from?: string
   replyTo?: string
+  headers?: Record<string, string>
+}
+
+export interface SendBatchEmailResult {
+  sentCount: number
+  failedCount: number
+  simulated?: boolean
+  errors: string[]
 }
 
 export interface SendEmailResult {
@@ -69,6 +77,7 @@ export async function sendEmail(payload: SendEmailPayload): Promise<SendEmailRes
         html: payload.html,
         text: payload.text || undefined,
         reply_to: payload.replyTo || undefined,
+        headers: payload.headers || undefined,
       }),
     })
 
@@ -85,6 +94,98 @@ export async function sendEmail(payload: SendEmailPayload): Promise<SendEmailRes
   } catch (err: any) {
     console.error('[Resend Email Service] Network or fetch error sending email:', err?.message || err)
     return { success: false, error: err?.message || 'Network error sending email' }
+  }
+}
+
+/**
+ * Batch sender via Resend /emails/batch (up to 100 individual emails per request)
+ * so every recipient gets their own private To header and unique unsubscribe link.
+ */
+export async function sendEmailBatch(
+  payloads: SendEmailPayload[],
+  fetchImpl: typeof fetch = fetch
+): Promise<SendBatchEmailResult> {
+  if (!Array.isArray(payloads) || payloads.length === 0) {
+    return { sentCount: 0, failedCount: 0, errors: [] }
+  }
+
+  const apiKey =
+    (typeof process !== 'undefined' && process.env?.RESEND_API_KEY) ||
+    (typeof import.meta !== 'undefined' && (import.meta as any).env?.RESEND_API_KEY) ||
+    ''
+
+  const prepared = payloads
+    .map((p) => {
+      const recipients = (Array.isArray(p.to) ? p.to : [p.to])
+        .map((r) => r.trim())
+        .filter(Boolean)
+      if (recipients.length === 0) return null
+      return {
+        from: p.from || DEFAULT_FROM,
+        to: recipients,
+        subject: p.subject,
+        html: p.html,
+        text: p.text || undefined,
+        reply_to: p.replyTo || undefined,
+        headers: p.headers || undefined,
+      }
+    })
+    .filter(Boolean) as Array<Record<string, any>>
+
+  if (prepared.length === 0) {
+    return { sentCount: 0, failedCount: payloads.length, errors: ['No valid recipient email addresses provided.'] }
+  }
+
+  if (!apiKey || apiKey.trim() === '') {
+    console.info(
+      `[Resend Email Service] RESEND_API_KEY is not configured. Simulated batch send of ${prepared.length} emails.`
+    )
+    return {
+      sentCount: prepared.length,
+      failedCount: 0,
+      simulated: true,
+      errors: [],
+    }
+  }
+
+  let sentCount = 0
+  let failedCount = 0
+  const errors: string[] = []
+  const BATCH_SIZE = 100
+
+  for (let i = 0; i < prepared.length; i += BATCH_SIZE) {
+    const chunk = prepared.slice(i, i + BATCH_SIZE)
+    try {
+      const res = await fetchImpl('https://api.resend.com/emails/batch', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey.trim()}`,
+        },
+        body: JSON.stringify(chunk),
+      })
+
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        const errMsg = data?.message || data?.error || `HTTP ${res.status} from Resend Batch API`
+        console.error('[Resend Email Service] Batch failed:', errMsg)
+        failedCount += chunk.length
+        errors.push(errMsg)
+      } else {
+        sentCount += chunk.length
+      }
+    } catch (err: any) {
+      const errMsg = err?.message || 'Network error in batch email dispatch'
+      console.error('[Resend Email Service] Batch fetch error:', errMsg)
+      failedCount += chunk.length
+      errors.push(errMsg)
+    }
+  }
+
+  return {
+    sentCount,
+    failedCount,
+    errors,
   }
 }
 

@@ -4970,6 +4970,51 @@ export const getAdminPromotionFunnelServerFn = createServerFn({ method: 'POST' }
     return executeGetAdminPromotionFunnel(data.adminToken)
   })
 
+// ==========================================
+// 20. ADMIN FRIDAY DIGEST REPORT & PREVIEW
+// ==========================================
+
+export async function executeGetAdminFridayDigestReport(
+  adminToken: string,
+  deps: { createAdminClient?: () => any; verifyAdminToken?: (t: string) => boolean } = {}
+) {
+  const verifyFn = deps.verifyAdminToken || isValidAdminToken
+  if (!verifyFn(adminToken)) {
+    throw new Error('Unauthorized: Valid admin authentication token required')
+  }
+
+  const { getFridayDigestAdminReport } = await import('./fridayDigest.ts')
+  const admin = deps.createAdminClient ? deps.createAdminClient() : createAdminClient()
+  return getFridayDigestAdminReport({ adminClient: admin })
+}
+
+export const getAdminFridayDigestReportServerFn = createServerFn({ method: 'POST' })
+  .validator((params: { adminToken: string }) => {
+    if (!params?.adminToken) throw new Error('Admin authorization token is required')
+    return params
+  })
+  .handler(async ({ data }) => {
+    return executeGetAdminFridayDigestReport(data.adminToken)
+  })
+
+export const sendAdminFridayDigestTestServerFn = createServerFn({ method: 'POST' })
+  .validator((params: { adminToken: string; targetEmail: string; recipientName?: string }) => {
+    if (!params?.adminToken || !isValidAdminToken(params.adminToken)) {
+      throw new Error('Unauthorized: Invalid or expired admin session token.')
+    }
+    if (!params?.targetEmail || !params.targetEmail.includes('@')) {
+      throw new Error('A valid test email address is required.')
+    }
+    return params
+  })
+  .handler(async ({ data }) => {
+    const { sendFridayDigestTestEmail } = await import('./fridayDigest.ts')
+    return sendFridayDigestTestEmail({
+      targetEmail: data.targetEmail,
+      recipientName: data.recipientName,
+    })
+  })
+
 
 
 

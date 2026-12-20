@@ -117,6 +117,14 @@ const config = defineConfig({
           handler: './src/server/cron-trending-handler.ts',
         },
         {
+          route: '/api/cron/friday-digest',
+          handler: './src/server/cron-friday-digest-handler.ts',
+        },
+        {
+          route: '/api/email/unsubscribe',
+          handler: './src/server/email-unsubscribe-handler.ts',
+        },
+        {
           route: '/api/tts',
           handler: './src/server/tts-handler.ts',
         },

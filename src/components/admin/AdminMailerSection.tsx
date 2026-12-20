@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { Button } from '../../design-system'
 import { useAdminPanel } from './AdminPanelContext'
+import { FridayDigestReportCard } from './FridayDigestReportCard'
 
 export function AdminMailerSection() {
   const {
@@ -67,6 +68,12 @@ export function AdminMailerSection() {
           <span className="text-[var(--ink-muted)]">
             Sender domain locked to <strong className="text-[var(--ink-primary)]">hatchpen.com</strong>
           </span>
+          <a
+            href="#friday-digest-report"
+            className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border border-[var(--border-strong)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)] text-[var(--ink-primary)] no-underline transition-colors"
+          >
+            Friday Digest Report &darr;
+          </a>
         </div>
 
         <div className="flex items-center gap-4 text-xs font-mono">
@@ -709,6 +716,8 @@ export function AdminMailerSection() {
           </div>
         </div>
       </div>
+
+      <FridayDigestReportCard />
     </section>
   )
 }
