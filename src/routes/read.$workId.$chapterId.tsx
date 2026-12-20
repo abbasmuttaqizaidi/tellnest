@@ -87,9 +87,11 @@ export const Route = createFileRoute('/read/$workId/$chapterId')({
       console.warn('[Route /read/$workId/$chapterId] Loader DB lookup error:', e)
     }
 
-    // 2. Author preview fallback (for newly drafted or unlisted chapters)
+    // 2. Author preview fallback (for newly drafted, unpublished, or unlisted chapters; strictly owner-only)
     try {
-      const writerWork = await getWriterWorkDetailsServerFn({ data: { workId: params.workId } })
+      const writerWork = await getWriterWorkDetailsServerFn({
+        data: { workId: params.workId, requireOwnerPreview: true },
+      })
       if (writerWork && writerWork.chapters?.length) {
         const chapter = findReaderChapter(writerWork.chapters, params.chapterId)
         if (chapter) return { work: writerWork }

@@ -20,8 +20,10 @@ import {
   Megaphone,
   Eye,
   Heart,
+  CheckCircle2,
 } from 'lucide-react'
 import { formatViewCount, formatHeartCount } from '../lib/utils'
+import { evaluateStoryHealth } from '../lib/storyHealth'
 import { CompactContestBanner } from '../components/CompactContestBanner'
 import { deleteWriterWorkServerFn } from '../server/writer'
 import { getWriterContestStatusServerFn } from '../server/contests'
@@ -58,6 +60,7 @@ function WriterStudioPage() {
     allWorks,
     showToast,
     reloadWriterWorksFromDb,
+    reloadWorksFromDb,
     openImportModal,
   } = useApp()
   const { user, isLoaded, isSignedIn } = useUser()
@@ -423,6 +426,7 @@ function WriterStudioPage() {
                   : work.chapters?.[0]?.id || fullWork?.chapters?.[0]?.id || 'first'
               const isDraft = work.status === 'Draft'
               const isPublished = work.status === 'Published'
+              const health = evaluateStoryHealth(work)
 
               return (
                 <div
@@ -494,10 +498,32 @@ function WriterStudioPage() {
                         {work.title}
                       </Link>
 
-                      <div className="flex items-center gap-1.5 font-mono text-[11px] text-[var(--ink-muted)] mt-1">
-                        <span>{work.chaptersCount} {work.chaptersCount === 1 ? 'ch' : 'chs'}</span>
-                        <span>•</span>
-                        <span>{work.category}</span>
+                      <div className="flex items-center justify-between gap-2 mt-1">
+                        <div className="flex items-center gap-1.5 font-mono text-[11px] text-[var(--ink-muted)] min-w-0 truncate">
+                          <span>{work.chaptersCount} {work.chaptersCount === 1 ? 'ch' : 'chs'}</span>
+                          {work.category && (
+                            <>
+                              <span>•</span>
+                              <span className="truncate">{work.category}</span>
+                            </>
+                          )}
+                        </div>
+
+                        <span
+                          title={
+                            health.isComplete
+                              ? 'Story Health: Cover, Synopsis, Category, Genre & Tags complete'
+                              : `Missing: ${health.missingLabels.join(', ')}`
+                          }
+                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full font-mono text-[9px] font-semibold shrink-0 border ${
+                            health.isComplete
+                              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300'
+                          }`}
+                        >
+                          {health.isComplete && <CheckCircle2 className="h-2.5 w-2.5" />}
+                          <span>Health {health.completedCount}/{health.totalCount}</span>
+                        </span>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-[10px] text-[var(--ink-muted)] mt-1.5">
@@ -570,19 +596,17 @@ function WriterStudioPage() {
                         )}
                       </div>
 
-                      {work.status === 'Published' && (
-                        <button
-                          type="button"
-                          onClick={() => setPromoteWorkTarget(work)}
-                          className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-amber-500/50 hover:bg-amber-500/5 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] text-[11px] font-mono font-semibold transition-colors cursor-pointer"
-                        >
-                          <span className="inline-flex items-center gap-1.5 truncate">
-                            <Megaphone className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" />
-                            <span className="truncate">Promote on Home</span>
-                          </span>
-                          <ArrowRight className="h-3 w-3 shrink-0 opacity-60" />
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => setPromoteWorkTarget(work)}
+                        className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-amber-500/50 hover:bg-amber-500/5 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] text-[11px] font-mono font-semibold transition-colors cursor-pointer"
+                      >
+                        <span className="inline-flex items-center gap-1.5 truncate">
+                          <Megaphone className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" />
+                          <span className="truncate">Promote on Home</span>
+                        </span>
+                        <ArrowRight className="h-3 w-3 shrink-0 opacity-60" />
+                      </button>
                     </div>
                   </div>
                 </div>
@@ -681,6 +705,26 @@ function WriterStudioPage() {
         isOpen={Boolean(promoteWorkTarget)}
         onClose={() => setPromoteWorkTarget(null)}
         work={promoteWorkTarget}
+        onStoryPublished={async () => {
+          setPromoteWorkTarget((prev: any) =>
+            prev
+              ? {
+                  ...prev,
+                  status: 'Published',
+                  publicationStatus: 'Published',
+                  visibility: 'Public',
+                  chapters: Array.isArray(prev.chapters)
+                    ? prev.chapters.map((c: any) => ({ ...c, status: 'published' }))
+                    : prev.chapters,
+                }
+              : prev
+          )
+          showToast('Story and all chapters published! Choose a boost package.')
+          await Promise.all([
+            reloadWriterWorksFromDb?.(),
+            reloadWorksFromDb?.({ force: true }),
+          ])
+        }}
       />
 
       {/* Global Manuscript Import & Review Modals are mounted in __root.tsx */}

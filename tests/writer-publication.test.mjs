@@ -2,7 +2,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { executeWriterWorkPublication, executeSaveWriterChapter } from '../src/server/writer.ts'
+import {
+  executeWriterWorkPublication,
+  executeSaveWriterChapter,
+  executeGetWriterWorkDetails,
+} from '../src/server/writer.ts'
 
 test('Writer Publication: Rejects request with missing workId', async () => {
   await assert.rejects(
@@ -223,8 +227,10 @@ test('Writer Publication: Conceals work when publicationStatus is set to draft',
   assert.equal(result.publicationStatus, 'draft')
   assert.equal(result.visibility, 'draft')
   assert.equal(updatedWorkPayload.is_indexable, false)
+  assert.equal(updatedWorkPayload.chapter_count, 0, 'Works published chapter_count must reset to 0 on unpublish')
   assert.equal(updatedWorkPayload.last_activity_type, 'work_metadata_updated')
   assert.ok(updatedChapterPayload, 'Chapters must be updated when work is concealed')
+  assert.equal(updatedChapterPayload.status, 'draft', 'All chapters must revert to draft when story is unpublished')
   assert.equal(updatedChapterPayload.is_indexable, false, 'Chapters must become non-indexable when work is concealed')
 })
 
@@ -450,4 +456,288 @@ test('Writer Publication: Atomically publishes initial chapter when publishChapt
     getCapturedChapterUpdate()?.status === 'published' || getCapturedChapterUpdate()?.is_indexable === true,
     'Initial chapter must be published and synchronized when full story publishes'
   )
+})
+
+test('Story Unpublish & Archive: Reverts all chapters to draft on archived status while preserving published chapters when unlisted', async () => {
+  let updatedChapterPayload = null
+  const mockAdmin = {
+    from: (table) => {
+      if (table === 'chapters') {
+        return {
+          select: () => ({
+            eq: () => ({
+              eq: async () => ({ data: [{ id: 'ch-1' }], error: null }),
+            }),
+          }),
+          update: (payload) => {
+            updatedChapterPayload = payload
+            return {
+              eq: () => ({
+                eq: async () => ({ error: null }),
+                then: (resolve) => resolve({ error: null }),
+              }),
+            }
+          },
+        }
+      }
+      return {
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => ({
+              data: { id: 'work-123', published_at: '2026-10-20T10:00:00Z', visibility: 'public', publication_status: 'published' },
+              error: null,
+            }),
+          }),
+        }),
+        update: (payload) => ({
+          eq: () => ({
+            select: () => ({
+              single: async () => ({
+                data: {
+                  id: 'work-123',
+                  publication_status: payload.publication_status,
+                  visibility: payload.visibility,
+                  status: 'ongoing',
+                  published_at: '2026-10-20T10:00:00Z',
+                },
+                error: null,
+              }),
+            }),
+          }),
+        }),
+      }
+    },
+  }
+
+  // 1. Archiving unpublishes the story -> chapters must revert to draft
+  await executeWriterWorkPublication(
+    { workId: 'work-123', publicationStatus: 'archived', visibility: 'draft' },
+    mockAdmin
+  )
+  assert.equal(updatedChapterPayload.status, 'draft')
+  assert.equal(updatedChapterPayload.is_indexable, false)
+
+  // 2. Setting visibility to unlisted on a published story keeps chapters published, only disables indexing
+  updatedChapterPayload = null
+  await executeWriterWorkPublication(
+    { workId: 'work-123', publicationStatus: 'published', visibility: 'unlisted' },
+    mockAdmin
+  )
+  assert.equal(updatedChapterPayload.status, undefined)
+  assert.equal(updatedChapterPayload.is_indexable, false)
+})
+
+test('Reader Owner Preview Guard: Blocks non-owners and guests from reading unpublished story chapters via /read fallback', async () => {
+  const workRow = {
+    id: 'work-unpub-1',
+    title: 'Secret Draft',
+    slug: 'secret-draft',
+    description: 'Draft synopsis',
+    visibility: 'draft',
+    publication_status: 'draft',
+    status: 'ongoing',
+    author: { id: 'prof-1', clerk_user_id: 'user_author_123', display_name: 'Author', username: 'author1' },
+    category: { id: 'cat-1', name: 'Novels', slug: 'novels' },
+    work_genres: [],
+    work_tags: [],
+  }
+  const mockAdmin = {
+    from: (table) => {
+      if (table === 'works') {
+        return {
+          select: () => ({
+            eq: () => ({ maybeSingle: async () => ({ data: workRow, error: null }) }),
+            or: () => ({ maybeSingle: async () => ({ data: workRow, error: null }) }),
+          }),
+        }
+      }
+      if (table === 'acts' || table === 'chapters') {
+        return {
+          select: () => ({
+            eq: () => ({
+              order: async () => ({
+                data: table === 'chapters' ? [{ id: 'ch-1', chapter_number: 1, title: 'Ch 1', status: 'draft', content: 'Draft text' }] : [],
+                error: null,
+              }),
+            }),
+          }),
+        }
+      }
+      return {
+        select: () => ({
+          eq: () => ({
+            in: () => ({ maybeSingle: async () => ({ data: null, error: null }) }),
+          }),
+        }),
+      }
+    },
+  }
+
+  // Guest caller -> blocked (null)
+  const guestRes = await executeGetWriterWorkDetails(
+    { workId: 'secret-draft', requireOwnerPreview: true },
+    { createAdminClient: () => mockAdmin, getAuthState: async () => ({ userId: null }) }
+  )
+  assert.equal(guestRes, null)
+
+  // Different signed-in user -> blocked (null)
+  const otherUserRes = await executeGetWriterWorkDetails(
+    { workId: 'secret-draft', requireOwnerPreview: true },
+    { createAdminClient: () => mockAdmin, getAuthState: async () => ({ userId: 'user_other_999' }) }
+  )
+  assert.equal(otherUserRes, null)
+
+  // Actual author -> allowed
+  const authorRes = await executeGetWriterWorkDetails(
+    { workId: 'secret-draft', requireOwnerPreview: true },
+    { createAdminClient: () => mockAdmin, getAuthState: async () => ({ userId: 'user_author_123' }) }
+  )
+  assert.equal(authorRes?.id, 'work-unpub-1')
+
+  const readerSrc = fs.readFileSync(path.resolve('src/routes/read.$workId.$chapterId.tsx'), 'utf8')
+  assert.ok(readerSrc.includes('requireOwnerPreview: true'), '/read route must pass requireOwnerPreview: true on unpublished fallback')
+})
+
+test('Writer Publication: publishAllChapters publishes story and all chapters together (or rejects if 0 chapters exist)', async () => {
+  let updatedWorkPayload = null
+  const chapterUpdates = []
+
+  const createMockAdmin = (chaptersList) => ({
+    from: (table) => {
+      if (table === 'chapters') {
+        return {
+          select: () => ({
+            eq: async () => ({ data: chaptersList, error: null }),
+          }),
+          update: (payload) => {
+            chapterUpdates.push(payload)
+            return {
+              eq: () => ({
+                eq: async () => ({ error: null }),
+                then: (resolve) => resolve({ error: null }),
+              }),
+            }
+          },
+        }
+      }
+      return {
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => ({
+              data: { id: 'work-123', published_at: null, visibility: 'draft', publication_status: 'draft' },
+              error: null,
+            }),
+          }),
+        }),
+        update: (payload) => {
+          updatedWorkPayload = payload
+          return {
+            eq: () => ({
+              select: () => ({
+                single: async () => ({
+                  data: {
+                    id: 'work-123',
+                    publication_status: payload.publication_status,
+                    visibility: payload.visibility,
+                    status: 'ongoing',
+                    published_at: payload.published_at,
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          }
+        },
+      }
+    },
+  })
+
+  await assert.rejects(
+    async () => {
+      await executeWriterWorkPublication(
+        {
+          workId: 'work-123',
+          publicationStatus: 'published',
+          visibility: 'public',
+          publishAllChapters: true,
+        },
+        createMockAdmin([])
+      )
+    },
+    { message: /Cannot publish manuscript without at least 1 chapter/ }
+  )
+
+  const res = await executeWriterWorkPublication(
+    {
+      workId: 'work-123',
+      publicationStatus: 'published',
+      visibility: 'public',
+      publishAllChapters: true,
+    },
+    createMockAdmin([{ id: 'ch-1' }, { id: 'ch-2' }, { id: 'ch-3' }])
+  )
+  assert.equal(res.success, true)
+  assert.equal(res.publicationStatus, 'published')
+  assert.equal(updatedWorkPayload.chapter_count, 3)
+  assert.ok(chapterUpdates.some((u) => u.status === 'published' && u.is_indexable === true))
+})
+
+test('Visibility & Publication De-duplication: Audience Visibility only renders when Published and server normalizes unpublished visibility to draft', async () => {
+  const manageSrc = fs.readFileSync(path.resolve('src/routes/write.manage.$workId.tsx'), 'utf8')
+  assert.ok(
+    manageSrc.includes("modalPubStatus === 'Published' ? (") &&
+      !manageSrc.includes('<span>Private Draft</span>') &&
+      manageSrc.includes("onClick={() => openPubModal('Published')}") &&
+      !manageSrc.includes('<span>Visibility Settings</span>') &&
+      manageSrc.includes('if (isContestLocked)') &&
+      manageSrc.includes('Visibility is locked for contest participants'),
+    'Publication modal must hide Audience Visibility when Draft/Archived, omit redundant Private Draft and 3-dots Visibility Settings, and preserve contest lock guard inside openPubModal'
+  )
+
+  let capturedWorkUpdate = null
+  const mockAdmin = {
+    from: (table) => {
+      if (table === 'chapters') {
+        return {
+          update: () => ({ eq: async () => ({ error: null }) }),
+        }
+      }
+      return {
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => ({
+              data: { id: 'work-123', published_at: '2026-10-20T10:00:00Z', visibility: 'public', publication_status: 'published' },
+              error: null,
+            }),
+          }),
+        }),
+        update: (payload) => {
+          capturedWorkUpdate = payload
+          return {
+            eq: () => ({
+              select: () => ({
+                single: async () => ({
+                  data: {
+                    id: 'work-123',
+                    publication_status: payload.publication_status,
+                    visibility: payload.visibility,
+                    status: 'ongoing',
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          }
+        },
+      }
+    },
+  }
+
+  const res = await executeWriterWorkPublication(
+    { workId: 'work-123', publicationStatus: 'archived', visibility: 'public' },
+    mockAdmin
+  )
+  assert.equal(res.publicationStatus, 'archived')
+  assert.equal(res.visibility, 'draft')
+  assert.equal(capturedWorkUpdate.visibility, 'draft')
 })

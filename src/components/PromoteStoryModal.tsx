@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { CheckCircle2, Loader2, X } from 'lucide-react'
+import { CheckCircle2, Globe, Loader2, X } from 'lucide-react'
 import { useScrollLock } from '../lib/scrollLock'
 import {
   PROMOTION_PLACEMENTS,
@@ -11,6 +11,8 @@ import {
 import { isReligiousWork } from '../lib/discover/filters'
 import { loadRazorpayCheckoutScript } from '../lib/razorpayCheckout'
 import { trackGoogleAnalyticsEvent } from '../lib/googleAnalytics'
+import { clearClientStoryCache } from '../lib/storyClientCache'
+import { updateWriterWorkPublicationServerFn } from '../server/writer'
 import {
   createPromotionOrderServerFn,
   getWorkPromotionStatusServerFn,
@@ -33,8 +35,10 @@ function createFunnelSessionUuid(): string {
 interface PromoteStoryModalProps {
   isOpen: boolean
   onClose: () => void
+  onStoryPublished?: (publishedChaptersCount: number) => void | Promise<void>
   work: {
     id: string
+    slug?: string
     title: string
     cover?: string
     category?: string
@@ -43,6 +47,7 @@ interface PromoteStoryModalProps {
     genreSlug?: string
     genres?: Array<{ id?: string; name?: string; slug?: string }>
     tags?: string[]
+    status?: string
     visibility?: string
     publicationStatus?: string
     publication_status?: string
@@ -50,6 +55,21 @@ interface PromoteStoryModalProps {
     publishedChaptersCount?: number
     chapters?: Array<{ status?: string }>
   } | null
+}
+
+function resolveTotalChapterCount(work: PromoteStoryModalProps['work']): number {
+  if (!work) return 0
+  if (Array.isArray(work.chapters) && work.chapters.length > 0) {
+    return work.chapters.length
+  }
+  return Math.max(0, Number(work.chaptersCount || 0))
+}
+
+function isWorkAlreadyPublished(work: PromoteStoryModalProps['work']): boolean {
+  if (!work) return false
+  const pub = String(work.publicationStatus || work.publication_status || '').toLowerCase()
+  if (pub) return pub === 'published'
+  return String(work.status || '').toLowerCase() === 'published'
 }
 
 function resolvePublishedChapterCount(work: PromoteStoryModalProps['work']): number {
@@ -69,12 +89,18 @@ function resolvePublishedChapterCount(work: PromoteStoryModalProps['work']): num
 export function PromoteStoryModal({
   isOpen,
   onClose,
+  onStoryPublished,
   work,
 }: PromoteStoryModalProps) {
   const [mounted, setMounted] = useState(false)
   const [placement, setPlacement] = useState<PromotionPlacement>('trending')
   const [activePromo, setActivePromo] = useState<ActiveWorkPromotion | null>(null)
   const [isLoadingStatus, setIsLoadingStatus] = useState(false)
+  const [isPublishingStory, setIsPublishingStory] = useState(false)
+  const [publishedStepState, setPublishedStepState] = useState<{
+    workId: string
+    chaptersCount: number
+  } | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isCheckoutActive, setIsCheckoutActive] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
@@ -86,6 +112,9 @@ export function PromoteStoryModal({
     setMounted(true)
   }, [])
 
+  const didPublishHere = Boolean(work?.id && publishedStepState?.workId === work.id)
+  const effectiveIsPublished = didPublishHere || isWorkAlreadyPublished(work)
+
   // Release scroll lock while Razorpay Checkout overlay is active so mobile/desktop scroll & focus work cleanly
   useScrollLock(isOpen && !isCheckoutActive)
 
@@ -93,6 +122,8 @@ export function PromoteStoryModal({
     if (!isOpen) {
       setPlacement('trending')
       setErrorMessage(null)
+      setIsPublishingStory(false)
+      setPublishedStepState(null)
       setIsSubmitting(false)
       setIsCheckoutActive(false)
       setActivePromo(null)
@@ -107,16 +138,16 @@ export function PromoteStoryModal({
     }
 
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !isCheckoutActive && !isSubmitting) {
+      if (e.key === 'Escape' && !isCheckoutActive && !isSubmitting && !isPublishingStory) {
         onClose()
       }
     }
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
-  }, [isOpen, isCheckoutActive, isSubmitting, onClose])
+  }, [isOpen, isCheckoutActive, isSubmitting, isPublishingStory, onClose])
 
   useEffect(() => {
-    if (!isOpen || !work?.id) return
+    if (!isOpen || !work?.id || !effectiveIsPublished) return
     let cancelled = false
     setIsLoadingStatus(true)
     const activeSessionId = createFunnelSessionUuid()
@@ -152,18 +183,56 @@ export function PromoteStoryModal({
     return () => {
       cancelled = true
     }
-  }, [isOpen, work?.id])
+  }, [isOpen, work?.id, effectiveIsPublished])
 
   if (!mounted || typeof document === 'undefined' || !isOpen || !work) return null
 
-  const publishedChaptersCount = resolvePublishedChapterCount(work)
+  const totalChaptersCount = resolveTotalChapterCount(work)
+  const publishedChaptersCount = didPublishHere
+    ? publishedStepState!.chaptersCount
+    : resolvePublishedChapterCount(work)
   const estimate = calculatePlacementEstimate(placement)
   const selectedEligibility = checkPromotionPlacementEligibility(placement, publishedChaptersCount)
 
-  const visibilityLower = String(work.visibility || 'public').toLowerCase()
+  const visibilityLower = didPublishHere ? 'public' : String(work.visibility || 'public').toLowerCase()
   const isUnlistedWork = visibilityLower === 'unlisted' || visibilityLower === 'private'
   const isReligiousBlocked = isReligiousWork(work)
-  const canPurchase = selectedEligibility.eligible && !isUnlistedWork && !isReligiousBlocked
+  const canPurchase = effectiveIsPublished && selectedEligibility.eligible && !isUnlistedWork && !isReligiousBlocked
+
+  const handlePublishStoryToPromote = async () => {
+    if (!work?.id || isPublishingStory || totalChaptersCount === 0) return
+    setIsPublishingStory(true)
+    setErrorMessage(null)
+
+    try {
+      const res = await updateWriterWorkPublicationServerFn({
+        data: {
+          workId: work.id,
+          publicationStatus: 'published',
+          visibility: 'public',
+          publishAllChapters: true,
+        },
+      })
+
+      if (res?.success) {
+        clearClientStoryCache(work.id)
+        if (work.slug) clearClientStoryCache(work.slug)
+        setPublishedStepState({
+          workId: work.id,
+          chaptersCount: totalChaptersCount,
+        })
+        if (onStoryPublished) {
+          void Promise.resolve(onStoryPublished(totalChaptersCount)).catch(() => {})
+        }
+      } else {
+        setErrorMessage('Could not publish your story. Please try again.')
+      }
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Failed to publish story.')
+    } finally {
+      setIsPublishingStory(false)
+    }
+  }
 
   const handleRequestPayment = async () => {
     if (!work?.id || isSubmitting || isCheckoutActive || !canPurchase || activePromo) return
@@ -346,17 +415,19 @@ export function PromoteStoryModal({
               id="promote-story-modal-title"
               className="font-serif text-base sm:text-lg font-bold text-[var(--ink-primary)] truncate"
             >
-              Promote Story on Home
+              {!effectiveIsPublished ? 'Publish Before Promoting' : 'Promote Story on Home'}
             </h2>
             <p className="text-[11px] font-mono text-[var(--ink-muted)] truncate mt-0.5">
-              {work.title} • {publishedChaptersCount} {publishedChaptersCount === 1 ? 'ch' : 'chs'} • 1 Month Plan
+              {!effectiveIsPublished
+                ? `${work.title} • ${totalChaptersCount} ${totalChaptersCount === 1 ? 'ch' : 'chs'} • Draft`
+                : `${work.title} • ${publishedChaptersCount} ${publishedChaptersCount === 1 ? 'ch' : 'chs'} • 1 Month Plan`}
             </p>
           </div>
 
           <button
             type="button"
             onClick={onClose}
-            disabled={isSubmitting}
+            disabled={isSubmitting || isPublishingStory}
             aria-label="Close promote dialog"
             className="p-1 rounded-lg text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer shrink-0 disabled:opacity-50"
           >
@@ -364,7 +435,55 @@ export function PromoteStoryModal({
           </button>
         </div>
 
-        {isLoadingStatus ? (
+        {!effectiveIsPublished ? (
+          <div className="mt-4 space-y-3.5">
+            <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5 space-y-1.5">
+              <div className="flex items-center gap-2">
+                <Globe className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                <p className="font-serif text-sm font-bold text-[var(--ink-primary)]">
+                  Story must be published first
+                </p>
+              </div>
+              <p className="text-xs text-[var(--ink-secondary)] leading-relaxed">
+                {totalChaptersCount > 0
+                  ? `You can only promote a published story. Clicking Publish Story will publish this story and all ${totalChaptersCount} ${totalChaptersCount === 1 ? 'chapter' : 'chapters'}.`
+                  : 'You can only promote a published story. Please add at least 1 chapter first.'}
+              </p>
+            </div>
+
+            {errorMessage && (
+              <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-400">
+                {errorMessage}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={isPublishingStory}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium text-[var(--ink-muted)] hover:text-[var(--ink-primary)] cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isPublishingStory || totalChaptersCount === 0}
+                onClick={() => void handlePublishStoryToPromote()}
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-black hover:bg-stone-800 text-white dark:bg-stone-900 dark:hover:bg-stone-800 border border-black dark:border-stone-700 text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shadow-xs"
+              >
+                {isPublishingStory ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Publishing...</span>
+                  </>
+                ) : (
+                  <span>Publish Story</span>
+                )}
+              </button>
+            </div>
+          </div>
+        ) : isLoadingStatus ? (
           <div className="py-8 flex items-center justify-center gap-2 text-xs font-mono text-[var(--ink-muted)]">
             <Loader2 className="w-4 h-4 animate-spin" />
             <span>Checking promotion status...</span>

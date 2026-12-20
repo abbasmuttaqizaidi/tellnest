@@ -78,10 +78,10 @@ function CreateWorkPage() {
   const [title, setTitle] = useState('')
   const [subtitle, setSubtitle] = useState('')
   const [description, setDescription] = useState('')
-  const [category, setCategory] = useState(categories[0]?.name || 'Novels')
-  const [genre, setGenre] = useState(genres[0]?.name || 'Literary Fiction')
+  const [category, setCategory] = useState('')
+  const [genre, setGenre] = useState('')
   const [cover, setCover] = useState<string>(defaultBookCover)
-  const [selectedTags, setSelectedTags] = useState<string[]>(['Isolation', 'Memory'])
+  const [selectedTags, setSelectedTags] = useState<string[]>([])
   const [tagInput, setTagInput] = useState('')
   const [language, setLanguage] = useState('English')
   const [status, setStatus] = useState<'Ongoing' | 'Completed'>('Ongoing')
@@ -178,6 +178,14 @@ function CreateWorkPage() {
       showToast('Please enter a manuscript title')
       return
     }
+    if (!category.trim()) {
+      showToast('Please select a category')
+      return
+    }
+    if (!genre.trim()) {
+      showToast('Please select a primary genre')
+      return
+    }
     if (!user) {
       showToast('Please sign in to register a manuscript')
       return
@@ -192,8 +200,8 @@ function CreateWorkPage() {
           title: title.trim(),
           subtitle: subtitle.trim() || undefined,
           description: description.trim() || undefined,
-          categoryName: category,
-          genreName: genre,
+          categoryName: category.trim() || undefined,
+          genreName: genre.trim() || undefined,
           cover: isDefaultCover ? undefined : cover.trim(),
           tags: selectedTags,
           language,
@@ -375,26 +383,26 @@ function CreateWorkPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4">
                   <div>
                     <label className="block text-[11px] sm:text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)] mb-1 sm:mb-1.5">
-                      Category
+                      Category <span className="text-red-500">*</span>
                     </label>
                     <Combobox
                       options={categoryOptions}
                       value={category}
                       onChange={handleCategoryChange}
-                      placeholder="Search or select category..."
+                      placeholder="Select category (required)..."
                       size="md"
                     />
                   </div>
 
                   <div>
                     <label className="block text-[11px] sm:text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)] mb-1 sm:mb-1.5">
-                      Primary Genre
+                      Primary Genre <span className="text-red-500">*</span>
                     </label>
                     <Combobox
                       options={genreOptions}
                       value={genre}
                       onChange={handleGenreChange}
-                      placeholder="Search or select genre..."
+                      placeholder="Select genre (required)..."
                       size="md"
                     />
                   </div>
@@ -625,7 +633,7 @@ function CreateWorkPage() {
                 variant="primary"
                 size="md"
                 isLoading={isSubmitting}
-                disabled={!title.trim() || isSubmitting}
+                disabled={!title.trim() || !category.trim() || !genre.trim() || isSubmitting}
                 className="w-full sm:w-auto min-h-9.5 sm:min-h-10 h-auto py-2 sm:py-2.5 px-4 sm:px-5 text-xs sm:text-sm whitespace-normal sm:whitespace-nowrap text-center shrink-0"
               >
                 <span>Bind Manuscript &amp; Begin Chapter 1</span>

@@ -121,11 +121,14 @@ export interface WriterWorkListItem {
   title: string
   slug: string
   cover: string
+  hasCustomCover?: boolean
+  synopsis?: string
   status: 'Published' | 'Draft' | 'Archived'
   category: string
   categorySlug: string
   genre: string
   genreSlug: string
+  tags?: string[]
   chaptersCount: number
   totalReads: string
   impressionCount?: number
@@ -204,6 +207,8 @@ export async function executeGetWriterWorks(
       updated_at,
       last_activity_at,
       category:categories(id, name, slug),
+      work_genres(genres(id, name, slug)),
+      work_tags(tags(id, name, slug)),
       chapters(
         id,
         chapter_number,
@@ -250,6 +255,16 @@ export async function executeGetWriterWorks(
     const contestInfo = contestWorkMap.get(w.id)
     const isContestLocked = Boolean(contestInfo)
     const catObj = Array.isArray(w.category) ? w.category[0] : w.category
+    const genreList = Array.isArray((w as any).work_genres)
+      ? (w as any).work_genres.map((wg: any) => wg.genres).filter(Boolean)
+      : []
+    const primaryGenre = genreList[0]
+    const tagList = Array.isArray((w as any).work_tags)
+      ? (w as any).work_tags.map((wt: any) => wt.tags?.name).filter(Boolean)
+      : []
+    const hasCustomCover =
+      Boolean(w.cover_image_path?.trim()) &&
+      !String(w.cover_image_path).includes('default-book-cover')
     const viewCountNum = Number(w.view_count || 0)
     const saveCountNum = Number(w.save_count || 0)
     aggregatedReads += viewCountNum
@@ -300,14 +315,17 @@ export async function executeGetWriterWorks(
       title: w.title,
       slug: w.slug,
       cover: w.cover_image_path || '/default-book-cover.webp',
+      hasCustomCover,
+      synopsis: w.description || '',
       status: uiStatus,
       visibility: uiVisibility,
       publicationStatus: uiStatus,
       publishedAt: w.published_at || null,
-      category: catObj?.name || 'Novels',
-      categorySlug: catObj?.slug || 'novels',
-      genre: 'Literary Fiction',
-      genreSlug: 'literary-fiction',
+      category: catObj?.name || '',
+      categorySlug: catObj?.slug || '',
+      genre: primaryGenre?.name || '',
+      genreSlug: primaryGenre?.slug || '',
+      tags: tagList,
       chaptersCount: mappedChapters.length || w.chapter_count || 0,
       totalReads: viewCountNum.toLocaleString(),
       impressionCount: Number(w.impression_count || 0),
@@ -534,8 +552,8 @@ export async function executeCreateWriterWork(
     }
   }
 
-  // Fallback to first available category if no specific category was requested or matched
-  if (!categoryId) {
+  // Fallback only if a categoryName was explicitly passed and didn't match; leave null by default when omitted
+  if (rawCategory && !categoryId) {
     const { data: firstCat, error: firstCatErr } = await admin
       .from('categories')
       .select('id')
@@ -755,6 +773,8 @@ export const createWriterWorkServerFn = createServerFn({ method: 'POST' })
   .validator((params: CreateWriterWorkPayload) => {
     if (!params.clerkUserId) throw new Error('User authentication required')
     if (!params.title?.trim()) throw new Error('Manuscript title is required')
+    if (!params.categoryName?.trim()) throw new Error('Category is required')
+    if (!params.genreName?.trim()) throw new Error('Primary genre is required')
     return params
   })
   .handler(async ({ data }) => {
@@ -764,15 +784,22 @@ export const createWriterWorkServerFn = createServerFn({ method: 'POST' })
 /**
  * 3. Fetch detailed manuscript data (work + chapters + acts) for Manage & Editor pages
  */
-export const getWriterWorkDetailsServerFn = createServerFn({ method: 'GET' })
-  .validator((params: { workId: string; clerkUserId?: string } | string) => {
-    const rawWorkId = typeof params === 'string' ? params : params?.workId
-    const clerkUserId = typeof params === 'string' ? undefined : params?.clerkUserId
-    if (!rawWorkId) throw new Error('Work identifier is required')
-    return { workId: rawWorkId.trim(), clerkUserId }
-  })
-  .handler(async ({ data }) => {
-    const admin = createAdminClient()
+export interface GetWriterWorkDetailsParams {
+  workId: string
+  clerkUserId?: string
+  requireOwnerPreview?: boolean
+}
+
+export interface GetWriterWorkDetailsDependencies {
+  createAdminClient?: () => any
+  getAuthState?: () => Promise<{ userId?: string | null } | null>
+}
+
+export async function executeGetWriterWorkDetails(
+  data: GetWriterWorkDetailsParams,
+  deps: GetWriterWorkDetailsDependencies = {}
+) {
+    const admin = deps.createAdminClient ? deps.createAdminClient() : createAdminClient()
     const clean = data.workId.toLowerCase()
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(clean)
 
@@ -821,6 +848,22 @@ export const getWriterWorkDetailsServerFn = createServerFn({ method: 'GET' })
       return null
     }
 
+    const authorObj = Array.isArray(dbWork.author) ? dbWork.author[0] : dbWork.author
+
+    if (data.requireOwnerPreview) {
+      const getAuthFn =
+        deps.getAuthState ||
+        (async () => {
+          const { auth } = await import('@clerk/tanstack-react-start/server')
+          return await auth()
+        })
+      const authState = await getAuthFn()
+      const callerClerkId = authState?.userId?.trim() || data.clerkUserId?.trim() || ''
+      if (!callerClerkId || !authorObj?.clerk_user_id || callerClerkId !== authorObj.clerk_user_id) {
+        return null
+      }
+    }
+
     // Fetch acts
     const { data: dbActs } = await admin
       .from('acts')
@@ -836,7 +879,6 @@ export const getWriterWorkDetailsServerFn = createServerFn({ method: 'GET' })
       .order('chapter_number', { ascending: true })
 
     const categoryObj = Array.isArray(dbWork.category) ? dbWork.category[0] : dbWork.category
-    const authorObj = Array.isArray(dbWork.author) ? dbWork.author[0] : dbWork.author
 
     const acts = (dbActs || []).map((a: any) => ({
       id: a.id,
@@ -885,12 +927,15 @@ export const getWriterWorkDetailsServerFn = createServerFn({ method: 'GET' })
       slug: dbWork.slug,
       subtitle: activityDetail?.subtitle || '',
       cover: dbWork.cover_image_path || '/default-book-cover.webp',
-      category: categoryObj?.name || 'Novels',
-      categorySlug: categoryObj?.slug || 'novels',
-      genre: primaryGenre?.name || 'Literary Fiction',
-      genreSlug: primaryGenre?.slug || 'literary-fiction',
+      hasCustomCover:
+        Boolean(dbWork.cover_image_path?.trim()) &&
+        !String(dbWork.cover_image_path).includes('default-book-cover'),
+      category: categoryObj?.name || '',
+      categorySlug: categoryObj?.slug || '',
+      genre: primaryGenre?.name || '',
+      genreSlug: primaryGenre?.slug || '',
       genres: genreList,
-      tags: tagList.length > 0 ? tagList : ['Serialized'],
+      tags: tagList,
       language: dbWork.language || 'English',
       status: dbWork.status === 'completed' ? 'Completed' : 'Ongoing',
       visibility: (dbWork.visibility === 'public' ? 'Public' : dbWork.visibility === 'draft' ? 'Draft' : 'Unlisted') as any,
@@ -926,6 +971,18 @@ export const getWriterWorkDetailsServerFn = createServerFn({ method: 'GET' })
       acts,
       chapters,
     }
+}
+
+export const getWriterWorkDetailsServerFn = createServerFn({ method: 'GET' })
+  .validator((params: GetWriterWorkDetailsParams | string) => {
+    const rawWorkId = typeof params === 'string' ? params : params?.workId
+    const clerkUserId = typeof params === 'string' ? undefined : params?.clerkUserId
+    const requireOwnerPreview = typeof params === 'string' ? false : Boolean(params?.requireOwnerPreview)
+    if (!rawWorkId) throw new Error('Work identifier is required')
+    return { workId: rawWorkId.trim(), clerkUserId, requireOwnerPreview }
+  })
+  .handler(async ({ data }) => {
+    return executeGetWriterWorkDetails(data)
   })
 
 export interface SaveWriterChapterPayload {
@@ -1883,6 +1940,7 @@ export interface UpdateWriterWorkPublicationPayload {
   publicationStatus: 'published' | 'draft' | 'archived'
   status?: 'ongoing' | 'completed' | 'on_hiatus' | 'cancelled'
   publishChapterId?: string
+  publishAllChapters?: boolean
 }
 
 /**
@@ -1925,9 +1983,13 @@ export async function executeWriterWorkPublication(
   const normalizedPubStatus = data.publicationStatus.toLowerCase() as 'published' | 'draft' | 'archived'
   let normalizedVisibility = data.visibility.toLowerCase() as 'public' | 'unlisted' | 'draft' | 'private'
 
-  // When publishing, if visibility was set to draft/private, default to public
+  // Keep publication_status & visibility aligned:
+  // - Published works default to public when coming from draft/private
+  // - Unpublished works (draft / archived) always use non-public visibility
   if (normalizedPubStatus === 'published' && (normalizedVisibility === 'draft' || normalizedVisibility === 'private')) {
     normalizedVisibility = 'public'
+  } else if (normalizedPubStatus !== 'published' && normalizedVisibility !== 'private') {
+    normalizedVisibility = 'draft'
   }
 
   const updatePayload: Record<string, any> = {
@@ -1943,31 +2005,24 @@ export async function executeWriterWorkPublication(
   }
 
   if (normalizedPubStatus === 'published') {
-    const { data: pubChs, error: chErr } = await admin
-      .from('chapters')
-      .select('id')
-      .eq('work_id', workUuid)
-      .eq('status', 'published')
+    let pubCount = 0
 
-    if (chErr) {
-      console.warn('[executeWriterWorkPublication] Error verifying published chapters:', chErr?.message)
-    }
-
-    let pubCount = Array.isArray(pubChs) ? pubChs.length : 0
-    if (pubCount === 0 && data.publishChapterId?.trim()) {
-      const targetChId = data.publishChapterId.trim()
-      const { data: chRow, error: chFetchErr } = await admin
+    if (data.publishAllChapters) {
+      const { data: allChs, error: allChErr } = await admin
         .from('chapters')
-        .select('id, status')
-        .eq('id', targetChId)
+        .select('id')
         .eq('work_id', workUuid)
-        .maybeSingle()
 
-      if (chFetchErr || !chRow?.id) {
-        throw new Error('Selected initial chapter could not be found for this manuscript.')
+      if (allChErr) {
+        throw new Error(`Failed to verify manuscript chapters: ${allChErr.message}`)
       }
 
-      const { error: chPubErr } = await admin
+      const totalChCount = Array.isArray(allChs) ? allChs.length : 0
+      if (totalChCount === 0) {
+        throw new Error('Cannot publish manuscript without at least 1 chapter. Please add Chapter 1 first.')
+      }
+
+      const { error: allPubErr } = await admin
         .from('chapters')
         .update({
           status: 'published',
@@ -1975,14 +2030,56 @@ export async function executeWriterWorkPublication(
           updated_at: nowIso,
           is_indexable: normalizedVisibility === 'public',
         })
-        .eq('id', targetChId)
         .eq('work_id', workUuid)
 
-      if (chPubErr) {
-        throw new Error(`Failed to publish initial chapter: ${chPubErr.message}`)
+      if (allPubErr) {
+        throw new Error(`Failed to publish chapters: ${allPubErr.message}`)
       }
-      pubCount = 1
-      updatePayload.chapter_count = 1
+
+      pubCount = totalChCount
+      updatePayload.chapter_count = totalChCount
+    } else {
+      const { data: pubChs, error: chErr } = await admin
+        .from('chapters')
+        .select('id')
+        .eq('work_id', workUuid)
+        .eq('status', 'published')
+
+      if (chErr) {
+        console.warn('[executeWriterWorkPublication] Error verifying published chapters:', chErr?.message)
+      }
+
+      pubCount = Array.isArray(pubChs) ? pubChs.length : 0
+      if (pubCount === 0 && data.publishChapterId?.trim()) {
+        const targetChId = data.publishChapterId.trim()
+        const { data: chRow, error: chFetchErr } = await admin
+          .from('chapters')
+          .select('id, status')
+          .eq('id', targetChId)
+          .eq('work_id', workUuid)
+          .maybeSingle()
+
+        if (chFetchErr || !chRow?.id) {
+          throw new Error('Selected initial chapter could not be found for this manuscript.')
+        }
+
+        const { error: chPubErr } = await admin
+          .from('chapters')
+          .update({
+            status: 'published',
+            published_at: nowIso,
+            updated_at: nowIso,
+            is_indexable: normalizedVisibility === 'public',
+          })
+          .eq('id', targetChId)
+          .eq('work_id', workUuid)
+
+        if (chPubErr) {
+          throw new Error(`Failed to publish initial chapter: ${chPubErr.message}`)
+        }
+        pubCount = 1
+        updatePayload.chapter_count = 1
+      }
     }
 
     if (pubCount === 0) {
@@ -1999,9 +2096,10 @@ export async function executeWriterWorkPublication(
       updatedAt: nowIso,
     }
   } else {
+    updatePayload.chapter_count = 0
     updatePayload.last_activity_type = 'work_metadata_updated'
     updatePayload.last_activity_detail = {
-      summaryText: `Manuscript updated (${normalizedPubStatus})`,
+      summaryText: `Manuscript updated (${normalizedPubStatus}) — chapters reverted to draft`,
       updatedAt: nowIso,
     }
   }
@@ -2018,7 +2116,10 @@ export async function executeWriterWorkPublication(
     throw new Error(`Failed to update manuscript publication settings: ${error?.message}`)
   }
 
-  // Synchronize indexability of child chapters with parent work's publication state
+  // Synchronize child chapters with parent work's publication & visibility state:
+  // - If published + public: published chapters become indexable
+  // - If published + unlisted: keep chapter status, set non-indexable
+  // - If unpublished (draft / archived): revert all chapters to draft and non-indexable
   const isWorkPublicAndPublished = normalizedPubStatus === 'published' && normalizedVisibility === 'public'
   const chapterSyncQuery = isWorkPublicAndPublished
     ? admin
@@ -2026,6 +2127,11 @@ export async function executeWriterWorkPublication(
         .update({ is_indexable: true })
         .eq('work_id', workUuid)
         .eq('status', 'published')
+    : normalizedPubStatus !== 'published'
+    ? admin
+        .from('chapters')
+        .update({ status: 'draft', is_indexable: false, updated_at: nowIso })
+        .eq('work_id', workUuid)
     : admin
         .from('chapters')
         .update({ is_indexable: false })
@@ -2216,59 +2322,83 @@ export async function executeSaveWriterWorkMetadata(
     throw new Error(`Manuscript not found: ${fetchErr?.message || 'Work does not exist'}`)
   }
 
-  // 2. Resolve Category if provided
+  // 2. Resolve Category if provided (empty string explicitly clears category to null)
   let categoryId: string | null = dbWork.category_id || null
-  const rawCategory = data.categoryName?.trim()
-  if (rawCategory) {
-    const { data: catData } = await admin
-      .from('categories')
-      .select('id, name')
-      .ilike('name', rawCategory)
-      .maybeSingle()
-    if (catData?.id) {
-      categoryId = catData.id
+  let resolvedCategoryName: string = data.categoryName?.trim() || ''
+  if (data.categoryName !== undefined) {
+    const rawCategory = data.categoryName.trim()
+    if (!rawCategory) {
+      categoryId = null
+      resolvedCategoryName = ''
     } else {
-      const slugCandidate = rawCategory.toLowerCase().replace(/[^a-z0-9]+/g, '-')
-      const { data: catBySlug } = await admin
+      const { data: catData } = await admin
         .from('categories')
-        .select('id')
-        .eq('slug', slugCandidate)
+        .select('id, name')
+        .ilike('name', rawCategory)
         .maybeSingle()
-      if (catBySlug?.id) categoryId = catBySlug.id
+      if (catData?.id) {
+        categoryId = catData.id
+        resolvedCategoryName = catData.name || rawCategory
+      } else {
+        const slugCandidate = rawCategory.toLowerCase().replace(/[^a-z0-9]+/g, '-')
+        const { data: catBySlug } = await admin
+          .from('categories')
+          .select('id, name')
+          .eq('slug', slugCandidate)
+          .maybeSingle()
+        if (catBySlug?.id) {
+          categoryId = catBySlug.id
+          resolvedCategoryName = catBySlug.name || rawCategory
+        }
+      }
     }
   }
 
-  // 3. Resolve & Update Genre in work_genres if provided
+  // 3. Resolve & Update Genre in work_genres if provided (empty string explicitly clears genre)
   let resolvedGenreId: string | null = null
-  const rawGenre = data.genreName?.trim()
-  if (rawGenre) {
-    const { data: genreByName } = await admin
-      .from('genres')
-      .select('id, name')
-      .ilike('name', rawGenre)
-      .maybeSingle()
-
-    if (genreByName?.id) {
-      resolvedGenreId = genreByName.id
-    } else {
-      const slugCandidate = rawGenre.toLowerCase().replace(/[^a-z0-9]+/g, '-')
-      const { data: genreBySlug } = await admin
-        .from('genres')
-        .select('id')
-        .eq('slug', slugCandidate)
-        .maybeSingle()
-      if (genreBySlug?.id) resolvedGenreId = genreBySlug.id
-    }
-
-    if (resolvedGenreId) {
+  let resolvedGenreName: string = data.genreName?.trim() || ''
+  if (data.genreName !== undefined) {
+    const rawGenre = data.genreName.trim()
+    if (!rawGenre) {
+      resolvedGenreName = ''
       try {
         await admin.from('work_genres').delete().eq('work_id', workUuid)
-        await admin.from('work_genres').insert({
-          work_id: workUuid,
-          genre_id: resolvedGenreId,
-        })
       } catch (gErr: any) {
-        console.warn('[executeSaveWriterWorkMetadata] Genre update warning:', gErr?.message)
+        console.warn('[executeSaveWriterWorkMetadata] Genre clear warning:', gErr?.message)
+      }
+    } else {
+      const { data: genreByName } = await admin
+        .from('genres')
+        .select('id, name')
+        .ilike('name', rawGenre)
+        .maybeSingle()
+
+      if (genreByName?.id) {
+        resolvedGenreId = genreByName.id
+        resolvedGenreName = genreByName.name || rawGenre
+      } else {
+        const slugCandidate = rawGenre.toLowerCase().replace(/[^a-z0-9]+/g, '-')
+        const { data: genreBySlug } = await admin
+          .from('genres')
+          .select('id, name')
+          .eq('slug', slugCandidate)
+          .maybeSingle()
+        if (genreBySlug?.id) {
+          resolvedGenreId = genreBySlug.id
+          resolvedGenreName = genreBySlug.name || rawGenre
+        }
+      }
+
+      if (resolvedGenreId) {
+        try {
+          await admin.from('work_genres').delete().eq('work_id', workUuid)
+          await admin.from('work_genres').insert({
+            work_id: workUuid,
+            genre_id: resolvedGenreId,
+          })
+        } catch (gErr: any) {
+          console.warn('[executeSaveWriterWorkMetadata] Genre update warning:', gErr?.message)
+        }
       }
     }
   }
@@ -2377,8 +2507,8 @@ export async function executeSaveWriterWorkMetadata(
     subtitle: data.subtitle?.trim() || '',
     description: updatedWork.description,
     cover: updatedWork.cover_image_path,
-    category: data.categoryName || 'Novels',
-    genre: data.genreName || 'Literary Fiction',
+    category: resolvedCategoryName,
+    genre: resolvedGenreName,
     tags: data.tags || [],
     language: updatedWork.language,
     status: updatedWork.status === 'completed' ? 'Completed' : 'Ongoing',
@@ -2395,6 +2525,8 @@ export const updateWriterWorkMetadataServerFn = createServerFn({ method: 'POST' 
   .validator((params: UpdateWriterWorkMetadataPayload) => {
     if (!params.workId?.trim()) throw new Error('Work ID is required')
     if (!params.title?.trim()) throw new Error('Manuscript title is required')
+    if (!params.categoryName?.trim()) throw new Error('Category is required')
+    if (!params.genreName?.trim()) throw new Error('Primary genre is required')
     return params
   })
   .handler(async ({ data }) => {

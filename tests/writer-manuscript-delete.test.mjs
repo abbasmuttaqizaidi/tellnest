@@ -197,10 +197,12 @@ test('Writer Manuscript Deletion UI Invariants: write.manage and write.index', a
     'write.manage.$workId must import and use deleteWriterWorkServerFn'
   )
 
-  // 2. write.manage must have Danger Zone & confirmation modal
+  // 2. write.manage must expose Delete Manuscript in 3-dots menu & confirmation modal (without bottom Danger Zone banner)
   assert.ok(
-    manageFile.includes('Danger Zone: Delete Manuscript'),
-    'write.manage.$workId must render a dedicated Danger Zone card'
+    manageFile.includes('Delete Manuscript') &&
+      manageFile.includes('setDeleteWorkModalOpen(true)') &&
+      !manageFile.includes('Danger Zone: Delete Manuscript'),
+    'write.manage.$workId must trigger Delete Manuscript from 3-dots menu without duplicate Danger Zone banner'
   )
   assert.ok(
     manageFile.includes('Delete Manuscript?'),

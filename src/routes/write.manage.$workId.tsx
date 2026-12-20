@@ -19,7 +19,6 @@ import {
   Plus,
   ChevronDown,
   Eye,
-  Settings,
   MoreVertical,
   CheckCircle2,
   Clock,
@@ -32,7 +31,6 @@ import {
   Info,
   Globe,
   Lock,
-  ShieldAlert,
   Archive,
   FileText,
   Camera,
@@ -70,6 +68,7 @@ import {
 } from '../server/writer'
 import { getPublicWorkServerFn } from '../server/works'
 import { formatViewCount, formatHeartCount } from '../lib/utils'
+import { evaluateStoryHealth } from '../lib/storyHealth'
 
 const LANGUAGE_OPTIONS: SelectOption[] = [
   { id: 'English', label: 'English' },
@@ -274,14 +273,24 @@ function WorkManagementPage() {
   const contestTitle = ((work as any)?.contestTitle as string) || 'Writing Contest'
 
   // Edit Story / Manuscript Metadata Modal State
+  type StoryHealthSectionKey = 'cover' | 'synopsis' | 'category' | 'genre' | 'tags'
   const [editStoryModalOpen, setEditStoryModalOpen] = useState(false)
+  const [pendingEditScrollSection, setPendingEditScrollSection] = useState<StoryHealthSectionKey | null>(null)
+  const [highlightedEditSection, setHighlightedEditSection] = useState<StoryHealthSectionKey | null>(null)
+  const editSectionRefs = useRef<Record<StoryHealthSectionKey, HTMLDivElement | null>>({
+    cover: null,
+    synopsis: null,
+    category: null,
+    genre: null,
+    tags: null,
+  })
   const [loreBibleModalOpen, setLoreBibleModalOpen] = useState(false)
   const [activeLoreChapter, setActiveLoreChapter] = useState<any | null>(null)
   const [editTitle, setEditTitle] = useState(work?.title || '')
   const [editSubtitle, setEditSubtitle] = useState(work?.subtitle || '')
   const [editDescription, setEditDescription] = useState(work?.synopsis || work?.description || '')
-  const [editCategory, setEditCategory] = useState(work?.category || 'Novels')
-  const [editGenre, setEditGenre] = useState(work?.genre || 'Literary Fiction')
+  const [editCategory, setEditCategory] = useState(work?.category || '')
+  const [editGenre, setEditGenre] = useState(work?.genre || '')
   const [editCover, setEditCover] = useState<string>(work?.cover || defaultBookCover)
   const [editTags, setEditTags] = useState<string[]>(Array.isArray(work?.tags) ? work.tags : [])
   const [editTagInput, setEditTagInput] = useState('')
@@ -294,8 +303,15 @@ function WorkManagementPage() {
   )
   const [editIsMature, setEditIsMature] = useState<boolean>(!!work?.isMature)
   const [isSavingMetadata, setIsSavingMetadata] = useState(false)
+  const [liveMeta, setLiveMeta] = useState(() => ({
+    synopsis: work?.synopsis || work?.description || '',
+    category: work?.category || '',
+    genre: work?.genre || '',
+    tags: Array.isArray(work?.tags) ? work.tags : [],
+    hasCustomCover: (work as any)?.hasCustomCover as boolean | undefined,
+  }))
 
-  const openEditStoryModal = () => {
+  const openEditStoryModal = (scrollToSection?: StoryHealthSectionKey) => {
     if (isContestLocked) {
       showToast(
         `Cannot modify details: "${work?.title}" is entered into ${contestTitle}. Contest manuscripts are permanently locked from modifications.`,
@@ -305,18 +321,45 @@ function WorkManagementPage() {
     }
     setEditTitle(work?.title || '')
     setEditSubtitle(work?.subtitle || '')
-    setEditDescription(work?.synopsis || work?.description || '')
-    setEditCategory(work?.category || 'Novels')
-    setEditGenre(work?.genre || 'Literary Fiction')
+    setEditDescription(liveMeta.synopsis || work?.synopsis || work?.description || '')
+    setEditCategory(liveMeta.category || '')
+    setEditGenre(liveMeta.genre || '')
     setEditCover(coverUrl || work?.cover || defaultBookCover)
-    setEditTags(Array.isArray(work?.tags) ? [...work.tags] : [])
+    setEditTags(Array.isArray(liveMeta.tags) ? [...liveMeta.tags] : [])
     setEditTagInput('')
     setEditLanguage(work?.language || 'English')
     setEditStatus(work?.status === 'Completed' ? 'Completed' : 'Ongoing')
     setEditVisibility(work?.visibility || 'Draft')
     setEditIsMature(!!work?.isMature)
+    setPendingEditScrollSection(typeof scrollToSection === 'string' ? scrollToSection : null)
     setEditStoryModalOpen(true)
   }
+
+  useEffect(() => {
+    if (!editStoryModalOpen || !pendingEditScrollSection) return
+    const sectionKey = pendingEditScrollSection
+    let highlightTimer: number | undefined
+    const scrollTimer = window.setTimeout(() => {
+      const target = editSectionRefs.current[sectionKey]
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        setHighlightedEditSection(sectionKey)
+        const focusable = target.querySelector<HTMLElement>('textarea, input')
+        if (focusable) {
+          focusable.focus({ preventScroll: true })
+        }
+        highlightTimer = window.setTimeout(() => {
+          setHighlightedEditSection((prev) => (prev === sectionKey ? null : prev))
+        }, 1600)
+      }
+      setPendingEditScrollSection(null)
+    }, 60)
+
+    return () => {
+      window.clearTimeout(scrollTimer)
+      if (highlightTimer) window.clearTimeout(highlightTimer)
+    }
+  }, [editStoryModalOpen, pendingEditScrollSection])
 
   const categoryOptions: ComboboxOption[] = useMemo(() => {
     return [...categories]
@@ -399,6 +442,14 @@ function WorkManagementPage() {
       showToast('Manuscript title cannot be empty')
       return
     }
+    if (!editCategory.trim()) {
+      showToast('Please select a category')
+      return
+    }
+    if (!editGenre.trim()) {
+      showToast('Please select a primary genre')
+      return
+    }
     if (!work?.id) return
 
     try {
@@ -428,6 +479,7 @@ function WorkManagementPage() {
       work.title = editTitle.trim()
       work.subtitle = editSubtitle.trim()
       work.synopsis = editDescription.trim()
+      work.description = editDescription.trim()
       work.fullDescription = editDescription.trim()
       work.category = editCategory
       work.genre = editGenre
@@ -440,6 +492,13 @@ function WorkManagementPage() {
       setCoverUrl(targetCover || defaultBookCover)
       setWorkStatus(editStatus)
       setVisibility(editVisibility)
+      setLiveMeta({
+        synopsis: editDescription.trim(),
+        category: editCategory.trim(),
+        genre: editGenre.trim(),
+        tags: [...editTags],
+        hasCustomCover: !isDefaultCover,
+      })
 
       // Sync AppContext state
       updateWork(work.id, {
@@ -554,20 +613,25 @@ function WorkManagementPage() {
   // Manuscript More Options Dropdown State (3-dots: Edit Details, Visibility, Lore Bible, Delete)
   const [moreMenuOpen, setMoreMenuOpen] = useState(false)
   const moreMenuRef = useRef<HTMLDivElement | null>(null)
+  const [healthPopoverOpen, setHealthPopoverOpen] = useState(false)
+  const healthPopoverRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
         setMoreMenuOpen(false)
       }
+      if (healthPopoverRef.current && !healthPopoverRef.current.contains(e.target as Node)) {
+        setHealthPopoverOpen(false)
+      }
     }
-    if (moreMenuOpen) {
+    if (moreMenuOpen || healthPopoverOpen) {
       document.addEventListener('mousedown', handleClickOutside)
     }
     return () => {
       document.removeEventListener('mousedown', handleClickOutside)
     }
-  }, [moreMenuOpen])
+  }, [moreMenuOpen, healthPopoverOpen])
 
   // Act 3-dots Menu & Delete Confirmation State
   const [openActMenuId, setOpenActMenuId] = useState<string | null>(null)
@@ -608,13 +672,23 @@ function WorkManagementPage() {
             totalReads: freshWork.totalReads ?? 0,
             totalSaves: Number(freshWork.totalSaves ?? 0),
           })
+          setLiveMeta({
+            synopsis: freshWork.synopsis || '',
+            category: freshWork.category || '',
+            genre: freshWork.genre || '',
+            tags: Array.isArray(freshWork.tags) ? freshWork.tags : [],
+            hasCustomCover: (freshWork as any).hasCustomCover,
+          })
           if (work) {
             if (freshWork.title) work.title = freshWork.title
             if (freshWork.subtitle !== undefined) work.subtitle = freshWork.subtitle
-            if (freshWork.synopsis !== undefined) work.synopsis = freshWork.synopsis
-            if (freshWork.category) work.category = freshWork.category
-            if (freshWork.genre) work.genre = freshWork.genre
-            if (freshWork.tags) work.tags = freshWork.tags
+            if (freshWork.synopsis !== undefined) {
+              work.synopsis = freshWork.synopsis
+              work.description = freshWork.synopsis
+            }
+            work.category = freshWork.category || ''
+            work.genre = freshWork.genre || ''
+            work.tags = Array.isArray(freshWork.tags) ? freshWork.tags : []
             if (freshWork.language) work.language = freshWork.language
             if (freshWork.isMature !== undefined) work.isMature = freshWork.isMature
             ;(work as any).impressionCount = Number((freshWork as any).impressionCount ?? 0)
@@ -637,6 +711,10 @@ function WorkManagementPage() {
       setIsSavingCover(true)
       setCoverUrl(newUrl)
       if (work) work.cover = newUrl
+      setLiveMeta((prev) => ({
+        ...prev,
+        hasCustomCover: Boolean(newUrl?.trim()) && !newUrl.includes('default-book-cover'),
+      }))
       await updateWriterWorkCoverServerFn({
         data: {
           workId: work.id,
@@ -664,9 +742,20 @@ function WorkManagementPage() {
     }
   }, [loaderData?.work])
 
-  const openPubModal = () => {
-    setModalPubStatus(publicationStatus)
-    setModalVisibility(visibility)
+  const openPubModal = (presetPubStatus?: 'Published' | 'Draft' | 'Archived') => {
+    if (isContestLocked) {
+      showToast(`Visibility is locked for contest participants: "${work.title}" must remain published.`, 'info')
+      return
+    }
+    const nextPub = presetPubStatus ?? publicationStatus
+    setModalPubStatus(nextPub)
+    setModalVisibility(
+      nextPub === 'Published' && visibility === 'Draft'
+        ? 'Public'
+        : nextPub !== 'Published'
+          ? 'Draft'
+          : visibility
+    )
     setModalStatus(workStatus)
     setPubModalOpen(true)
   }
@@ -723,7 +812,21 @@ function WorkManagementPage() {
         setVisibility(newVis)
         setWorkStatus(newStat)
 
-        if (publishChapterId) {
+        if (newPubStatus !== 'Published') {
+          setChapters((prev) => prev.map((c) => ({ ...c, status: 'draft' })))
+          chapters.forEach((c) => {
+            if (c.status === 'published') {
+              updateChapterContent(
+                work.id,
+                c.id,
+                c.title || 'Chapter',
+                c.content || '',
+                'draft',
+                c.bannerImage
+              )
+            }
+          })
+        } else if (publishChapterId) {
           const targetCh = chapters.find((c) => c.id === publishChapterId)
           setChapters((prev) =>
             prev.map((c) => (c.id === publishChapterId ? { ...c, status: 'published' } : c))
@@ -757,6 +860,8 @@ function WorkManagementPage() {
         showToast(
           didAutoPublishChapter
             ? `Published Chapter 1 and your story (${newVis})! Readers can now discover it.`
+            : newPubStatus !== 'Published'
+            ? `Story unpublished (${newPubStatus}) — all chapters reverted to Draft.`
             : `Manuscript is now ${newPubStatus} (${newVis})!`
         )
         setPubModalOpen(false)
@@ -764,68 +869,6 @@ function WorkManagementPage() {
     } catch (err: any) {
       console.error('[handleSavePublication] Error:', err)
       showToast(err?.message || 'Failed to update publication settings')
-    } finally {
-      setIsUpdatingPub(false)
-    }
-  }
-
-  const handleQuickPublish = async () => {
-    if (chapters.length === 0) {
-      showToast('Please add at least 1 chapter before publishing your story.')
-      return
-    }
-    try {
-      setIsUpdatingPub(true)
-      const didAutoPublishChapter = publishedChaptersCount === 0
-      const prep = await ensureFirstChapterPublishedIfNeeded()
-      if (!prep.ready) return
-      const res = await updateWriterWorkPublicationServerFn({
-        data: {
-          workId: work.id,
-          publicationStatus: 'published',
-          visibility: 'public',
-          status: workStatus.toLowerCase() as any,
-          ...(prep.publishChapterId ? { publishChapterId: prep.publishChapterId } : {}),
-        },
-      })
-      if (res.success) {
-        setPublicationStatus('Published')
-        setVisibility('Public')
-        if (prep.publishChapterId) {
-          const targetCh = chapters.find((c) => c.id === prep.publishChapterId)
-          setChapters((prev) =>
-            prev.map((c) => (c.id === prep.publishChapterId ? { ...c, status: 'published' } : c))
-          )
-          if (targetCh) {
-            updateChapterContent(
-              work.id,
-              targetCh.id,
-              targetCh.title || 'Chapter 1',
-              targetCh.content || '',
-              'published',
-              targetCh.bannerImage
-            )
-          }
-        }
-        if (work) {
-          work.publicationStatus = 'Published'
-          work.visibility = 'Public'
-        }
-        clearClientStoryCache(work.id)
-        if (work.slug) clearClientStoryCache(work.slug)
-        await Promise.all([
-          reloadWriterWorksFromDb?.(),
-          reloadWorksFromDb?.({ force: true }),
-        ])
-        await router.invalidate()
-        showToast(
-          didAutoPublishChapter
-            ? 'Chapter 1 and your story are now published! Readers can view your book.'
-            : 'Story published! It is now live to readers.'
-        )
-      }
-    } catch (err: any) {
-      showToast(err?.message || 'Failed to publish manuscript')
     } finally {
       setIsUpdatingPub(false)
     }
@@ -1367,7 +1410,7 @@ function WorkManagementPage() {
                 {/* Clickable Publication Status Pill */}
                 <button
                   type="button"
-                  onClick={openPubModal}
+                  onClick={() => openPubModal()}
                   className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider uppercase transition-all cursor-pointer ${
                     publicationStatus === 'Published'
                       ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25'
@@ -1389,15 +1432,15 @@ function WorkManagementPage() {
                   {workStatus}
                 </span>
 
-                {work.category && (
+                {liveMeta.category && (
                   <span className="rounded-full bg-[var(--bg-subtle)] border border-[var(--border-subtle)] px-2.5 py-0.5 font-mono text-[10px] text-[var(--ink-primary)] font-medium">
-                    {work.category}
+                    {liveMeta.category}
                   </span>
                 )}
 
-                {work.genre && (
+                {liveMeta.genre && (
                   <span className="rounded-full bg-[var(--bg-subtle)] border border-[var(--border-subtle)] px-2.5 py-0.5 font-mono text-[10px] text-[var(--ink-secondary)]">
-                    {work.genre}
+                    {liveMeta.genre}
                   </span>
                 )}
 
@@ -1422,7 +1465,7 @@ function WorkManagementPage() {
                 </h1>
                 <button
                   type="button"
-                  onClick={openEditStoryModal}
+                  onClick={() => openEditStoryModal()}
                   className="p-1 rounded-md text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer shrink-0"
                   title={isContestLocked ? 'Story details locked (Contest Participant)' : 'Edit Manuscript Details'}
                 >
@@ -1438,10 +1481,10 @@ function WorkManagementPage() {
               )}
 
               {/* Synopsis / Description Preview */}
-              {(work.synopsis || work.description) && (
+              {(liveMeta.synopsis || work.synopsis || work.description) && (
                 <div className="line-clamp-2 max-w-2xl pt-0.5">
                   <FormattedSynopsis
-                    text={work.synopsis || work.description}
+                    text={liveMeta.synopsis || work.synopsis || work.description}
                     className="space-y-1"
                     paragraphClassName="font-sans text-xs text-[var(--ink-secondary)] leading-relaxed"
                   />
@@ -1449,9 +1492,9 @@ function WorkManagementPage() {
               )}
 
               {/* Thematic Tags Strip */}
-              {Array.isArray(work.tags) && work.tags.length > 0 && (
+              {Array.isArray(liveMeta.tags) && liveMeta.tags.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                  {work.tags.slice(0, 6).map((tag: string) => (
+                  {liveMeta.tags.slice(0, 6).map((tag: string) => (
                     <span
                       key={tag}
                       className="inline-flex items-center rounded-sm bg-[var(--bg-canvas)] border border-[var(--border-subtle)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--ink-muted)]"
@@ -1459,9 +1502,9 @@ function WorkManagementPage() {
                       #{tag}
                     </span>
                   ))}
-                  {work.tags.length > 6 && (
+                  {liveMeta.tags.length > 6 && (
                     <span className="font-mono text-[10px] text-[var(--ink-faint)]">
-                      +{work.tags.length - 6} more
+                      +{liveMeta.tags.length - 6} more
                     </span>
                   )}
                 </div>
@@ -1504,64 +1547,51 @@ function WorkManagementPage() {
             </div>
           </div>
 
-          {/* Right: Streamlined Action Cluster (Publish, Promote, Lores, Add + 3-dots Menu) */}
-          <div className="flex flex-wrap items-center gap-2 w-full md:w-auto shrink-0 pt-2 md:pt-0 border-t md:border-t-0 border-[var(--border-subtle)]">
-            {/* 1. Publish Story Button */}
-            {publicationStatus === 'Draft' ? (
+          {/* Right: Streamlined Action Cluster (Publish, Lores, Add + 3-dots Row, Full-Width Promote Below) */}
+          <div className="flex flex-col gap-2 w-full md:w-auto shrink-0 pt-2 md:pt-0 border-t md:border-t-0 border-[var(--border-subtle)]">
+            <div className="flex flex-wrap items-center gap-2">
+              {/* 1. Publish Story Button */}
+              {publicationStatus === 'Draft' ? (
+                <button
+                  type="button"
+                  onClick={() => openPubModal('Published')}
+                  disabled={isUpdatingPub || chapters.length === 0}
+                  className="inline-flex items-center justify-center rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 text-xs font-semibold shadow-xs transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  title={
+                    chapters.length === 0
+                      ? 'Add at least 1 chapter before publishing your story'
+                      : 'Choose Publication & Visibility settings to publish your story'
+                  }
+                >
+                  <span>{isUpdatingPub ? 'Publishing...' : 'Publish Story'}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => openPubModal()}
+                  className={`inline-flex items-center justify-center rounded-lg px-3.5 py-2 text-xs font-semibold shadow-xs transition-colors cursor-pointer ${
+                    publicationStatus === 'Published'
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25'
+                      : 'bg-stone-500/15 text-stone-700 dark:text-stone-300 border border-stone-500/30 hover:bg-stone-500/25'
+                  }`}
+                  title="Manage Publication & Visibility settings"
+                >
+                  <span>{publicationStatus}</span>
+                </button>
+              )}
+
+              {/* 2. Lores Button */}
               <button
                 type="button"
-                onClick={handleQuickPublish}
-                disabled={isUpdatingPub || chapters.length === 0}
-                className="inline-flex items-center justify-center rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 text-xs font-semibold shadow-xs transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                title={
-                  chapters.length === 0
-                    ? 'Add at least 1 chapter before publishing your story'
-                    : publishedChaptersCount === 0
-                      ? 'Publish Chapter 1 and make your whole story live to readers'
-                      : 'Publish your whole story so readers can view it'
-                }
+                onClick={() => setLoreBibleModalOpen(true)}
+                className="inline-flex items-center justify-center rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-semibold text-[var(--ink-primary)] shadow-2xs transition-colors cursor-pointer"
+                title="Manage manuscript characters, world lore, and interactive footnotes"
               >
-                <span>{isUpdatingPub ? 'Publishing...' : 'Publish Story'}</span>
+                <span>Lores</span>
               </button>
-            ) : (
-              <button
-                type="button"
-                onClick={openPubModal}
-                className={`inline-flex items-center justify-center rounded-lg px-3.5 py-2 text-xs font-semibold shadow-xs transition-colors cursor-pointer ${
-                  publicationStatus === 'Published'
-                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25'
-                    : 'bg-stone-500/15 text-stone-700 dark:text-stone-300 border border-stone-500/30 hover:bg-stone-500/25'
-                }`}
-                title="Manage Publication & Visibility settings"
-              >
-                <span>{publicationStatus}</span>
-              </button>
-            )}
 
-            {/* 2. Promote Button (right of Publish button for published stories) */}
-            {publicationStatus === 'Published' && (
-              <button
-                type="button"
-                onClick={() => setIsPromoteModalOpen(true)}
-                className="inline-flex items-center justify-center rounded-lg border border-black bg-black hover:bg-stone-800 text-white dark:border-stone-700 dark:bg-stone-900 dark:hover:bg-stone-800 px-3.5 py-2 text-xs font-semibold shadow-xs transition-colors cursor-pointer"
-                title="Promote this story on Home"
-              >
-                <span>Promote</span>
-              </button>
-            )}
-
-            {/* 3. Lores Button */}
-            <button
-              type="button"
-              onClick={() => setLoreBibleModalOpen(true)}
-              className="inline-flex items-center justify-center rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-semibold text-[var(--ink-primary)] shadow-2xs transition-colors cursor-pointer"
-              title="Manage manuscript characters, world lore, and interactive footnotes"
-            >
-              <span>Lores</span>
-            </button>
-
-            {/* 4. Add Button with Popup Dropdown (+ Chapter / + Act) */}
-            <div className="relative" ref={addDropdownRef}>
+              {/* 3. Add Button with Popup Dropdown (+ Chapter / + Act) */}
+              <div className="relative" ref={addDropdownRef}>
               <button
                 type="button"
                 onMouseEnter={preloadEditor}
@@ -1642,23 +1672,6 @@ function WorkManagementPage() {
                     <span>{isContestLocked ? 'Details (Locked)' : 'Edit Details'}</span>
                   </button>
 
-                  {/* Visibility Settings */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMoreMenuOpen(false)
-                      if (isContestLocked) {
-                        showToast(`Visibility is locked for contest participants: "${work.title}" must remain published.`, 'info')
-                        return
-                      }
-                      openPubModal()
-                    }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] transition-colors text-left cursor-pointer"
-                  >
-                    <Settings className="h-4 w-4 text-black dark:text-white shrink-0" />
-                    <span>Visibility Settings</span>
-                  </button>
-
                   <div className="my-1 border-t border-[var(--border-subtle)]" />
 
                   {/* Delete Manuscript */}
@@ -1686,6 +1699,130 @@ function WorkManagementPage() {
                   </button>
                 </div>
               )}
+              </div>
+            </div>
+
+            {/* 4. Bottom Row: Promote Button + Compact Circular Story Health Pill */}
+            <div className="flex items-center gap-2 w-full">
+              <button
+                type="button"
+                onClick={() => setIsPromoteModalOpen(true)}
+                className="flex-1 inline-flex items-center justify-center rounded-lg border border-black bg-black hover:bg-stone-800 text-white dark:border-stone-700 dark:bg-stone-900 dark:hover:bg-stone-800 px-3.5 py-2 text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+                title="Promote this story on Home"
+              >
+                <span>Promote</span>
+              </button>
+
+              {(() => {
+                const storyHealth = evaluateStoryHealth(
+                  {
+                    cover: coverUrl || work.cover,
+                    hasCustomCover: liveMeta.hasCustomCover,
+                    synopsis: liveMeta.synopsis,
+                    category: liveMeta.category,
+                    genre: liveMeta.genre,
+                    tags: liveMeta.tags,
+                  },
+                  { defaultCoverAsset: defaultBookCover }
+                )
+                const radius = 9
+                const circumference = 2 * Math.PI * radius
+                const strokeDashoffset = circumference * (1 - storyHealth.percentage / 100)
+                const toneClasses = storyHealth.isComplete
+                  ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15'
+                  : storyHealth.completedCount >= 3
+                    ? 'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/15'
+                    : 'border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300 hover:bg-rose-500/15'
+
+                return (
+                  <div className="relative shrink-0" ref={healthPopoverRef}>
+                    <button
+                      type="button"
+                      onClick={() => setHealthPopoverOpen((prev) => !prev)}
+                      aria-expanded={healthPopoverOpen}
+                      aria-label={`Story Health ${storyHealth.completedCount} of ${storyHealth.totalCount}`}
+                      title={
+                        storyHealth.isComplete
+                          ? 'Story Health: 100% Complete'
+                          : `Story Health: ${storyHealth.completedCount}/${storyHealth.totalCount} • Missing: ${storyHealth.missingLabels.join(', ')}`
+                      }
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[11px] font-mono font-semibold transition-colors cursor-pointer shadow-2xs ${toneClasses}`}
+                    >
+                      <svg
+                        viewBox="0 0 24 24"
+                        className="h-4 w-4 shrink-0"
+                        aria-hidden="true"
+                      >
+                        <circle
+                          cx="12"
+                          cy="12"
+                          r={radius}
+                          fill="none"
+                          stroke="currentColor"
+                          strokeOpacity="0.2"
+                          strokeWidth="3"
+                        />
+                        <circle
+                          cx="12"
+                          cy="12"
+                          r={radius}
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="3"
+                          strokeLinecap="round"
+                          strokeDasharray={circumference}
+                          strokeDashoffset={strokeDashoffset}
+                          transform="rotate(-90 12 12)"
+                        />
+                      </svg>
+                      <span>{storyHealth.percentage}%</span>
+                    </button>
+
+                    {healthPopoverOpen && (
+                      <div className="absolute right-0 top-full mt-1.5 w-64 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3 shadow-xl z-30 space-y-2.5">
+                        <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2">
+                          <span className="font-mono text-[10px] uppercase tracking-wider font-bold text-[var(--ink-primary)]">
+                            Story Health
+                          </span>
+                          <span className="font-mono text-[10px] font-semibold text-[var(--ink-muted)]">
+                            {storyHealth.completedCount}/{storyHealth.totalCount} ({storyHealth.percentage}%)
+                          </span>
+                        </div>
+
+                        <div className="space-y-1">
+                          {storyHealth.checks.map((check) => {
+                            const handleSectionClick = () => {
+                              setHealthPopoverOpen(false)
+                              openEditStoryModal(check.key)
+                            }
+
+                            return (
+                              <button
+                                key={check.key}
+                                type="button"
+                                onClick={handleSectionClick}
+                                className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg hover:bg-[var(--bg-subtle)] text-[var(--ink-primary)] font-mono text-[11px] font-medium transition-colors cursor-pointer text-left"
+                              >
+                                <span className="inline-flex items-center gap-1.5">
+                                  {check.completed ? (
+                                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                                  ) : (
+                                    <Plus className="h-3.5 w-3.5 shrink-0 text-amber-500 dark:text-amber-400" />
+                                  )}
+                                  <span>{check.completed ? check.label : check.missingLabel}</span>
+                                </span>
+                                <span className="text-[9px] uppercase text-[var(--ink-muted)]">
+                                  {check.completed ? 'Added' : 'Missing'}
+                                </span>
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )
+              })()}
             </div>
           </div>
 
@@ -1705,7 +1842,7 @@ function WorkManagementPage() {
           </div>
           <button
             type="button"
-            onClick={handleQuickPublish}
+            onClick={() => openPubModal('Published')}
             disabled={isUpdatingPub}
             className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 text-xs font-semibold shadow-xs transition-colors cursor-pointer shrink-0 disabled:opacity-50"
           >
@@ -2365,45 +2502,6 @@ function WorkManagementPage() {
           </div>
         )}
 
-        {/* Danger Zone: Delete Manuscript / Contest Locked */}
-        {isContestLocked ? (
-          <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 mt-8">
-            <div className="space-y-1">
-              <h3 className="font-serif text-sm font-semibold text-amber-800 dark:text-amber-300 flex items-center gap-2">
-                <Lock className="h-4 w-4" />
-                <span>Deletion Locked: Contest Participant</span>
-              </h3>
-              <p className="text-xs text-[var(--ink-secondary)] leading-relaxed">
-                "{work.title}" has been entered into the {contestTitle}. Contest rules forbid deleting or modifying active submissions to preserve fair reader voting and leaderboard rankings.
-              </p>
-            </div>
-            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-900 dark:text-amber-100 text-xs font-mono font-bold shrink-0">
-              <Lock className="h-3.5 w-3.5" />
-              <span>Locked from Deletion</span>
-            </div>
-          </div>
-        ) : (
-          <div className="rounded-2xl border border-red-500/20 bg-red-500/5 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 mt-8">
-            <div className="space-y-1">
-              <h3 className="font-serif text-sm font-semibold text-red-600 dark:text-red-400 flex items-center gap-2">
-                <Trash2 className="h-4 w-4" />
-                <span>Danger Zone: Delete Manuscript</span>
-              </h3>
-              <p className="text-xs text-[var(--ink-secondary)]">
-                Permanently delete this manuscript, including all acts, chapters, reader progress, and statistics. This action is irreversible.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setDeleteWorkModalOpen(true)}
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer shrink-0"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              <span>Delete Manuscript</span>
-            </button>
-          </div>
-        )}
-
       </div>
 
 
@@ -2637,7 +2735,10 @@ function WorkManagementPage() {
 
                     <button
                       type="button"
-                      onClick={() => setModalPubStatus('Archived')}
+                      onClick={() => {
+                        setModalPubStatus('Archived')
+                        setModalVisibility('Draft')
+                      }}
                       className={`p-2.5 rounded-xl border text-left transition-all ${
                         modalPubStatus === 'Archived'
                           ? 'border-stone-600 bg-stone-500/10 text-[var(--ink-primary)] shadow-2xs'
@@ -2651,99 +2752,81 @@ function WorkManagementPage() {
                       <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">Retired catalog</p>
                     </button>
                   </div>
+                  {isStoryPublished && modalPubStatus !== 'Published' && (
+                    <div className="mt-2.5 p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-800 dark:text-amber-300">
+                      Unpublishing this story ({modalPubStatus}) will also revert all of its chapters back to Draft and hide them from readers.
+                    </div>
+                  )}
                 </div>
 
-                {/* Visibility Selector */}
-                <div>
-                  <label className="block text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)] mb-1.5">
-                    Audience Visibility
-                  </label>
-                  <div className="space-y-2">
-                    <label
-                      className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition-all ${
-                        modalVisibility === 'Public'
-                          ? 'border-[var(--ink-primary)] bg-[var(--bg-subtle)]'
-                          : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)]'
-                      }`}
-                    >
-                      <input
-                        type="radio"
-                        name="visibility"
-                        value="Public"
-                        checked={modalVisibility === 'Public'}
-                        onChange={() => {
-                          setModalVisibility('Public')
-                          if (modalPubStatus === 'Draft') setModalPubStatus('Published')
-                        }}
-                        className="mt-0.5 accent-[var(--ink-primary)]"
-                      />
-                      <div>
-                        <div className="font-semibold text-xs text-[var(--ink-primary)] flex items-center gap-1.5">
-                          <Eye className="h-3.5 w-3.5" />
-                          <span>Public Discovery</span>
-                        </div>
-                        <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">
-                          Discoverable across Hatchpen search, browse categories, genre shelves, and your author profile.
-                        </p>
-                      </div>
+                {/* Audience Visibility Selector (only relevant when story is Published) */}
+                {modalPubStatus === 'Published' ? (
+                  <div>
+                    <label className="block text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)] mb-1.5">
+                      Audience Visibility
                     </label>
+                    <div className="space-y-2">
+                      <label
+                        className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition-all ${
+                          modalVisibility === 'Public' || modalVisibility === 'Draft'
+                            ? 'border-[var(--ink-primary)] bg-[var(--bg-subtle)]'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)]'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="visibility"
+                          value="Public"
+                          checked={modalVisibility === 'Public' || modalVisibility === 'Draft'}
+                          onChange={() => setModalVisibility('Public')}
+                          className="mt-0.5 accent-[var(--ink-primary)]"
+                        />
+                        <div>
+                          <div className="font-semibold text-xs text-[var(--ink-primary)] flex items-center gap-1.5">
+                            <Eye className="h-3.5 w-3.5" />
+                            <span>Public Discovery</span>
+                          </div>
+                          <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">
+                            Discoverable across Hatchpen search, browse categories, genre shelves, and your author profile.
+                          </p>
+                        </div>
+                      </label>
 
-                    <label
-                      className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition-all ${
-                        modalVisibility === 'Unlisted'
-                          ? 'border-[var(--ink-primary)] bg-[var(--bg-subtle)]'
-                          : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)]'
-                      }`}
-                    >
-                      <input
-                        type="radio"
-                        name="visibility"
-                        value="Unlisted"
-                        checked={modalVisibility === 'Unlisted'}
-                        onChange={() => setModalVisibility('Unlisted')}
-                        className="mt-0.5 accent-[var(--ink-primary)]"
-                      />
-                      <div>
-                        <div className="font-semibold text-xs text-[var(--ink-primary)] flex items-center gap-1.5">
-                          <Lock className="h-3.5 w-3.5" />
-                          <span>Unlisted (Direct Link Only)</span>
+                      <label
+                        className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition-all ${
+                          modalVisibility === 'Unlisted'
+                            ? 'border-[var(--ink-primary)] bg-[var(--bg-subtle)]'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)]'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="visibility"
+                          value="Unlisted"
+                          checked={modalVisibility === 'Unlisted'}
+                          onChange={() => setModalVisibility('Unlisted')}
+                          className="mt-0.5 accent-[var(--ink-primary)]"
+                        />
+                        <div>
+                          <div className="font-semibold text-xs text-[var(--ink-primary)] flex items-center gap-1.5">
+                            <Lock className="h-3.5 w-3.5" />
+                            <span>Unlisted (Direct Link Only)</span>
+                          </div>
+                          <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">
+                            Hidden from search and catalog. Accessible only by readers with the direct link.
+                          </p>
                         </div>
-                        <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">
-                          Hidden from search and catalog. Accessible only by readers with the direct link.
-                        </p>
-                      </div>
-                    </label>
-
-                    <label
-                      className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition-all ${
-                        modalVisibility === 'Draft'
-                          ? 'border-[var(--ink-primary)] bg-[var(--bg-subtle)]'
-                          : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)]'
-                      }`}
-                    >
-                      <input
-                        type="radio"
-                        name="visibility"
-                        value="Draft"
-                        checked={modalVisibility === 'Draft'}
-                        onChange={() => {
-                          setModalVisibility('Draft')
-                          setModalPubStatus('Draft')
-                        }}
-                        className="mt-0.5 accent-[var(--ink-primary)]"
-                      />
-                      <div>
-                        <div className="font-semibold text-xs text-[var(--ink-primary)] flex items-center gap-1.5">
-                          <ShieldAlert className="h-3.5 w-3.5 text-amber-500" />
-                          <span>Private Draft</span>
-                        </div>
-                        <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">
-                          Completely private. Visible only to you in your Writer Studio.
-                        </p>
-                      </div>
-                    </label>
+                      </label>
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2.5 flex items-center gap-2 text-xs text-[var(--ink-muted)]">
+                    <Lock className="h-3.5 w-3.5 shrink-0 text-[var(--ink-faint)]" />
+                    <span>
+                      <strong className="text-[var(--ink-primary)]">{modalPubStatus}</strong> stories are private to you in Writer Studio and hidden from readers and search.
+                    </span>
+                  </div>
+                )}
 
                 {/* Story Lifecycle (Ongoing / Completed) */}
                 <div>
@@ -2800,10 +2883,16 @@ function WorkManagementPage() {
                 </button>
                 <button
                   type="submit"
-                  disabled={isUpdatingPub}
-                  className="rounded bg-[var(--ink-primary)] px-4 py-1.5 text-xs font-semibold text-[var(--accent-contrast)] hover:opacity-90 shadow-xs disabled:opacity-50"
+                  disabled={isUpdatingPub || (modalPubStatus === 'Published' && chapters.length === 0)}
+                  className="rounded bg-[var(--ink-primary)] px-4 py-1.5 text-xs font-semibold text-[var(--accent-contrast)] hover:opacity-90 shadow-xs disabled:opacity-50 cursor-pointer"
                 >
-                  {isUpdatingPub ? 'Saving...' : 'Save Settings'}
+                  {isUpdatingPub
+                    ? modalPubStatus === 'Published' && publicationStatus !== 'Published'
+                      ? 'Publishing...'
+                      : 'Saving...'
+                    : modalPubStatus === 'Published' && publicationStatus !== 'Published'
+                      ? 'Publish Story'
+                      : 'Save Settings'}
                 </button>
               </div>
             </form>
@@ -3020,7 +3109,14 @@ function WorkManagementPage() {
                     />
                   </div>
 
-                  <div>
+                  <div
+                    ref={(el) => {
+                      editSectionRefs.current.synopsis = el
+                    }}
+                    className={`rounded-lg transition-all ${
+                      highlightedEditSection === 'synopsis' ? 'ring-2 ring-amber-500/50 bg-amber-500/5 p-2 -m-2' : ''
+                    }`}
+                  >
                     <label className="block text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)] mb-1.5">
                       Synopsis / Overview
                     </label>
@@ -3043,28 +3139,42 @@ function WorkManagementPage() {
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
+                    <div
+                      ref={(el) => {
+                        editSectionRefs.current.category = el
+                      }}
+                      className={`rounded-lg transition-all ${
+                        highlightedEditSection === 'category' ? 'ring-2 ring-amber-500/50 bg-amber-500/5 p-2 -m-2' : ''
+                      }`}
+                    >
                       <label className="block text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)] mb-1.5">
-                        Category
+                        Category <span className="text-red-500">*</span>
                       </label>
                       <Combobox
                         options={categoryOptions}
                         value={editCategory}
                         onChange={handleEditCategoryChange}
-                        placeholder="Search or select category..."
+                        placeholder="Select category (required)..."
                         size="md"
                       />
                     </div>
 
-                    <div>
+                    <div
+                      ref={(el) => {
+                        editSectionRefs.current.genre = el
+                      }}
+                      className={`rounded-lg transition-all ${
+                        highlightedEditSection === 'genre' ? 'ring-2 ring-amber-500/50 bg-amber-500/5 p-2 -m-2' : ''
+                      }`}
+                    >
                       <label className="block text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)] mb-1.5">
-                        Primary Genre
+                        Primary Genre <span className="text-red-500">*</span>
                       </label>
                       <Combobox
                         options={genreOptions}
                         value={editGenre}
                         onChange={handleEditGenreChange}
-                        placeholder="Search or select genre..."
+                        placeholder="Select genre (required)..."
                         size="md"
                       />
                     </div>
@@ -3085,7 +3195,14 @@ function WorkManagementPage() {
                   </div>
 
                   {/* Thematic Tags Selector */}
-                  <div className="pt-1 space-y-2">
+                  <div
+                    ref={(el) => {
+                      editSectionRefs.current.tags = el
+                    }}
+                    className={`pt-1 space-y-2 rounded-lg transition-all ${
+                      highlightedEditSection === 'tags' ? 'ring-2 ring-amber-500/50 bg-amber-500/5 p-2 -m-2' : ''
+                    }`}
+                  >
                     <label className="block text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)]">
                       Thematic Tags
                     </label>
@@ -3158,7 +3275,14 @@ function WorkManagementPage() {
                 </div>
 
                 {/* Section 3: Cover Artwork */}
-                <div className="space-y-4">
+                <div
+                  ref={(el) => {
+                    editSectionRefs.current.cover = el
+                  }}
+                  className={`space-y-4 rounded-lg transition-all ${
+                    highlightedEditSection === 'cover' ? 'ring-2 ring-amber-500/50 bg-amber-500/5 p-2 -m-2' : ''
+                  }`}
+                >
                   <div className="pb-2 border-b border-[var(--border-subtle)]">
                     <h4 className="font-serif text-sm font-semibold text-[var(--ink-primary)]">
                       Cover Artwork
@@ -3228,7 +3352,7 @@ function WorkManagementPage() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label className="block text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)] mb-1.5">
-                        Publication Status
+                        Serialization Status
                       </label>
                       <DropdownSelect
                         options={STATUS_OPTIONS}
@@ -3282,7 +3406,7 @@ function WorkManagementPage() {
                   variant="primary"
                   size="md"
                   isLoading={isSavingMetadata}
-                  disabled={!editTitle.trim() || isSavingMetadata}
+                  disabled={!editTitle.trim() || !editCategory.trim() || !editGenre.trim() || isSavingMetadata}
                 >
                   Save Manuscript Changes
                 </Button>
@@ -3454,7 +3578,46 @@ function WorkManagementPage() {
       <PromoteStoryModal
         isOpen={isPromoteModalOpen}
         onClose={() => setIsPromoteModalOpen(false)}
-        work={work}
+        work={
+          work
+            ? {
+                ...work,
+                publicationStatus,
+                publication_status: publicationStatus.toLowerCase(),
+                visibility,
+                chapters,
+              }
+            : null
+        }
+        onStoryPublished={async () => {
+          setPublicationStatus('Published')
+          setVisibility('Public')
+          setChapters((prev) => prev.map((c) => ({ ...c, status: 'published' })))
+          chapters.forEach((c) => {
+            if (c.status !== 'published') {
+              updateChapterContent(
+                work.id,
+                c.id,
+                c.title || 'Chapter',
+                c.content || '',
+                'published',
+                c.bannerImage
+              )
+            }
+          })
+          if (work) {
+            work.publicationStatus = 'Published'
+            work.visibility = 'Public'
+          }
+          clearClientStoryCache(work.id)
+          if (work.slug) clearClientStoryCache(work.slug)
+          showToast('Story and all chapters published! Choose a boost package.')
+          await Promise.all([
+            reloadWriterWorksFromDb?.(),
+            reloadWorksFromDb?.({ force: true }),
+          ])
+          await router.invalidate()
+        }}
       />
 
     </div>

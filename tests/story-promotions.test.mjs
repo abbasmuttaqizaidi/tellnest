@@ -715,3 +715,24 @@ test('2-Level Boost Funnel Tracking: records modal_opened & boost_clicked idempo
   assert.ok(modalSrc.includes('if (!existingPromo && !trackedOpenRef.current)'), 'PromoteStoryModal must skip Level 1 when story is already promoted')
   assert.ok(modalSrc.includes("eventType: 'boost_clicked'"), 'PromoteStoryModal must track Level 2 click inside handleRequestPayment')
 })
+
+test('Promote Two-Step Publish Gate: Promote buttons always visible and unpublished stories publish all chapters before packages', () => {
+  const writeIndexSrc = fs.readFileSync(path.resolve('src/routes/write.index.tsx'), 'utf8')
+  const manageSrc = fs.readFileSync(path.resolve('src/routes/write.manage.$workId.tsx'), 'utf8')
+  const modalSrc = fs.readFileSync(path.resolve('src/components/PromoteStoryModal.tsx'), 'utf8')
+
+  assert.ok(!writeIndexSrc.includes("{work.status === 'Published' &&"), '/write cards must keep Promote button visible even for Draft stories')
+  assert.ok(!manageSrc.includes("{publicationStatus === 'Published' && (\n              <button\n                type=\"button\"\n                onClick={() => setIsPromoteModalOpen(true)}"), '/write/manage must keep Promote button visible even when story is Draft')
+  assert.ok(
+    manageSrc.includes('flex-1 inline-flex items-center justify-center rounded-lg border border-black') &&
+      manageSrc.includes('<span>Promote</span>'),
+    '/write/manage must render Promote button below the Publish, Lores, Add row alongside Story Health pill'
+  )
+  assert.ok(
+    modalSrc.includes('Story must be published first') &&
+      modalSrc.includes('Publish Story') &&
+      modalSrc.includes('publishAllChapters: true') &&
+      modalSrc.includes('will publish this story and all'),
+    'PromoteStoryModal must show Step 1 Publish prompt with minimal all-chapters info and pass publishAllChapters: true before Step 2 packages'
+  )
+})

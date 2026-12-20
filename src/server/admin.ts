@@ -2955,6 +2955,7 @@ export const adminUpdateWorkServerFn = createServerFn({ method: 'POST' })
         status: mappedStatus,
         visibility: mappedVisibility,
         publication_status: isPublishedVisibility ? 'published' : 'draft',
+        ...(isPublishedVisibility ? {} : { is_indexable: false, chapter_count: 0 }),
         ...(isPublishedVisibility && !(dbWork as any).published_at ? { published_at: nowIso } : {}),
         ...(isPublishedVisibility ? { last_published_at: nowIso } : {}),
         ...(isReassigned && targetAuthorProfile ? { author_id: targetAuthorProfile.id } : {}),
@@ -2985,6 +2986,13 @@ export const adminUpdateWorkServerFn = createServerFn({ method: 'POST' })
       if (updateErr) {
         console.error('[adminUpdateWorkServerFn] Supabase update error:', updateErr.message)
         throw new Error(`Failed to update manuscript: ${updateErr.message}`)
+      }
+
+      if (!isPublishedVisibility) {
+        await admin
+          .from('chapters')
+          .update({ status: 'draft', is_indexable: false, updated_at: nowIso })
+          .eq('work_id', dbWork.id)
       }
 
       // Safeguard: Clear reading progress & bookmarks if reassigned

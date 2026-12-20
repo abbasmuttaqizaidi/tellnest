@@ -1765,6 +1765,14 @@ function WorkDetailPage() {
           isOpen={isPromoteModalOpen}
           onClose={() => setIsPromoteModalOpen(false)}
           work={work}
+          onStoryPublished={async () => {
+            work.publicationStatus = 'Published'
+            ;(work as any).publication_status = 'published'
+            work.visibility = 'Public'
+            clearClientStoryCache(work.id)
+            if (work.slug) clearClientStoryCache(work.slug)
+            showToast('Story and all chapters published! Choose a boost package.')
+          }}
         />
       )}
 
