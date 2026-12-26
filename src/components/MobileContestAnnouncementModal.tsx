@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { createPortal } from 'react-dom'
-import { motion, AnimatePresence } from 'framer-motion'
+import { motion, AnimatePresence } from 'motion/react'
 import { Trophy, X, ArrowRight } from 'lucide-react'
 import { Link, useRouterState } from '@tanstack/react-router'
 import { useScrollLock } from '../lib/scrollLock'

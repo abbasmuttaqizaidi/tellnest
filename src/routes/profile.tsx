@@ -27,18 +27,14 @@ import { motion } from 'motion/react'
 import { ProtectedRoute } from '../components/ProtectedRoute'
 import { RouteHeader } from '../components/RouteHeader'
 import { useApp } from '../context/AppContext'
-import {
-  Modal,
-  Button,
-  Badge,
-  TactileSlider,
-  AnimatedTabs,
-  DropdownSelect,
-  type SelectOption,
-  UnisexAvatar,
-  isDefaultOrInitialAvatar,
-  SPRINGS,
-} from '../design-system'
+import { Modal } from '../design-system/Modal'
+import { Button } from '../design-system/Button'
+import { Badge } from '../design-system/Badge'
+import { TactileSlider } from '../design-system/TactileSlider'
+import { AnimatedTabs } from '../design-system/AnimatedTabs'
+import { DropdownSelect, type SelectOption } from '../design-system/DropdownSelect'
+import { UnisexAvatar, isDefaultOrInitialAvatar } from '../components/UnisexAvatar'
+import { SPRINGS } from '../design-system/tokens'
 import { getUserProfileServerFn, updateUserProfileServerFn } from '../server/authors'
 import { uploadToCloudinary } from '../lib/cloudinary'
 import { uploadImage, optimizeAvatarImage, STORAGE_BUCKETS } from '../lib/supabase/storage'

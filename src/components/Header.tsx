@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react'
+import React, { Suspense, useState, useRef, useEffect } from 'react'
 import { Link, useRouterState, useNavigate, useRouter } from '@tanstack/react-router'
 import {
   PenTool,
@@ -26,7 +26,9 @@ import {
 } from 'lucide-react'
 import { useUser, useClerk } from '@clerk/react'
 import { useApp } from '../context/AppContext'
-import { PaletteSearch, OmniSearch, Drawer } from '../design-system'
+import { PaletteSearch } from '../design-system/PaletteSearch'
+import { OmniSearch } from '../design-system/OmniSearch'
+import { Drawer } from '../design-system/Drawer'
 import { SPRINGS } from '../design-system/tokens'
 import { motion, AnimatePresence } from 'motion/react'
 import { UnisexAvatar, UnisexAvatarIcon } from './UnisexAvatar'
@@ -38,7 +40,9 @@ import {
   notifyClientLoggedOut,
 } from '../lib/authSession'
 import { clearCompanySignupContext } from '../lib/companyAuthContext'
-import { ContestDetailsModal } from './ContestDetailsModal'
+const ContestDetailsModal = React.lazy(() =>
+  import('./ContestDetailsModal').then((m) => ({ default: m.ContestDetailsModal }))
+)
 import {
   getMySubUserArticleStudioServerFn,
   type SubUserArticleStudioSummary,
@@ -1021,10 +1025,14 @@ export default function Header({ serverAuthenticated, serverUser }: HeaderProps 
       />
 
       {/* Active Contest Quick Details Modal */}
-      <ContestDetailsModal
-        isOpen={contestModalOpen}
-        onClose={() => setContestModalOpen(false)}
-      />
+      {contestModalOpen && (
+        <Suspense fallback={null}>
+          <ContestDetailsModal
+            isOpen={contestModalOpen}
+            onClose={() => setContestModalOpen(false)}
+          />
+        </Suspense>
+      )}
     </>
   )
 }

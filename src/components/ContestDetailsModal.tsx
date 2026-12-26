@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react'
 import { createPortal } from 'react-dom'
-import { motion, AnimatePresence } from 'framer-motion'
+import { motion, AnimatePresence } from 'motion/react'
 import { Trophy, X, Users, Heart, ArrowRight, Loader2 } from 'lucide-react'
 import { Link } from '@tanstack/react-router'
 import { getActiveContestServerFn, type ContestPublicPageData } from '../server/contests'

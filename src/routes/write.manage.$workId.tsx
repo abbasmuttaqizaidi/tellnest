@@ -4,15 +4,11 @@ import { useUser } from '@clerk/react'
 import { useApp } from '../context/AppContext'
 import { clearClientStoryCache } from '../lib/storyClientCache'
 import EmptyState from '../components/EmptyState'
-import {
-  FilterDisclosure,
-  AnimatedSearch,
-  Button,
-  DropdownSelect,
-  Combobox,
-  type SelectOption,
-  type ComboboxOption,
-} from '../design-system'
+import { FilterDisclosure } from '../design-system/FilterDisclosure'
+import { AnimatedSearch } from '../design-system/AnimatedSearch'
+import { Button } from '../design-system/Button'
+import { DropdownSelect, type SelectOption } from '../design-system/DropdownSelect'
+import { Combobox, type ComboboxOption } from '../design-system/Combobox'
 import {
   ArrowLeft,
   PenLine,

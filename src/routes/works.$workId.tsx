@@ -7,7 +7,12 @@ import EmptyState from '../components/EmptyState'
 import { TellnestLoader } from '../components/TellnestLoader'
 import { CompactContestBanner } from '../components/CompactContestBanner'
 import { PromoteStoryModal } from '../components/PromoteStoryModal'
-import { CardAccordion, Button, Badge, AnimatedSearch, Modal, AnimatedTabs, type TabOption } from '../design-system'
+import { CardAccordion } from '../design-system/CardAccordion'
+import { Button } from '../design-system/Button'
+import { Badge } from '../design-system/Badge'
+import { AnimatedSearch } from '../design-system/AnimatedSearch'
+import { Modal } from '../design-system/Modal'
+import { AnimatedTabs, type TabOption } from '../design-system/AnimatedTabs'
 import {
   BookOpen,
   Bookmark,

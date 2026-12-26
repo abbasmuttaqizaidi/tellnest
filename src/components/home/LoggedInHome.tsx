@@ -6,10 +6,8 @@ import { OptimizedImage } from '../OptimizedImage'
 import { HomeStoryCard } from './HomeStoryCard'
 
 export { HomeStoryCard }
-import {
-  Button,
-  Badge,
-} from '../../design-system'
+import { Button } from '../../design-system/Button'
+import { Badge } from '../../design-system/Badge'
 import { UnisexAvatar } from '../UnisexAvatar'
 import { RouteHeader } from '../RouteHeader'
 import { useUser } from '@clerk/react'

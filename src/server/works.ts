@@ -1944,7 +1944,6 @@ export async function executeGetNewVoices(
         .eq('visibility', 'public')
         .eq('publication_status', 'published')
         .neq('status', 'cancelled')
-        .neq('status', 'draft')
         .gt('chapter_count', 2)
         .order('published_at', { ascending: false })
         .limit(30)
@@ -2006,7 +2005,7 @@ export const LEAN_WORK_CARD_COLUMNS = `
   last_activity_at,
   last_activity_type,
   last_activity_detail,
-  collections,
+  curated_collections,
   trending_marked_by_admin,
   profiles:author_id (id, username, display_name, avatar_path, bio, created_at),
   categories:category_id (id, name, slug),
@@ -2044,7 +2043,11 @@ export function mapLeanWorkCard(w: any): any {
     last_activity_at: w.last_activity_at,
     last_activity_type: w.last_activity_type,
     last_activity_detail: w.last_activity_detail,
-    collections: w.collections,
+    collections: Array.isArray(w.collections)
+      ? w.collections
+      : Array.isArray(w.curated_collections)
+        ? w.curated_collections
+        : undefined,
     trending_marked_by_admin: Boolean(w.trending_marked_by_admin),
     author_name: w.profiles?.display_name || w.profiles?.username || 'Hatchpen Author',
     author_handle: w.profiles?.username || 'author',

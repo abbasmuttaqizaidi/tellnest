@@ -31,7 +31,7 @@ import { getUserGeminiApiKeyStatusServerFn } from '../server/storyPdfImport'
 import { getOrFetchWriterContestStatus, clearWriterContestStatusCache } from '../lib/storyClientCache'
 import { ContestEntryModal } from '../components/ContestEntryModal'
 import { PromoteStoryModal } from '../components/PromoteStoryModal'
-import { PdfStoryImportModal } from '../components/studio'
+import { PdfStoryImportModal } from '../components/studio/PdfStoryImportModal'
 
 export const Route = createFileRoute('/write/')({
   head: () =>

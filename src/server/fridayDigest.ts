@@ -120,7 +120,6 @@ export async function fetchFridayDigestStories(
         .eq('visibility', 'public')
         .eq('publication_status', 'published')
         .neq('status', 'cancelled')
-        .neq('status', 'draft')
         .gt('chapter_count', 2)
         .order('published_at', { ascending: false })
         .limit(40)

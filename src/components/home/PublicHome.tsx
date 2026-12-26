@@ -1,25 +1,25 @@
 import { Link } from '@tanstack/react-router'
-import { useState, useMemo, useRef, useCallback } from 'react'
+import { lazy, Suspense, useState, useMemo, useRef, useCallback } from 'react'
 import { useApp } from '../../context/AppContext'
 import { useUser } from '@clerk/react'
 import {
   ArrowRight,
-  Send,
   ChevronRight,
   ChevronLeft,
   Sparkles,
   Shield,
   Sprout,
   Users,
-  Trophy,
 } from 'lucide-react'
-import { ContestDetailsModal } from '../ContestDetailsModal'
+const ContestDetailsModal = lazy(() =>
+  import('../ContestDetailsModal').then((m) => ({ default: m.ContestDetailsModal }))
+)
 import { PublicMobileStories } from '../PublicMobileStories'
 import { TrendingSection } from './TrendingSection'
 import { BingeableSection } from './BingeableSection'
 import { TopShelfSection } from './TopShelfSection'
+import { AnimatedHero } from '../hero/AnimatedHero'
 import type { HomeLoaderData } from './LoggedInHome'
-import { getHeroImageSources } from '../../config/hero'
 import { isReligiousWork } from '../../lib/discover/filters'
 
 import principle1Img from '../../assets/principles/card1_photo.png'
@@ -37,46 +37,6 @@ import upliftingMoodImg from '../../assets/moods/Uplifting.webp'
 import whimsicalMoodImg from '../../assets/moods/whimsical.webp'
 import eerieMoodImg from '../../assets/moods/Eerie.webp'
 import wittyMoodImg from '../../assets/moods/witty.webp'
-
-function ArrowCurvedDownLeft() {
-  return (
-    <svg width="38" height="32" viewBox="0 0 38 32" fill="none" className="text-[#6B6B70] dark:text-[#A1A1AA] stroke-current shrink-0">
-      <path
-        d="M34 3 C 24 2, 8 7, 4 25"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        fill="none"
-      />
-      <path
-        d="M2 18 L 4 25 L 11 22"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        fill="none"
-      />
-    </svg>
-  )
-}
-
-function ArrowCurvedUpLeft() {
-  return (
-    <svg width="38" height="32" viewBox="0 0 38 32" fill="none" className="text-[#6B6B70] dark:text-[#A1A1AA] stroke-current shrink-0">
-      <path
-        d="M34 29 C 24 28, 8 23, 4 7"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        fill="none"
-      />
-      <path
-        d="M11 10 L 4 7 L 2 14"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        fill="none"
-      />
-    </svg>
-  )
-}
 
 const MOOD_DATA = [
   {
@@ -182,27 +142,6 @@ const CARD_ROTATIONS = [
   'rotate-[1.3deg] translate-y-1',
 ]
 
-const TESTIMONIALS_DATA = [
-  {
-    id: 'writer',
-    badge: "A WRITER'S STORY",
-    quote:
-      "I'm a new writer. On HatchPen, my work didn't disappear into the feed—it was pushed to readers who actually stayed. For the first time, my writing found an audience.",
-    authorName: 'A new writer',
-    authorSub: 'on HatchPen',
-    avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80',
-  },
-  {
-    id: 'reader',
-    badge: "A READER'S STORY",
-    quote:
-      "I stopped chasing algorithmic bestsellers. On HatchPen, I found stories no one's talking about—but they're as good as the classics. Great writing, zero noise.",
-    authorName: 'A reader',
-    authorSub: 'on HatchPen',
-    avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=150&q=80',
-  },
-]
-
 import { PublicHomeSkeleton } from './HomeSkeletons'
 export { PublicHomeSkeleton }
 
@@ -244,12 +183,7 @@ export default function PublicHome({ loaderData }: PublicHomeProps = {}) {
     loaderData?.initialBingeable,
   ])
 
-  // Single-source hero photograph configuration (src/config/hero.ts)
-  const [heroImageFailed, setHeroImageFailed] = useState(false)
   const [isContestModalOpen, setIsContestModalOpen] = useState(false)
-  const { src: heroSrc, srcSet: heroSrcSet, fallback: heroFallback } = useMemo(() => {
-    return getHeroImageSources()
-  }, [])
 
   // Carousel refs & state for Mood discovery
   const [activeMoodIndex, setActiveMoodIndex] = useState(0)
@@ -277,13 +211,18 @@ export default function PublicHome({ loaderData }: PublicHomeProps = {}) {
     })
   }, [scrollToMoodIndex])
 
-  // Testimonials tab state
-  const [activeTestimonialTab, setActiveTestimonialTab] = useState<'writer' | 'reader'>('writer')
-  const currentTestimonial = TESTIMONIALS_DATA.find((t) => t.id === activeTestimonialTab) || TESTIMONIALS_DATA[0]
-
   return (
     <>
-      {/* Mobile-First Dedicated Public Experience (Hero slide, mood explorer, surprise book, trending, bingeable, top shelf) */}
+      {/* =========================================================================
+          1. HERO REGION — 8.0s Single-Stage Motion Graphics Experience (All Viewports)
+          ========================================================================= */}
+      <AnimatedHero
+        works={works}
+        isSignedIn={Boolean(isSignedIn)}
+        onOpenWriteModal={openPublicWriteModal}
+      />
+
+      {/* Mobile-First Dedicated Public Experience (Header, Mood Explorer, Surprise Book, Feeds) */}
       <PublicMobileStories
         onOpenAuth={openAuthModal}
         onOpenWriteModal={openPublicWriteModal}
@@ -294,186 +233,8 @@ export default function PublicHome({ loaderData }: PublicHomeProps = {}) {
       />
 
       {/* Desktop Editorial Homepage (md and above) */}
-      <div className="hidden md:block min-h-screen bg-[#FDFBF7] dark:bg-[#121316] text-[#201F1D] dark:text-[#F4F4F5] selection:bg-[#B94F37] selection:text-white transition-colors duration-200">
+      <div className="hidden md:block bg-[#FDFBF7] dark:bg-[#121316] text-[#201F1D] dark:text-[#F4F4F5] selection:bg-[#B94F37] selection:text-white transition-colors duration-200">
       
-      {/* =========================================================================
-          1. HERO REGION — The HatchPen Editorial Manifest
-          ========================================================================= */}
-      <section className="relative w-full pt-10 sm:pt-14 lg:pt-20 pb-16 lg:pb-24 overflow-hidden">
-        
-        {/* Atmosphere background photograph with ultra-soft editorial veil (Desktop) */}
-        <div className="hidden lg:block absolute inset-0 pointer-events-none select-none z-0">
-          <div className="absolute right-0 top-0 w-[58%] h-full overflow-hidden opacity-90">
-            <img
-              src={heroImageFailed ? heroFallback : heroSrc}
-              srcSet={heroImageFailed ? undefined : heroSrcSet}
-              sizes="(min-width: 1024px) 58vw, 100vw"
-              alt="Atmospheric literary writing desk with notebook, brass lamp and warm afternoon sunlight"
-              width={1672}
-              height={941}
-              loading="eager"
-              fetchPriority="high"
-              decoding="async"
-              onError={() => {
-                if (!heroImageFailed) setHeroImageFailed(true)
-              }}
-              className="w-full h-full object-cover object-center filter saturate-[0.88] contrast-[1.03]"
-            />
-            {/* Smooth gradient masks creating an invisible transition into the paper background */}
-            <div className="absolute inset-0 bg-gradient-to-r from-[#FDFBF7] via-[#FDFBF7]/40 to-transparent dark:from-[#121316] dark:via-[#121316]/50" />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#FDFBF7] via-transparent to-transparent dark:from-[#121316]" />
-            <div className="absolute inset-0 bg-gradient-to-b from-[#FDFBF7]/40 via-transparent to-[#FDFBF7] dark:from-[#121316]/40 dark:to-[#121316]" />
-          </div>
-        </div>
-
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
-            
-            {/* Left Content Region (38-42% desktop width) */}
-            <div className="lg:col-span-5 flex flex-col justify-center">
-              {/* Signature Headline */}
-              <h1 className="text-[44px] sm:text-[56px] lg:text-[58px] xl:text-[64px] font-black tracking-[-0.035em] leading-[0.96] text-[#201F1D] dark:text-[#F4F4F5] uppercase mb-5">
-                A QUIETER<br />
-                PLACE FOR<br />
-                <span className="text-[#B94F37]">BOLDER</span><br />
-                STORIES.
-              </h1>
-
-              {/* Supporting Copy */}
-              <p className="text-[16px] sm:text-[17.5px] leading-[1.58] text-[#5A544C] dark:text-[#A1A1AA] max-w-[360px] mb-8 font-normal">
-                A home for underrated stories and genuine readers. Discover fresh voices and original fiction discovered by craft, not vanity metrics.
-              </p>
-
-              {/* Action Buttons */}
-              <div className="flex flex-wrap items-center gap-3.5">
-                <Link
-                  to="/discover"
-                  className="inline-flex items-center justify-center gap-2.5 px-7 py-3.5 rounded-full bg-[#201F1D] text-[#F2EDE3] text-[14px] font-medium hover:bg-[#151513] transition-all duration-200 shadow-sm group no-underline focus:outline-none focus:ring-2 focus:ring-[#B94F37] focus:ring-offset-2"
-                >
-                  <span>Explore stories</span>
-                  <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-1" />
-                </Link>
-
-                <Link
-                  to={isSignedIn ? '/write' : '#'}
-                  onClick={(e) => {
-                    if (!isSignedIn) {
-                      e.preventDefault()
-                      openPublicWriteModal()
-                    }
-                  }}
-                  className="inline-flex items-center justify-center px-7 py-3.5 rounded-full border border-[#201F1D]/30 hover:border-[#201F1D] bg-transparent hover:bg-[#EAE4D8]/60 dark:hover:bg-neutral-800 text-[#201F1D] dark:text-[#F4F4F5] text-[14px] font-medium transition-all duration-200 no-underline focus:outline-none focus:ring-2 focus:ring-[#B94F37] focus:ring-offset-2"
-                >
-                  Start writing
-                </Link>
-              </div>
-
-              {/* Community Metrics */}
-              <div className="flex items-center gap-7 mt-8 pt-1">
-                <div>
-                  <div className="text-[20px] font-black tracking-tight text-[#201F1D] dark:text-[#F4F4F5]">50K+</div>
-                  <div className="text-[12px] text-[#71695F] dark:text-[#A1A1AA] font-normal">Stories</div>
-                </div>
-                <div>
-                  <div className="text-[20px] font-black tracking-tight text-[#201F1D] dark:text-[#F4F4F5]">12K+</div>
-                  <div className="text-[12px] text-[#71695F] dark:text-[#A1A1AA] font-normal">Writers</div>
-                </div>
-                <div>
-                  <div className="text-[20px] font-black tracking-tight text-[#201F1D] dark:text-[#F4F4F5]">1M+</div>
-                  <div className="text-[12px] text-[#71695F] dark:text-[#A1A1AA] font-normal">Reads</div>
-                </div>
-              </div>
-            </div>
-
-            {/* Right Visual & Testimonial Cards Region */}
-            <div className="lg:col-span-7 relative flex flex-col items-center lg:items-end justify-center">
-              
-              {/* MOBILE & TABLET INLINE VISUAL SCENE */}
-              <div className="block lg:hidden w-full mb-8 relative rounded-3xl overflow-hidden shadow-xl border border-[#D7CFC3] dark:border-neutral-800 aspect-[16/10] sm:aspect-[2/1]">
-                <img
-                  src={heroImageFailed ? heroFallback : heroSrc}
-                  srcSet={heroImageFailed ? undefined : heroSrcSet}
-                  sizes="(min-width: 640px) 90vw, 100vw"
-                  alt="Atmospheric literary writing desk with notebook, brass lamp and warm afternoon sunlight"
-                  width={1672}
-                  height={941}
-                  loading="eager"
-                  fetchPriority="high"
-                  decoding="async"
-                  onError={() => {
-                    if (!heroImageFailed) setHeroImageFailed(true)
-                  }}
-                  className="w-full h-full object-cover object-center"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent pointer-events-none" />
-              </div>
-
-              {/* TWO OVERLAPPING TESTIMONIAL CARDS */}
-              <div className="w-full max-w-md sm:max-w-lg lg:max-w-[420px] xl:max-w-[450px] flex flex-col relative space-y-4 lg:space-y-3">
-                
-                {/* Card A — New Writer Testimonial */}
-                <div
-                  className="relative lg:mr-6 xl:mr-10 bg-[#FDFBF7] text-[#201F1D] rounded-2xl p-5 sm:p-5.5 shadow-[0_18px_40px_rgba(0,0,0,0.12)] border border-[#D7CFC3] lg:-rotate-[1.5deg] hover:rotate-0 hover:-translate-y-1 transition-all duration-300 group select-none"
-                >
-                  <div className="flex items-center justify-between mb-2.5">
-                    <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#F8ECE8] text-[#B94F37] text-[10px] font-bold uppercase tracking-wider">
-                      A WRITER&apos;S STORY
-                    </span>
-                    <Send className="w-3.5 h-3.5 text-[#B94F37] rotate-12 opacity-80" />
-                  </div>
-
-                  <p className="text-[12.5px] sm:text-[13px] leading-relaxed text-[#201F1D]/90 font-normal mb-3.5">
-                    &ldquo;I&apos;m a new writer. On HatchPen, my work didn&apos;t disappear into the feed—it was pushed to readers who actually stayed. For the first time, my writing found an audience.&rdquo;
-                  </p>
-
-                  <div className="flex items-center justify-between pt-2.5 border-t border-[#EAE3D6] text-[11px] text-[#71695F]">
-                    <span className="font-medium text-[#201F1D]">A new writer · on HatchPen</span>
-                  </div>
-
-                  <div className="hidden sm:flex absolute -top-7 -right-6 lg:-right-10 items-center gap-1.5 pointer-events-none select-none">
-                    <span className="font-['Caveat',cursive] text-[18px] text-[#5A544C] dark:text-[#D4D4D8] -rotate-6 whitespace-nowrap">
-                      New writers<br />get discovered.
-                    </span>
-                    <ArrowCurvedDownLeft />
-                  </div>
-                </div>
-
-                {/* Card B — Underrated Stories Testimonial */}
-                <div
-                  className="relative lg:ml-6 xl:ml-8 bg-[#18191C] text-[#F2EDE3] rounded-2xl p-5 sm:p-5.5 shadow-[0_22px_45px_rgba(0,0,0,0.32)] border border-[#333230] lg:rotate-[1.5deg] hover:rotate-0 hover:-translate-y-1 transition-all duration-300 group select-none"
-                >
-                  <div className="flex items-center justify-between mb-2.5">
-                    <span className="inline-block px-2.5 py-0.5 rounded-full bg-[#27272A] text-[#E4E4E7] text-[10px] font-bold uppercase tracking-wider">
-                      A READER&apos;S STORY
-                    </span>
-                    <Send className="w-3.5 h-3.5 text-[#B94F37] rotate-12 opacity-80" />
-                  </div>
-
-                  <p className="text-[12.5px] sm:text-[13px] leading-relaxed text-[#F2EDE3]/90 font-normal mb-3.5">
-                    &ldquo;I stopped chasing algorithmic bestsellers. On HatchPen, I found stories no one&apos;s talking about—but they&apos;re as good as the classics. Great writing, zero noise.&rdquo;
-                  </p>
-
-                  <div className="flex items-center justify-between pt-2.5 border-t border-neutral-800 text-[11px] text-neutral-400">
-                    <span className="font-medium text-[#F2EDE3]">A reader · on HatchPen</span>
-                  </div>
-
-                  <div className="hidden sm:flex absolute -bottom-7 -right-4 lg:-right-8 items-center gap-1.5 pointer-events-none select-none">
-                    <ArrowCurvedUpLeft />
-                    <span className="font-['Caveat',cursive] text-[17px] text-[#5A544C] dark:text-[#D4D4D8] rotate-3 whitespace-nowrap">
-                      Underrated<br />stories deserve<br />readers too.
-                    </span>
-                  </div>
-                </div>
-
-              </div>
-
-            </div>
-
-          </div>
-        </div>
-
-      </section>
-
       {/* =========================================================================
           2. MOOD DISCOVERY CAROUSEL
           ========================================================================= */}
@@ -779,10 +540,14 @@ export default function PublicHome({ loaderData }: PublicHomeProps = {}) {
       </section>
 
       {/* Active Contest Quick Details Modal */}
-      <ContestDetailsModal
-        isOpen={isContestModalOpen}
-        onClose={() => setIsContestModalOpen(false)}
-      />
+      {isContestModalOpen && (
+        <Suspense fallback={null}>
+          <ContestDetailsModal
+            isOpen={isContestModalOpen}
+            onClose={() => setIsContestModalOpen(false)}
+          />
+        </Suspense>
+      )}
 
     </div>
     </>

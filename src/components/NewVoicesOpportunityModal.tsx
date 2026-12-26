@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react'
 import { useUser } from '@clerk/react'
 import { useNavigate } from '@tanstack/react-router'
-import { Modal, Button } from '../design-system'
+import { Modal } from '../design-system/Modal'
+import { Button } from '../design-system/Button'
 import { PenLine } from 'lucide-react'
 import { isNewVoiceEligible, calculateFiveMonthExpiration } from '../lib/recommendations/newVoices'
 
