@@ -1,14 +1,32 @@
-import React, { lazy, Suspense, useState, useRef, useCallback, useEffect } from 'react'
+import React, { useState, useRef, useCallback, useEffect } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { motion, AnimatePresence, useReducedMotion } from 'motion/react'
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion'
 import { Home, X, Compass, PenLine, ChevronRight, ArrowLeft, ArrowRight, Dices, Sparkles, BookOpen, Bookmark, Search, Leaf, Menu, Trophy } from 'lucide-react'
 import { HatchpenLogo } from './HatchpenLogo'
-import { Drawer } from '../design-system/Drawer'
-const ContestDetailsModal = lazy(() =>
-  import('./ContestDetailsModal').then((m) => ({ default: m.ContestDetailsModal }))
-)
+import { Drawer } from '../design-system'
+import { ContestDetailsModal } from './ContestDetailsModal'
 
+// Hero Section Reader Portraits (Ambient Editorial Cross-Fade)
+import screen01WomanImg from '../assets/home-screen/screen01-woman.webp'
+import screen02ManImg from '../assets/home-screen/screen02-man.webp'
+import screen01Woman2Img from '../assets/home-screen/screen01-woman-2.webp'
+import screen02Man2Img from '../assets/home-screen/screen02-man-2.webp'
+import screen01Woman3Img from '../assets/home-screen/1screen01-woman.webp'
 import sanctuaryWomanImg from '../assets/home-screen/sanctuary-woman.jpg'
+import genericImage from '../assets/home-screen/generic-image.webp'
+
+const HERO_PORTRAITS = [
+  { src: screen01WomanImg, alt: 'Woman reading an open book engrossed in stories' },
+  { src: screen02ManImg, alt: 'Man reading thoughtfully in quiet contemplation' },
+  { src: screen01Woman2Img, alt: 'Woman immersed in a literary novel' },
+  { src: screen02Man2Img, alt: 'Young reader captivated by an unfolding tale' },
+  { src: screen01Woman3Img, alt: 'Reader finding inspiration between pages' },
+]
+
+const SHUTTER_STATEMENTS = [
+  { text: 'Writings. Beyond the hype', icon: Search },
+  { text: 'Where new writers are heard.', icon: Leaf },
+]
 
 // 12 Curated Mood Artworks
 import adventurousMoodImg from '../assets/moods/adventurous.webp'
@@ -370,9 +388,44 @@ export function PublicMobileStories({
   const [drawerStep, setDrawerStep] = useState<'selection' | 'loading' | 'stories'>('selection')
   const [selectedDrawerMood, setSelectedDrawerMood] = useState<MoodItem>(() => MOODS[0])
 
-  // Ensure mobile page always starts at top cleanly on initial load
+  // Section 1: Ambient Editorial Cross-Fade for Hero Reader Portraits
+  const [heroPortraitIdx, setHeroPortraitIdx] = useState(0)
+
+  // Preload all hero portraits for instant, seamless 60fps cross-fades
   useEffect(() => {
-    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+    HERO_PORTRAITS.forEach((portrait) => {
+      const img = new Image()
+      img.src = portrait.src
+    })
+  }, [])
+
+  // Ambient cross-fade every 4.2 seconds
+  useEffect(() => {
+    if (shouldReduceMotion) return
+
+    const interval = setInterval(() => {
+      setHeroPortraitIdx((prev) => (prev + 1) % HERO_PORTRAITS.length)
+    }, 4200)
+
+    return () => clearInterval(interval)
+  }, [shouldReduceMotion])
+
+  // Section 1: Rolling Shutter Ticker (Swaps between the 2 statements)
+  const [shutterIdx, setShutterIdx] = useState(0)
+
+  useEffect(() => {
+    if (shouldReduceMotion) return
+
+    const interval = setInterval(() => {
+      setShutterIdx((prev) => (prev + 1) % SHUTTER_STATEMENTS.length)
+    }, 3200)
+
+    return () => clearInterval(interval)
+  }, [shouldReduceMotion])
+
+  // Ensure page always starts at top (Slide 01) on reload or initial visit
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
       if ('scrollRestoration' in window.history) {
         window.history.scrollRestoration = 'manual'
       }
@@ -656,7 +709,7 @@ export function PublicMobileStories({
 
   return (
     <div
-      className="block md:hidden w-full bg-white text-[#191d16] select-none"
+      className="block md:hidden w-full min-h-screen bg-white text-[#191d16] select-none pt-14"
       role="region"
       aria-label="Hatchpen Mobile Experience"
     >
@@ -704,10 +757,103 @@ export function PublicMobileStories({
         </div>
       </header>
 
-      {/* Preserve single-h2 SSR structural anchor below mobile header without duplicating AnimatedHero */}
-      <h2 className="font-serif text-[30px] sr-only">
-        You haven’t met your next favourite story.
-      </h2>
+      {/* =====================================================================
+          SECTION 1: HERO (SLIDE 01)
+          Precisely 100% of visible viewport (Header + Section = 100dvh).
+          Image ALWAYS centered.
+          On taller screens: Actions naturally shift to bottom.
+          ===================================================================== */}
+      <section className="h-[calc(100svh-3.5rem-env(safe-area-inset-top,0px))] max-h-[calc(100svh-3.5rem-env(safe-area-inset-top,0px))] w-full flex flex-col justify-between items-center px-6 pt-2 sm:pt-3 pb-2 sm:pb-3 max-w-md mx-auto overflow-hidden">
+        {/* Narrative Center Editorial Section — ALWAYS VERTICALLY CENTERED */}
+        <div className="flex-1 min-h-0 w-full flex flex-col items-center justify-center">
+          {/* Centered Image Container: generic-image with seamless bottom fade */}
+          <div className="relative w-full flex-1 min-h-[160px] max-h-[46vh] flex items-center justify-center scale-[1.28] sm:scale-[1.34] origin-center mb-[15px]">
+            <img
+              alt="Inclusive literary reading collage with hands holding an open vintage book"
+              className="w-auto h-full max-h-full max-w-full object-contain object-center pointer-events-none mx-auto block"
+              src={genericImage}
+              loading="eager"
+              decoding="async"
+              style={{
+                WebkitMaskImage: 'linear-gradient(to bottom, black 58%, rgba(0,0,0,0.6) 75%, transparent 92%)',
+                maskImage: 'linear-gradient(to bottom, black 58%, rgba(0,0,0,0.6) 75%, transparent 92%)',
+              }}
+            />
+
+            {/* Seamless white feathering overlay across container bottom */}
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 sm:h-20 bg-gradient-to-t from-white via-white/80 to-transparent z-10" />
+          </div>
+          <div className="w-full text-center px-2 pt-0 pb-0.5 shrink-0 relative z-20">
+            <h2 className="font-serif text-[30px] sm:text-[38px] text-[#161c14] leading-[1.12] tracking-tight mx-auto max-w-sm">
+              <span>You haven’t met</span>
+              <br />
+              <span className="whitespace-nowrap">your next <span className="italic font-normal">favourite</span> story.</span>
+            </h2>
+
+            {/* Shutter Effect Rolling Ticker: Loops smoothly between "Writings. Beyond the hype" & "Where new writers are heard." */}
+            <div className="w-full flex items-center justify-center mt-2.5 sm:mt-3 mb-1 h-8 overflow-hidden relative">
+              <AnimatePresence mode="popLayout" initial={false}>
+                <motion.div
+                  key={shutterIdx}
+                  initial={shouldReduceMotion ? { opacity: 0 } : { y: 24, opacity: 0 }}
+                  animate={{ y: 0, opacity: 1 }}
+                  exit={shouldReduceMotion ? { opacity: 0 } : { y: -24, opacity: 0 }}
+                  transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
+                  className="flex items-center justify-center gap-2 py-1"
+                >
+                  <div className="w-5 h-5 rounded-full bg-[#18181B] text-white flex items-center justify-center shrink-0 shadow-xs">
+                    {React.createElement(SHUTTER_STATEMENTS[shutterIdx].icon, {
+                      className: 'w-2.5 h-2.5 text-white',
+                      strokeWidth: 2.5,
+                    })}
+                  </div>
+                  <span className="font-serif text-[13.5px] sm:text-[14.5px] font-semibold text-[#191d16] tracking-tight whitespace-nowrap">
+                    {SHUTTER_STATEMENTS[shutterIdx].text}
+                  </span>
+                </motion.div>
+              </AnimatePresence>
+            </div>
+          </div>
+        </div>
+
+        {/* Bottom Action Module — Pins to bottom, sits safely above Safari browser bar */}
+        <div
+          className="w-full shrink-0 flex flex-col items-center space-y-2 pt-1 pb-2.5"
+          style={{ marginTop: 'calc(-1 * clamp(0px, (100svh - 680px) * 0.28, 68px))' }}
+        >
+          <div className="w-full max-w-xs mx-auto">
+            <button
+              type="button"
+              onClick={scrollToSlide2}
+              className="w-full inline-flex items-center justify-center space-x-2.5 bg-[#1e241c] text-[#f7f5ef] px-8 py-3.5 rounded-full shadow-lg active:scale-95 transition-all duration-200 group hover:bg-[#2b3328] focus:outline-none cursor-pointer"
+            >
+              <span className="font-serif text-[17px] sm:text-[18px] font-medium text-[#f7f5ef] tracking-tight">
+                Begin your journey
+              </span>
+              <ArrowRight className="w-4 h-4 text-[#f7f5ef] transition-transform duration-200 group-hover:translate-x-1" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={scrollToSlide2}
+            className="flex flex-col items-center space-y-1 pt-0.5 pb-0.5 opacity-75 hover:opacity-100 transition-opacity cursor-pointer bg-transparent border-0"
+          >
+            <span className="font-sans text-xs tracking-wider text-[#545e4e]">
+              Scroll to explore
+            </span>
+            <svg
+              className="w-4 h-4 text-[#545e4e] animate-bounce"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              viewBox="0 0 24 24"
+            >
+              <path d="M19.5 8.25l-7.5 7.5-7.5-7.5" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+        </div>
+      </section>
 
       {/* =====================================================================
           SECTION 2: TONIGHT’S BLIND DATE (SLIDE 02)
@@ -755,7 +901,7 @@ export function PublicMobileStories({
                 src={animatedBookVideoOptimized}
                 muted
                 playsInline
-                preload="metadata"
+                preload="auto"
                 disablePictureInPicture
                 disableRemotePlayback
                 className={`absolute inset-0 w-full h-full object-contain object-center pointer-events-none transition-opacity duration-150 will-change-[opacity] ${
@@ -1677,14 +1823,10 @@ export function PublicMobileStories({
       </Drawer>
 
       {/* Active Contest Quick Details Modal */}
-      {isContestModalOpen && (
-        <Suspense fallback={null}>
-          <ContestDetailsModal
-            isOpen={isContestModalOpen}
-            onClose={() => setIsContestModalOpen(false)}
-          />
-        </Suspense>
-      )}
+      <ContestDetailsModal
+        isOpen={isContestModalOpen}
+        onClose={() => setIsContestModalOpen(false)}
+      />
     </div>
   )
 }

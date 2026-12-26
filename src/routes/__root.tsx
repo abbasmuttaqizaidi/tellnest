@@ -31,37 +31,17 @@ const ManuscriptExtractionProgressPill = React.lazy(() =>
   }))
 )
 
-function GlobalModals({ isAuthenticated }: { isAuthenticated: boolean }) {
-  const { isAuthModalOpen, isPublicWriteModalOpen, isImportModalOpen, closeImportModal } = useApp()
-  const [authMounted, setAuthMounted] = React.useState(false)
-  const [isMobileViewport, setIsMobileViewport] = React.useState(false)
-
-  React.useEffect(() => {
-    if (isAuthModalOpen) setAuthMounted(true)
-  }, [isAuthModalOpen])
-
-  React.useEffect(() => {
-    setIsMobileViewport(typeof window !== 'undefined' && window.innerWidth < 768)
-  }, [])
-
+function GlobalManuscriptModals() {
+  const { isImportModalOpen, closeImportModal } = useApp()
   return (
-    <Suspense fallback={null}>
-      {(authMounted || isAuthModalOpen) && <AuthModal />}
-      {isPublicWriteModalOpen && <PublicWriteModal />}
-      {isMobileViewport && <MobileContestAnnouncementModal />}
-      {isAuthenticated && (
-        <>
-          <ManuscriptExtractedAlertModal />
-          <ManuscriptExtractionProgressPill />
-          {isImportModalOpen && (
-            <PdfStoryImportModal
-              isOpen={isImportModalOpen}
-              onClose={closeImportModal}
-            />
-          )}
-        </>
-      )}
-    </Suspense>
+    <>
+      <ManuscriptExtractedAlertModal />
+      <ManuscriptExtractionProgressPill />
+      <PdfStoryImportModal
+        isOpen={isImportModalOpen}
+        onClose={closeImportModal}
+      />
+    </>
   )
 }
 
@@ -86,7 +66,7 @@ const BING_SITE_VERIFICATION =
   (typeof process !== 'undefined' && process.env?.VITE_BING_SITE_VERIFICATION) ||
   ''
 
-const THEME_INIT_SCRIPT = `(function(){try{var root=document.documentElement;var saved=window.localStorage.getItem('theme')||'light';if(saved==='sage'||saved==='linen'||saved==='theme-sage'||saved==='theme-linen'){saved='light';window.localStorage.setItem('theme','light');}var prefersDark=window.matchMedia('(prefers-color-scheme: dark)').matches;var resolved=saved==='auto'?(prefersDark?'dark':'light'):saved;root.classList.remove('light','dark','theme-sepia','theme-linen','theme-sage','theme-paper');root.classList.add(resolved);if(resolved==='paper')root.classList.add('theme-paper');root.setAttribute('data-theme',resolved);root.style.colorScheme=resolved==='dark'?'dark':'light';if(window.matchMedia('(prefers-reduced-motion: reduce)').matches){root.classList.add('ah-seen');}}catch(e){}})();`
+const THEME_INIT_SCRIPT = `(function(){try{var root=document.documentElement;var saved=window.localStorage.getItem('theme')||'light';if(saved==='sage'||saved==='linen'||saved==='theme-sage'||saved==='theme-linen'){saved='light';window.localStorage.setItem('theme','light');}var prefersDark=window.matchMedia('(prefers-color-scheme: dark)').matches;var resolved=saved==='auto'?(prefersDark?'dark':'light'):saved;root.classList.remove('light','dark','theme-sepia','theme-linen','theme-sage','theme-paper');root.classList.add(resolved);if(resolved==='paper')root.classList.add('theme-paper');root.setAttribute('data-theme',resolved);root.style.colorScheme=resolved==='dark'?'dark':'light';}catch(e){}})();`
 
 const GLOBAL_JSON_LD = JSON.stringify({
   '@context': 'https://schema.org',
@@ -515,12 +495,13 @@ function RootDocument({ children }: { children: React.ReactNode }) {
       {Boolean(rootData?.isAuthenticated) && <ClerkSync />}
       <InspectletTracker />
       <GoogleAnalyticsTracker />
-      <GlobalModals isAuthenticated={Boolean(rootData?.isAuthenticated)} />
-      {Boolean(CLERK_PUBLISHABLE_KEY) && !rootData?.isAuthenticated && (
-        <Suspense fallback={null}>
-          <GoogleOneTapPrompt />
-        </Suspense>
-      )}
+      <Suspense fallback={null}>
+        <AuthModal />
+        <PublicWriteModal />
+        {Boolean(CLERK_PUBLISHABLE_KEY) && !rootData?.isAuthenticated && <GoogleOneTapPrompt />}
+        <MobileContestAnnouncementModal />
+        <GlobalManuscriptModals />
+      </Suspense>
       <Header
         serverAuthenticated={Boolean(rootData?.isAuthenticated)}
         serverUser={rootData?.authUser}

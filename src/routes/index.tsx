@@ -18,6 +18,7 @@ import type { HomeLoaderData } from '../components/home/LoggedInHome'
 import { LoggedInHomeSkeleton } from '../components/home/HomeSkeletons'
 
 const LoggedInHome = React.lazy(() => import('../components/home/LoggedInHome'))
+import { getHeroImageSources } from '../config/hero'
 import { useApp } from '../context/AppContext'
 import {
   hasActiveClientSession,
@@ -112,10 +113,22 @@ export const Route = createFileRoute('/')({
       },
     })
 
+    const { src: heroSrc, srcSet: heroSrcSet } = getHeroImageSources()
+
     return {
       meta: seo.meta,
       scripts: seo.scripts,
-      links: seo.links,
+      links: [
+        ...seo.links,
+        {
+          rel: 'preload',
+          as: 'image',
+          href: heroSrc,
+          ...(heroSrcSet ? { imageSrcSet: heroSrcSet } : {}),
+          imageSizes: '(min-width: 1024px) 58vw, 100vw',
+          fetchPriority: 'high',
+        },
+      ],
     }
   },
   component: HomePage,
