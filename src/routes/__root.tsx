@@ -8,6 +8,7 @@ import { ClerkSync } from '../components/ClerkSync'
 import { ReaderGateWarningBanner } from '../components/ReaderGateWarningBanner'
 import { InspectletTracker } from '../components/InspectletTracker'
 import { GoogleAnalyticsTracker } from '../components/GoogleAnalyticsTracker'
+import { Analytics, type BeforeSendEvent } from '@vercel/analytics/react'
 import { AppProvider, useApp } from '../context/AppContext'
 import { getAuthUserServerFn } from '../server/auth'
 import { hasActiveClientSession } from '../lib/authSession'
@@ -478,6 +479,26 @@ function NavigationProgressBar() {
   )
 }
 
+function handleVercelAnalyticsBeforeSend(event: BeforeSendEvent): BeforeSendEvent | null {
+  try {
+    const parsed = new URL(event.url)
+    if (parsed.pathname.startsWith('/secret-adminpanel')) {
+      return null
+    }
+    if (parsed.search) {
+      for (const param of ['token', 'code', 'state', '__clerk_db_jwt', '__clerk_handshake']) {
+        parsed.searchParams.delete(param)
+      }
+    }
+    return {
+      ...event,
+      url: parsed.toString(),
+    }
+  } catch {
+    return event.url.includes('/secret-adminpanel') ? null : event
+  }
+}
+
 function RootDocument({ children }: { children: React.ReactNode }) {
   const routerState = useRouterState()
   const rootData = Route.useLoaderData()
@@ -495,6 +516,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
       {Boolean(rootData?.isAuthenticated) && <ClerkSync />}
       <InspectletTracker />
       <GoogleAnalyticsTracker />
+      <Analytics beforeSend={handleVercelAnalyticsBeforeSend} />
       <Suspense fallback={null}>
         <AuthModal />
         <PublicWriteModal />
