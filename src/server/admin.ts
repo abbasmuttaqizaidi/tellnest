@@ -68,8 +68,37 @@ function getClerkSecretKeys(): string[] {
   const keys = [
     process.env.CLERK_SECRET_KEY,
     process.env.CLERK_LIVE_SECRET_KEY,
+    process.env.CLERK_TEST_SECRET_KEY,
+    process.env.CLERK_STAGING_SECRET_KEY,
   ].filter(Boolean) as string[]
   return Array.from(new Set(keys))
+}
+
+export type ClerkUserEnvironment = 'production' | 'staging' | 'mock' | 'unknown'
+
+function resolveClerkKeyEnvironment(key: string): 'production' | 'staging' | 'unknown' {
+  if (key.startsWith('sk_live_')) return 'production'
+  if (key.startsWith('sk_test_')) return 'staging'
+  return 'unknown'
+}
+
+/**
+ * Infers whether a profile belongs to Production Clerk (`sk_live_`) or Staging/Test Clerk (`sk_test_`)
+ * when only one Clerk environment's secret key is configured on the current server.
+ */
+export function inferProfileClerkEnvironment(params: {
+  isMock: boolean
+  clerkUserId?: string | null
+  matchedKeyEnv?: 'production' | 'staging' | 'unknown' | null
+  verifiedClerkEnvs: ReadonlySet<'production' | 'staging'>
+}): ClerkUserEnvironment {
+  if (params.isMock || !params.clerkUserId?.startsWith('user_')) return 'mock'
+  if (params.matchedKeyEnv && params.matchedKeyEnv !== 'unknown') return params.matchedKeyEnv
+  const hasProd = params.verifiedClerkEnvs.has('production')
+  const hasStaging = params.verifiedClerkEnvs.has('staging')
+  if (hasProd && !hasStaging) return 'staging'
+  if (hasStaging && !hasProd) return 'production'
+  return 'unknown'
 }
 
 export interface AdminUserWork {
@@ -201,6 +230,7 @@ export interface AdminUser {
   followedAuthors: AdminUserFollowedAuthor[]
   interests: string[]
   isMock: boolean
+  clerkEnvironment?: ClerkUserEnvironment
   isPublic?: boolean
   worksVisibility?: 'public' | 'hidden'
   showAvatar?: boolean
@@ -291,8 +321,11 @@ export const getAdminUsersServerFn = createServerFn({ method: 'POST' })
     // 1. Fetch ALL Clerk Users across configured secret keys (paginated, limit=100 per page)
     let clerkUsers: any[] = []
     const seenClerkIds = new Set<string>()
+    const clerkEnvByUserId = new Map<string, 'production' | 'staging' | 'unknown'>()
+    const verifiedClerkEnvs = new Set<'production' | 'staging'>()
 
     for (const key of clerkKeys) {
+      const keyEnv = resolveClerkKeyEnvironment(key)
       const pageSize = 100
       for (let page = 0; page < 25; page++) {
         try {
@@ -310,12 +343,16 @@ export const getAdminUsersServerFn = createServerFn({ method: 'POST' })
             console.warn('[getAdminUsersServerFn] Clerk API returned status:', clerkRes.status, 'for key prefix:', key.slice(0, 7))
             break
           }
+          if (keyEnv !== 'unknown') {
+            verifiedClerkEnvs.add(keyEnv)
+          }
           const body = await clerkRes.json()
           if (!Array.isArray(body) || body.length === 0) break
           for (const u of body) {
             if (u && u.id && !seenClerkIds.has(u.id)) {
               seenClerkIds.add(u.id)
               clerkUsers.push(u)
+              clerkEnvByUserId.set(u.id, keyEnv)
             }
           }
           if (body.length < pageSize) break
@@ -511,6 +548,12 @@ export const getAdminUsersServerFn = createServerFn({ method: 'POST' })
         followedAuthors: userFollows,
         interests: Array.from(interestSet),
         isMock: Boolean(matchingProfile?.is_mock),
+        clerkEnvironment: inferProfileClerkEnvironment({
+          isMock: Boolean(matchingProfile?.is_mock),
+          clerkUserId: u.id,
+          matchedKeyEnv: clerkEnvByUserId.get(u.id) || null,
+          verifiedClerkEnvs,
+        }),
         isPublic: matchingProfile?.is_public ?? false,
         worksVisibility: (matchingPrivacy.worksVisibility === 'hidden' ? 'hidden' : 'public') as 'public' | 'hidden',
         showAvatar: matchingPrivacy.showAvatar !== undefined ? Boolean(matchingPrivacy.showAvatar) : true,
@@ -539,10 +582,12 @@ export const getAdminUsersServerFn = createServerFn({ method: 'POST' })
         let resolvedAvatarUrl: string | null = null
         let resolvedLastSignIn: string | null = null
         let resolvedLastActive: string | null = null
+        let matchedSingleKeyEnv: 'production' | 'staging' | 'unknown' | null = null
 
         // If clerk_user_id is a real Clerk user ID, attempt individual lookup against Clerk API
         if (p.clerk_user_id && p.clerk_user_id.startsWith('user_')) {
           for (const key of clerkKeys) {
+            const keyEnv = resolveClerkKeyEnvironment(key)
             try {
               const singleRes = await fetch(`https://api.clerk.com/v1/users/${encodeURIComponent(p.clerk_user_id)}`, {
                 headers: {
@@ -558,6 +603,10 @@ export const getAdminUsersServerFn = createServerFn({ method: 'POST' })
                 resolvedAvatarUrl = singleUser.image_url || null
                 resolvedLastSignIn = singleUser.last_sign_in_at ? new Date(singleUser.last_sign_in_at).toISOString() : null
                 resolvedLastActive = singleUser.last_active_at ? new Date(singleUser.last_active_at).toISOString() : null
+                matchedSingleKeyEnv = keyEnv
+                if (keyEnv !== 'unknown') {
+                  verifiedClerkEnvs.add(keyEnv)
+                }
                 break
               }
             } catch {
@@ -664,6 +713,12 @@ export const getAdminUsersServerFn = createServerFn({ method: 'POST' })
           followedAuthors: userFollows,
           interests: pInterests,
           isMock: Boolean(p.is_mock),
+          clerkEnvironment: inferProfileClerkEnvironment({
+            isMock: Boolean(p.is_mock),
+            clerkUserId: p.clerk_user_id,
+            matchedKeyEnv: matchedSingleKeyEnv,
+            verifiedClerkEnvs,
+          }),
           isPublic: p.is_public ?? false,
           worksVisibility: (pPrivacy.worksVisibility === 'hidden' ? 'hidden' : 'public') as 'public' | 'hidden',
           showAvatar: pPrivacy.showAvatar !== undefined ? Boolean(pPrivacy.showAvatar) : true,

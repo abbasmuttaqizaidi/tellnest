@@ -33,6 +33,8 @@ export function AdminUsersSection() {
     searchQuery,
     setSearchQuery,
     activeFilter,
+    userSortBy,
+    setUserSortBy,
     loading,
     filteredUsers,
     activeTabByUser,
@@ -72,6 +74,12 @@ export function AdminUsersSection() {
         u.activeStatus === 'this_week')
   ).length
   const authorsCount = unifiedUsers.filter((u: any) => u.works.length > 0).length
+  const realCount = unifiedUsers.filter((u: any) => !u.isMock).length
+  const prodCount = unifiedUsers.filter((u: any) => !u.isMock && u.clerkEnvironment === 'production').length
+  const stagingCount = unifiedUsers.filter((u: any) => !u.isMock && u.clerkEnvironment === 'staging').length
+  const mockCount = unifiedUsers.filter((u: any) => u.isMock).length
+  const readersCount = unifiedUsers.filter((u: any) => u.readingProgress.length > 0).length
+  const savedCount = unifiedUsers.filter((u: any) => u.savedWorks.length > 0).length
 
   return (
     <div className="space-y-4">
@@ -188,28 +196,54 @@ export function AdminUsersSection() {
             )}
           </div>
 
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 lg:pb-0 shrink-0">
-            {[
-              { id: 'all', label: 'All', count: unifiedUsers.length },
-              { id: 'real', label: 'Real', count: unifiedUsers.filter((u: any) => !u.isMock).length },
-              { id: 'mock', label: 'Mock', count: unifiedUsers.filter((u: any) => u.isMock).length },
-              { id: 'authors', label: 'Authors', count: authorsCount },
-              { id: 'readers', label: 'Readers', count: unifiedUsers.filter((u: any) => u.readingProgress.length > 0).length },
-              { id: 'saved', label: 'Saved', count: unifiedUsers.filter((u: any) => u.savedWorks.length > 0).length },
-            ].map((pill) => (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <select
+              value={activeFilter}
+              onChange={(e) => setActiveFilter(e.target.value as any)}
+              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs font-mono text-[var(--ink-primary)] focus:outline-none focus:border-[var(--ink-primary)] cursor-pointer"
+              aria-label="Filter by user type"
+            >
+              <option value="prod">User Type: Prod ({prodCount})</option>
+              <option value="staging">User Type: Staging ({stagingCount})</option>
+              <option value="real">User Type: Real ({realCount})</option>
+              <option value="mock">User Type: Mock ({mockCount})</option>
+              <option value="authors">User Type: Authors ({authorsCount})</option>
+              <option value="readers">User Type: Readers ({readersCount})</option>
+              <option value="saved">User Type: Saved ({savedCount})</option>
+              <option value="online">User Type: Online ({onlineCount})</option>
+              <option value="today">User Type: Active Today ({todayCount})</option>
+              <option value="this_week">User Type: Weekly Active ({weekCount})</option>
+              <option value="all">User Type: All ({unifiedUsers.length})</option>
+            </select>
+
+            <select
+              value={userSortBy}
+              onChange={(e) => setUserSortBy(e.target.value as any)}
+              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs font-mono text-[var(--ink-primary)] focus:outline-none focus:border-[var(--ink-primary)] cursor-pointer"
+              aria-label="Sort users by last login"
+            >
+              <option value="last_login_desc">Last Login: Latest First (Desc)</option>
+              <option value="last_login_asc">Last Login: Oldest First (Asc)</option>
+              <option value="default">Last Login: Default Order</option>
+            </select>
+
+            <span className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[11px] font-mono text-[var(--ink-secondary)]">
+              {filteredUsers.length} / {unifiedUsers.length} shown
+            </span>
+
+            {(searchQuery || activeFilter !== 'prod' || userSortBy !== 'last_login_desc') && (
               <button
-                key={pill.id}
                 type="button"
-                onClick={() => setActiveFilter(pill.id)}
-                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-mono transition-colors whitespace-nowrap cursor-pointer ${
-                  activeFilter === pill.id
-                    ? 'bg-[var(--ink-primary)] text-[var(--accent-contrast)] font-semibold'
-                    : 'bg-[var(--bg-subtle)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                }`}
+                onClick={() => {
+                  setSearchQuery('')
+                  setActiveFilter('prod')
+                  setUserSortBy('last_login_desc')
+                }}
+                className="text-[11px] font-mono text-[var(--ink-muted)] hover:text-[var(--ink-primary)] underline cursor-pointer"
               >
-                {pill.label} ({pill.count})
+                Reset
               </button>
-            ))}
+            )}
           </div>
         </div>
       </section>
@@ -282,6 +316,16 @@ export function AdminUsersSection() {
                         {user.isMock && (
                           <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-purple-500/10 text-purple-700 dark:text-purple-300 border border-purple-500/20">
                             Mock
+                          </span>
+                        )}
+                        {!user.isMock && user.clerkEnvironment === 'production' && (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-sky-500/10 text-sky-700 dark:text-sky-300 border border-sky-500/20">
+                            Prod
+                          </span>
+                        )}
+                        {!user.isMock && user.clerkEnvironment === 'staging' && (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20">
+                            Staging
                           </span>
                         )}
                         {user.clerkId === currentClerkUser?.id && (

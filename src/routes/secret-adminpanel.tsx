@@ -195,7 +195,8 @@ function SecretAdminPanelPage() {
   const [manualExclusionReason, setManualExclusionReason] = useState('')
   const [inspectletWidInput, setInspectletWidInput] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
-  const [activeFilter, setActiveFilter] = useState<'all' | 'online' | 'today' | 'this_week' | 'real' | 'mock' | 'authors' | 'readers' | 'saved'>('all')
+  const [activeFilter, setActiveFilter] = useState<'all' | 'online' | 'today' | 'this_week' | 'real' | 'prod' | 'staging' | 'mock' | 'authors' | 'readers' | 'saved'>('prod')
+  const [userSortBy, setUserSortBy] = useState<'last_login_desc' | 'last_login_asc' | 'default'>('last_login_desc')
   const [activeTabByUser, setActiveTabByUser] = useState<Record<string, 'works' | 'reading' | 'interests'>>({})
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [selectedWorkForHearts, setSelectedWorkForHearts] = useState<any | null>(null)
@@ -1206,9 +1207,9 @@ function SecretAdminPanelPage() {
     })
   }, [dashboardData, currentClerkUser, writerWorks, localReadingProgress, savedWorkIds, allWorks])
 
-  // Filtered and searched users
+  // Filtered, searched, and sorted users
   const filteredUsers = useMemo(() => {
-    return unifiedUsers.filter((u) => {
+    const filtered = unifiedUsers.filter((u) => {
       const q = searchQuery.toLowerCase().trim()
       const matchesSearch =
         !q ||
@@ -1231,6 +1232,12 @@ function SecretAdminPanelPage() {
       if (activeFilter === 'real') {
         return !u.isMock
       }
+      if (activeFilter === 'prod') {
+        return !u.isMock && u.clerkEnvironment === 'production'
+      }
+      if (activeFilter === 'staging') {
+        return !u.isMock && u.clerkEnvironment === 'staging'
+      }
       if (activeFilter === 'mock') {
         return Boolean(u.isMock)
       }
@@ -1245,7 +1252,31 @@ function SecretAdminPanelPage() {
       }
       return true
     })
-  }, [unifiedUsers, searchQuery, activeFilter])
+
+    if (userSortBy === 'default') return filtered
+
+    const toTimestampMs = (iso?: string | null): number | null => {
+      if (!iso) return null
+      const ms = new Date(iso).getTime()
+      return Number.isFinite(ms) && ms > 0 ? ms : null
+    }
+
+    return [...filtered].sort((a, b) => {
+      const aLoginMs = toTimestampMs(a.lastSignInAt)
+      const bLoginMs = toTimestampMs(b.lastSignInAt)
+
+      // Keep accounts that have never logged in at the bottom in both asc and desc
+      if (aLoginMs === null && bLoginMs === null) {
+        const aSeenMs = toTimestampMs(a.lastSeenAt) ?? 0
+        const bSeenMs = toTimestampMs(b.lastSeenAt) ?? 0
+        return bSeenMs - aSeenMs
+      }
+      if (aLoginMs === null) return 1
+      if (bLoginMs === null) return -1
+
+      return userSortBy === 'last_login_desc' ? bLoginMs - aLoginMs : aLoginMs - bLoginMs
+    })
+  }, [unifiedUsers, searchQuery, activeFilter, userSortBy])
 
   // Combined lightweight works list (DB works + Mock works)
   const combinedAdminWorks = useMemo(() => {
@@ -2229,6 +2260,8 @@ function SecretAdminPanelPage() {
     searchQuery,
     setSearchQuery,
     activeFilter,
+    userSortBy,
+    setUserSortBy,
     loading,
     filteredUsers,
     activeTabByUser,
