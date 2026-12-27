@@ -798,14 +798,25 @@ export const purgeUserServerFn = createServerFn({ method: 'POST' })
     // 1. Flush Supabase Database
     try {
       let targetProfileId = profileId
+      let targetUsername: string | null = null
       if (!targetProfileId) {
         const { data: found } = await admin
           .from('profiles')
-          .select('id')
+          .select('id, username')
           .eq('clerk_user_id', clerkUserId)
           .maybeSingle()
         if (found?.id) {
           targetProfileId = found.id
+          targetUsername = found.username || null
+        }
+      } else {
+        const { data: foundById } = await admin
+          .from('profiles')
+          .select('username')
+          .eq('id', targetProfileId)
+          .maybeSingle()
+        if (foundById?.username) {
+          targetUsername = foundById.username
         }
       }
 
@@ -820,6 +831,15 @@ export const purgeUserServerFn = createServerFn({ method: 'POST' })
         if (delErr) {
           report.supabaseMessage = `Supabase error: ${delErr.message}`
         } else {
+          if (targetUsername && targetUsername.trim()) {
+            const { error: unameErr } = await admin
+              .from('usernames')
+              .delete()
+              .ilike('username', targetUsername.trim())
+            if (unameErr) {
+              console.warn('[purgeUserServerFn] Could not release username from usernames table:', unameErr.message)
+            }
+          }
           report.supabaseDeleted = true
           report.supabaseMessage = 'All database records, manuscripts, and activity flushed successfully.'
         }
