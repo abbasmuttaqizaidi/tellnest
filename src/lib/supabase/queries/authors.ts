@@ -224,6 +224,22 @@ export async function syncClerkUserToProfile(params: {
     console.error('[syncClerkUserToProfile] Error syncing Clerk user:', error.message)
     throw new Error(error.message)
   }
+
+  if (data?.id) {
+    try {
+      const { notifyNewUserSignupTelegram } = await import('../../telegram.ts')
+      await notifyNewUserSignupTelegram({
+        clerkUserId: params.clerkUserId,
+        displayName: data.display_name || params.displayName,
+        username: data.username || candidateUsername,
+        email: params.email,
+        signupSource: params.signupSource || 'standard',
+      })
+    } catch (tgErr: any) {
+      console.warn('[syncClerkUserToProfile] Non-blocking Telegram signup alert error:', tgErr?.message || tgErr)
+    }
+  }
+
   return data ? { ...data, isNewUser: true } : data
 }
 

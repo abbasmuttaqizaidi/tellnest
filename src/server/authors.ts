@@ -315,6 +315,22 @@ export const saveUserOnboardingServerFn = createServerFn({ method: 'POST' })
       console.warn('[saveUserOnboardingServerFn] Non-blocking usernames reservation:', uErr)
     }
 
+    // Fallback alert only if this user's profile was first created during onboarding (syncClerkUserToProfile didn't create it)
+    if (!existingProfile?.id && profile?.id) {
+      try {
+        const { notifyNewUserSignupTelegram } = await import('../lib/telegram.ts')
+        await notifyNewUserSignupTelegram({
+          clerkUserId: data.clerkUserId,
+          displayName,
+          username: profile.username || data.username,
+          email: data.email,
+          signupSource: preferencesPayload.signup_source || 'standard',
+        })
+      } catch (tgErr: any) {
+        console.warn('[saveUserOnboardingServerFn] Non-blocking Telegram signup alert error:', tgErr?.message || tgErr)
+      }
+    }
+
     // Also update Clerk public metadata so Clerk token immediately reflects onboarding status
     try {
       const clerkSecretKey = process.env.CLERK_SECRET_KEY

@@ -1981,6 +1981,7 @@ export async function executeWriterWorkPublication(
     .maybeSingle()
 
   const normalizedPubStatus = data.publicationStatus.toLowerCase() as 'published' | 'draft' | 'archived'
+  const isFirstStoryPublish = normalizedPubStatus === 'published' && !currentWork?.published_at
   let normalizedVisibility = data.visibility.toLowerCase() as 'public' | 'unlisted' | 'draft' | 'private'
 
   // Keep publication_status & visibility aligned:
@@ -2153,6 +2154,39 @@ export async function executeWriterWorkPublication(
     void notifySearchEngines(urlsToPing).catch((pingErr: any) => {
       console.warn('[executeWriterWorkPublication] Non-blocking indexing ping notice:', pingErr?.message)
     })
+  }
+
+  // Telegram production alert when a brand-new story is published for the first time
+  if (isFirstStoryPublish) {
+    try {
+      let authorName: string | null = null
+      let authorUsername: string | null = null
+      if (updatedWork.author_id) {
+        try {
+          const { data: authorProf } = await admin
+            .from('profiles')
+            .select('display_name, username')
+            .eq('id', updatedWork.author_id)
+            .maybeSingle()
+          authorName = authorProf?.display_name || null
+          authorUsername = authorProf?.username || null
+        } catch {
+          // Ignore author lookup issues
+        }
+      }
+      const { notifyStoryPublishedTelegram } = await import('../lib/telegram.ts')
+      await notifyStoryPublishedTelegram({
+        workId: updatedWork.id,
+        title: updatedWork.title,
+        slug: updatedWork.slug,
+        authorName,
+        authorUsername,
+        visibility: updatedWork.visibility,
+        chapterCount: updatedWork.chapter_count,
+      })
+    } catch (tgErr: any) {
+      console.warn('[executeWriterWorkPublication] Non-blocking Telegram publish alert error:', tgErr?.message || tgErr)
+    }
   }
 
   clearPublicWorkCache(workUuid)
