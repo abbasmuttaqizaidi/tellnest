@@ -752,6 +752,22 @@ export async function executeCheckUsernameAvailability(deps: {
             })
             .eq('clerk_user_id', deps.currentClerkUserId)
         } else if (typeof profileTable.upsert === 'function') {
+          if (!updatedPrefs.telegramSignupAlertSent) {
+            try {
+              const { notifyNewUserSignupTelegram } = await import('../lib/telegram.ts')
+              const tgRes = await notifyNewUserSignupTelegram({
+                clerkUserId: deps.currentClerkUserId,
+                displayName: normalized,
+                username: normalized,
+                signupSource: 'standard',
+                stage: 'Step 1 Username Reserved',
+              })
+              if (tgRes.sent) {
+                updatedPrefs.telegramSignupAlertSent = true
+                updatedPrefs.telegramSignupAlertSentAt = new Date().toISOString()
+              }
+            } catch {}
+          }
           await profileTable
             .upsert(
               {

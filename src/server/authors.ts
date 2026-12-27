@@ -89,6 +89,8 @@ export const syncClerkUserServerFn = createServerFn({ method: 'POST' })
     email?: string | null
     onboardingCompleted?: boolean
     signupSource?: 'reader_gate' | 'standard'
+    preserveUnverifiedUsername?: boolean
+    stage?: string | null
   }) => {
     if (!params.clerkUserId) throw new Error('clerkUserId is required')
     return params
@@ -96,6 +98,28 @@ export const syncClerkUserServerFn = createServerFn({ method: 'POST' })
   .handler(async ({ data }) => {
     const { syncClerkUserToProfile } = await import('../lib/supabase/queries/authors.ts')
     return await syncClerkUserToProfile(data)
+  })
+
+/**
+ * Server Function: Reports users stuck on auth callback / Turnstile / retry screen in Production.
+ */
+export const reportAuthCallbackStuckServerFn = createServerFn({ method: 'POST' })
+  .validator((params: {
+    message: string
+    route?: string
+    device?: string
+  }) => ({
+    message: String(params?.message || 'Auth callback stalled').slice(0, 300),
+    route: params?.route ? String(params.route).slice(0, 120) : '/sso-callback',
+    device: params?.device ? String(params.device).slice(0, 40) : 'Unknown',
+  }))
+  .handler(async ({ data }) => {
+    try {
+      const { notifyAuthCallbackStuckTelegram } = await import('../lib/telegram.ts')
+      return await notifyAuthCallbackStuckTelegram(data)
+    } catch {
+      return { sent: false }
+    }
   })
 
 const userPresenceRateLimitMap = new Map<string, number>()
@@ -273,6 +297,7 @@ export const saveUserOnboardingServerFn = createServerFn({ method: 'POST' })
           username: data.username.toLowerCase().trim(),
           email: data.email,
           signupSource: currentPrefs.signup_source || 'standard',
+          stage: 'Onboarding Completed',
         })
         if (tgRes.sent) {
           preferencesPayload.telegramSignupAlertSent = true

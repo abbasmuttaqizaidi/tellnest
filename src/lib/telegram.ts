@@ -1,3 +1,5 @@
+const recentSignupAlertTimestamps = new Map<string, number>()
+
 export interface TelegramDispatchDeps {
   fetchImpl?: typeof fetch
   env?: Record<string, string | undefined>
@@ -102,25 +104,69 @@ export async function notifyNewUserSignupTelegram(
     username?: string | null
     email?: string | null
     signupSource?: string | null
+    stage?: string | null
   },
   deps: TelegramDispatchDeps = {}
 ): Promise<{ sent: boolean; reason?: string }> {
+  // Prevent concurrent double-alerts within the same serverless worker
+  if (!deps.fetchImpl && params.clerkUserId) {
+    const now = Date.now()
+    const lastSent = recentSignupAlertTimestamps.get(params.clerkUserId) || 0
+    if (now - lastSent < 120_000) {
+      return { sent: false, reason: 'deduped_in_worker' }
+    }
+    if (recentSignupAlertTimestamps.size > 1000) {
+      for (const [k, ts] of recentSignupAlertTimestamps.entries()) {
+        if (now - ts > 120_000) recentSignupAlertTimestamps.delete(k)
+      }
+    }
+    recentSignupAlertTimestamps.set(params.clerkUserId, now)
+  }
+
   const name = escapeTelegramHtml(params.displayName?.trim() || 'HatchPen Author')
   const handle = params.username?.trim() ? `@${escapeTelegramHtml(params.username.trim())}` : '—'
   const email = params.email?.trim() ? escapeTelegramHtml(params.email.trim()) : 'Not provided'
   const source = escapeTelegramHtml(params.signupSource?.trim() || 'standard')
+  const stage = params.stage?.trim() ? escapeTelegramHtml(params.stage.trim()) : null
   const clerkId = escapeTelegramHtml(params.clerkUserId)
 
-  const message = [
+  const lines = [
     '🟢 <b>New User Signed Up (HatchPen Prod)</b>',
     `• <b>Name:</b> ${name}`,
     `• <b>Username:</b> ${handle}`,
     `• <b>Email:</b> ${email}`,
     `• <b>Source:</b> ${source}`,
+    ...(stage ? [`• <b>Stage:</b> ${stage}`] : []),
     `• <b>Clerk ID:</b> <code>${clerkId}</code>`,
+  ]
+
+  const res = await sendTelegramNotification(lines.join('\n'), deps)
+  if (!res.sent && !deps.fetchImpl && params.clerkUserId && res.reason !== 'non-production environment') {
+    recentSignupAlertTimestamps.delete(params.clerkUserId)
+  }
+  return res
+}
+
+export async function notifyAuthCallbackStuckTelegram(
+  params: {
+    message: string
+    route?: string | null
+    device?: string | null
+  },
+  deps: TelegramDispatchDeps = {}
+): Promise<{ sent: boolean; reason?: string }> {
+  const msg = escapeTelegramHtml(params.message?.trim() || 'Unknown callback stall')
+  const route = escapeTelegramHtml(params.route?.trim() || '/sso-callback')
+  const device = escapeTelegramHtml(params.device?.trim() || 'Unknown')
+
+  const text = [
+    '⚠️ <b>User Stuck on Auth Callback (HatchPen Prod)</b>',
+    `• <b>Reason:</b> ${msg}`,
+    `• <b>Route:</b> ${route}`,
+    `• <b>Device:</b> ${device}`,
   ].join('\n')
 
-  return await sendTelegramNotification(message, deps)
+  return await sendTelegramNotification(text, deps)
 }
 
 export async function notifyStoryPublishedTelegram(

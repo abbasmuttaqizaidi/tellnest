@@ -1,7 +1,7 @@
 import { createFileRoute, useNavigate, useRouter } from '@tanstack/react-router'
 import React, { useState, useEffect, useRef } from 'react'
 import { useUser } from '@clerk/react'
-import { saveUserOnboardingServerFn, getUserOnboardingStatusServerFn } from '../server/authors'
+import { saveUserOnboardingServerFn, getUserOnboardingStatusServerFn, syncClerkUserServerFn } from '../server/authors'
 import { verifyUsernameAvailabilityServerFn } from '../server/settings'
 import { GLOBAL_CATEGORIES, GLOBAL_GENRES } from '../lib/taxonomy'
 import { generateMeta } from '../lib/seo'
@@ -98,6 +98,30 @@ export default function OnboardingPage() {
           user.primaryEmailAddress?.emailAddress?.split('@')[0]?.replace(/[^a-z0-9_]/gi, '')?.toLowerCase() ||
           ''
         setUsername(defaultUser)
+
+        // Ensure immediate Telegram signup alert even if user abandons / gets stuck on Step 1 before verifying
+        if (!existingProfile && typeof window !== 'undefined') {
+          const arrivalKey = `hatchpen_tg_arrival_${user.id}`
+          if (!sessionStorage.getItem(arrivalKey)) {
+            sessionStorage.setItem(arrivalKey, '1')
+            const emailAddr = user.primaryEmailAddress?.emailAddress || undefined
+            const fallbackHandle = defaultUser || `user_${user.id.slice(0, 8)}`
+            const fallbackName = user.fullName || user.firstName || user.username || 'HatchPen Author'
+            void syncClerkUserServerFn({
+              data: {
+                clerkUserId: user.id,
+                username: fallbackHandle,
+                displayName: fallbackName,
+                avatarUrl: user.imageUrl || '/unisex-avatar.svg',
+                email: emailAddr,
+                onboardingCompleted: false,
+                signupSource: 'standard',
+                preserveUnverifiedUsername: true,
+                stage: 'Onboarding Page (Step 1 Pending)',
+              },
+            }).catch(() => {})
+          }
+        }
 
         // Restore verified status only if user explicitly verified a pen name in DB
         const hasDbVerifiedHandle = Boolean(

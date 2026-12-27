@@ -94,6 +94,8 @@ export async function syncClerkUserToProfile(params: {
   email?: string | null
   onboardingCompleted?: boolean
   signupSource?: 'reader_gate' | 'standard'
+  preserveUnverifiedUsername?: boolean
+  stage?: string | null
 }) {
   const admin = createAdminClient()
 
@@ -120,6 +122,7 @@ export async function syncClerkUserToProfile(params: {
           username: existing.username || params.username,
           email: params.email,
           signupSource: existingPrefs.signup_source || params.signupSource || 'standard',
+          stage: params.stage || undefined,
         })
         if (tgRes.sent) {
           existingPrefs.telegramSignupAlertSent = true
@@ -200,6 +203,7 @@ export async function syncClerkUserToProfile(params: {
   }
 
   const isReaderGate = params.signupSource === 'reader_gate'
+  const markUsernameVerified = !isReaderGate && !params.preserveUnverifiedUsername
 
   const payload: Record<string, any> = {
     clerk_user_id: params.clerkUserId,
@@ -208,8 +212,8 @@ export async function syncClerkUserToProfile(params: {
     avatar_path: params.avatarUrl || null,
     is_public: true,
     account_status: 'active',
-    onboarding_completed: isReaderGate ? false : Boolean(params.onboardingCompleted),
-    is_username_verified: !isReaderGate,
+    onboarding_completed: isReaderGate || params.preserveUnverifiedUsername ? false : Boolean(params.onboardingCompleted),
+    is_username_verified: markUsernameVerified,
     last_seen_at: new Date().toISOString(),
     preferences: {
       signup_source: params.signupSource || 'standard',
@@ -261,6 +265,7 @@ export async function syncClerkUserToProfile(params: {
         username: data.username || candidateUsername,
         email: params.email,
         signupSource: params.signupSource || 'standard',
+        stage: params.stage || undefined,
       })
       if (tgRes.sent) {
         await admin

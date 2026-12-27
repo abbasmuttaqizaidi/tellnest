@@ -13,7 +13,11 @@ import {
   markOAuthInFlight,
   sanitizeInternalReturnUrl,
 } from '../lib/authSession'
-import { getUserOnboardingStatusServerFn } from '../server/authors'
+import {
+  getUserOnboardingStatusServerFn,
+  syncClerkUserServerFn,
+  reportAuthCallbackStuckServerFn,
+} from '../server/authors'
 import { clearClientAuthUserCache } from './__root'
 
 export const Route = createFileRoute('/sso-callback')({
@@ -38,6 +42,7 @@ export default function SSOCallbackPage() {
   const hadOAuthParamsOnMountRef = useRef<boolean>(false)
   const hasRedirectedRef = useRef(false)
   const autoRetryCountRef = useRef(0)
+  const stuckAlertSentRef = useRef(false)
 
   // 1. Capture initial presence of OAuth params on mount and keep OAuth-in-flight marker alive
   useEffect(() => {
@@ -141,6 +146,38 @@ export default function SSOCallbackPage() {
             return
           }
 
+          // Fire-and-forget signup arrival alert so even users who abandon Step 1 trigger a Telegram alert
+          if (typeof window !== 'undefined') {
+            const arrivalKey = `hatchpen_tg_arrival_${user.id}`
+            if (!sessionStorage.getItem(arrivalKey)) {
+              sessionStorage.setItem(arrivalKey, '1')
+              const emailAddr = user.primaryEmailAddress?.emailAddress || undefined
+              const fallbackUser =
+                user.username ||
+                emailAddr?.split('@')[0]?.replace(/[^a-z0-9_]/gi, '')?.toLowerCase() ||
+                `user_${user.id.slice(0, 8)}`
+              const fallbackName = user.fullName || user.firstName || user.username || 'HatchPen Author'
+              const rawSource =
+                (sessionStorage.getItem('hatchpen_signup_source') || localStorage.getItem('hatchpen_signup_source')) as
+                  | 'reader_gate'
+                  | 'standard'
+                  | null
+              void syncClerkUserServerFn({
+                data: {
+                  clerkUserId: user.id,
+                  username: fallbackUser,
+                  displayName: fallbackName,
+                  avatarUrl: user.imageUrl || '/unisex-avatar.svg',
+                  email: emailAddr,
+                  onboardingCompleted: false,
+                  signupSource: rawSource || 'standard',
+                  preserveUnverifiedUsername: true,
+                  stage: 'Clerk Callback Arrived (Step 1 Pending)',
+                },
+              }).catch(() => {})
+            }
+          }
+
           // Incomplete profile: Database ground truth takes precedence for existing records
           const prefs = (profile?.preferences as Record<string, any>) || {}
           const signupSource =
@@ -236,6 +273,17 @@ export default function SSOCallbackPage() {
       if (hasRedirectedRef.current) return
       if (!hasPendingClerkOAuthState(clerk)) {
         clearOAuthInFlight()
+      }
+      if (!stuckAlertSentRef.current) {
+        stuckAlertSentRef.current = true
+        const device = typeof window !== 'undefined' && window.innerWidth < 768 ? 'Mobile' : 'Desktop'
+        void reportAuthCallbackStuckServerFn({
+          data: {
+            message,
+            route: '/sso-callback',
+            device,
+          },
+        }).catch(() => {})
       }
       setCallbackStalled(true)
       setStatusText(message)

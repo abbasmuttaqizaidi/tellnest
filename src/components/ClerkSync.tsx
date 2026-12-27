@@ -89,14 +89,10 @@ export function ClerkSync() {
       } catch {}
     }
 
-    // If user has not completed onboarding, do NOT prematurely auto-sync a default username!
-    // The UserOnboardingModal will handle initial profile creation with the author's chosen pen name.
-    if (typeof window !== 'undefined') {
-      const isActive = sessionStorage.getItem('hatchpen_onboarding_active') === 'true'
-      if (!isCompleted && isActive) {
-        return
-      }
-    }
+    const isOnboardingPending =
+      typeof window !== 'undefined' &&
+      !isCompleted &&
+      sessionStorage.getItem('hatchpen_onboarding_active') === 'true'
 
     isSyncingRef.current = user.id
 
@@ -126,8 +122,14 @@ export function ClerkSync() {
             displayName,
             avatarUrl: user.imageUrl || '/unisex-avatar.svg',
             email: user.primaryEmailAddress?.emailAddress || undefined,
-            onboardingCompleted: signupSource === 'reader_gate' ? false : isCompleted,
+            onboardingCompleted: isOnboardingPending ? false : signupSource === 'reader_gate' ? false : isCompleted,
             signupSource,
+            preserveUnverifiedUsername: isOnboardingPending || !isCompleted,
+            stage: isOnboardingPending
+              ? 'Onboarding Modal Opened (Step 1 Pending)'
+              : isCompleted
+                ? 'Clerk Returned'
+                : 'Clerk Returned (Step 1 Pending)',
           },
         })
 
@@ -161,11 +163,13 @@ export function ClerkSync() {
           if ((synced as any).isNewUser && typeof window !== 'undefined') {
             window.dispatchEvent(new CustomEvent('hatchpen:user-registered', { detail: { userId: user.id } }))
           }
-          if (synced.display_name) {
-            setUserDisplayName(synced.display_name)
-          }
-          if (synced.username) {
-            setUserProfileUsername(synced.username)
+          if (!isOnboardingPending) {
+            if (synced.display_name) {
+              setUserDisplayName(synced.display_name)
+            }
+            if (synced.username) {
+              setUserProfileUsername(synced.username)
+            }
           }
         }
 
