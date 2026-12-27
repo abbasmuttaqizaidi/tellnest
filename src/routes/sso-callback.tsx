@@ -146,6 +146,15 @@ export default function SSOCallbackPage() {
             return
           }
 
+          // Incomplete profile: Database ground truth takes precedence for existing records
+          const prefs = (profile?.preferences as Record<string, any>) || {}
+          const signupSource =
+            prefs.signup_source ||
+            (typeof window !== 'undefined'
+              ? sessionStorage.getItem('hatchpen_signup_source') || localStorage.getItem('hatchpen_signup_source')
+              : null) ||
+            'standard'
+
           // Fire-and-forget signup arrival alert so even users who abandon Step 1 trigger a Telegram alert
           if (typeof window !== 'undefined') {
             const arrivalKey = `hatchpen_tg_arrival_${user.id}`
@@ -157,11 +166,6 @@ export default function SSOCallbackPage() {
                 emailAddr?.split('@')[0]?.replace(/[^a-z0-9_]/gi, '')?.toLowerCase() ||
                 `user_${user.id.slice(0, 8)}`
               const fallbackName = user.fullName || user.firstName || user.username || 'HatchPen Author'
-              const rawSource =
-                (sessionStorage.getItem('hatchpen_signup_source') || localStorage.getItem('hatchpen_signup_source')) as
-                  | 'reader_gate'
-                  | 'standard'
-                  | null
               void syncClerkUserServerFn({
                 data: {
                   clerkUserId: user.id,
@@ -170,22 +174,13 @@ export default function SSOCallbackPage() {
                   avatarUrl: user.imageUrl || '/unisex-avatar.svg',
                   email: emailAddr,
                   onboardingCompleted: false,
-                  signupSource: rawSource || 'standard',
+                  signupSource: signupSource === 'reader_gate' ? 'reader_gate' : 'standard',
                   preserveUnverifiedUsername: true,
                   stage: 'Clerk Callback Arrived (Step 1 Pending)',
                 },
               }).catch(() => {})
             }
           }
-
-          // Incomplete profile: Database ground truth takes precedence for existing records
-          const prefs = (profile?.preferences as Record<string, any>) || {}
-          const signupSource =
-            prefs.signup_source ||
-            (typeof window !== 'undefined'
-              ? sessionStorage.getItem('hatchpen_signup_source') || localStorage.getItem('hatchpen_signup_source')
-              : null) ||
-            'standard'
 
           if (signupSource === 'reader_gate') {
             const saved = typeof window !== 'undefined' ? sessionStorage.getItem('hatchpen_auth_return_url') : null

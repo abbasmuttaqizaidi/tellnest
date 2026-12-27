@@ -203,7 +203,6 @@ export async function syncClerkUserToProfile(params: {
   }
 
   const isReaderGate = params.signupSource === 'reader_gate'
-  const markUsernameVerified = !isReaderGate && !params.preserveUnverifiedUsername
 
   const payload: Record<string, any> = {
     clerk_user_id: params.clerkUserId,
@@ -212,13 +211,18 @@ export async function syncClerkUserToProfile(params: {
     avatar_path: params.avatarUrl || null,
     is_public: true,
     account_status: 'active',
-    onboarding_completed: isReaderGate || params.preserveUnverifiedUsername ? false : Boolean(params.onboardingCompleted),
-    is_username_verified: markUsernameVerified,
+    onboarding_completed: isReaderGate ? false : Boolean(params.onboardingCompleted),
+    is_username_verified: !isReaderGate,
     last_seen_at: new Date().toISOString(),
     preferences: {
       signup_source: params.signupSource || 'standard',
       reader_gate_converted: false,
     },
+  }
+
+  if (params.preserveUnverifiedUsername) {
+    payload.onboarding_completed = false
+    payload.is_username_verified = false
   }
 
   if (params.bio !== undefined) {
