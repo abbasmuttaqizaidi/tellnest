@@ -212,7 +212,7 @@ export const saveUserOnboardingServerFn = createServerFn({ method: 'POST' })
     // Query existing profile to preserve any existing preferences (e.g. reading settings)
     const { data: existingProfile } = await admin
       .from('profiles')
-      .select('id, preferences')
+      .select('id, preferences, created_at')
       .eq('clerk_user_id', data.clerkUserId)
       .maybeSingle()
 
@@ -257,6 +257,29 @@ export const saveUserOnboardingServerFn = createServerFn({ method: 'POST' })
         preferencesPayload.welcomeEmailSentAt = new Date().toISOString()
       } catch (emailErr) {
         console.warn('[saveUserOnboardingServerFn] Non-blocking welcome email dispatch error:', emailErr)
+      }
+    }
+
+    // Notify Telegram once if alert wasn't already sent for this newly created/recent account
+    const existingCreatedMs = existingProfile?.created_at ? new Date(existingProfile.created_at).getTime() : 0
+    const isNewOrRecentOnboarding =
+      !existingProfile?.id || (existingCreatedMs > 0 && Date.now() - existingCreatedMs < 30 * 60_000)
+    if (!currentPrefs.telegramSignupAlertSent && isNewOrRecentOnboarding) {
+      try {
+        const { notifyNewUserSignupTelegram } = await import('../lib/telegram.ts')
+        const tgRes = await notifyNewUserSignupTelegram({
+          clerkUserId: data.clerkUserId,
+          displayName,
+          username: data.username.toLowerCase().trim(),
+          email: data.email,
+          signupSource: currentPrefs.signup_source || 'standard',
+        })
+        if (tgRes.sent) {
+          preferencesPayload.telegramSignupAlertSent = true
+          preferencesPayload.telegramSignupAlertSentAt = new Date().toISOString()
+        }
+      } catch (tgErr: any) {
+        console.warn('[saveUserOnboardingServerFn] Non-blocking Telegram signup alert error:', tgErr?.message || tgErr)
       }
     }
 
@@ -313,22 +336,6 @@ export const saveUserOnboardingServerFn = createServerFn({ method: 'POST' })
         .upsert({ username: data.username.toLowerCase().trim() }, { onConflict: 'username' })
     } catch (uErr) {
       console.warn('[saveUserOnboardingServerFn] Non-blocking usernames reservation:', uErr)
-    }
-
-    // Fallback alert only if this user's profile was first created during onboarding (syncClerkUserToProfile didn't create it)
-    if (!existingProfile?.id && profile?.id) {
-      try {
-        const { notifyNewUserSignupTelegram } = await import('../lib/telegram.ts')
-        await notifyNewUserSignupTelegram({
-          clerkUserId: data.clerkUserId,
-          displayName,
-          username: profile.username || data.username,
-          email: data.email,
-          signupSource: preferencesPayload.signup_source || 'standard',
-        })
-      } catch (tgErr: any) {
-        console.warn('[saveUserOnboardingServerFn] Non-blocking Telegram signup alert error:', tgErr?.message || tgErr)
-      }
     }
 
     // Also update Clerk public metadata so Clerk token immediately reflects onboarding status

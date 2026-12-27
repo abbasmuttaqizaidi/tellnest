@@ -100,13 +100,40 @@ export async function syncClerkUserToProfile(params: {
   // 1. Check if user profile already exists
   const { data: existing } = await admin
     .from('profiles')
-    .select('id, clerk_user_id, username, display_name, avatar_path, bio, is_public, account_status, onboarding_completed, is_username_verified, preferences')
+    .select('id, clerk_user_id, username, display_name, avatar_path, bio, is_public, account_status, onboarding_completed, is_username_verified, preferences, created_at')
     .eq('clerk_user_id', params.clerkUserId)
     .maybeSingle()
 
   if (existing) {
     const existingPrefs = (existing.preferences as Record<string, any>) || {}
     const isExistingReaderGate = existingPrefs.signup_source === 'reader_gate' && !existing.onboarding_completed
+
+    // If profile row was created seconds ago by username reservation before ClerkSync ran, emit signup alert once
+    const existingCreatedMs = existing.created_at ? new Date(existing.created_at).getTime() : 0
+    const isRecentProfile = existingCreatedMs > 0 && Date.now() - existingCreatedMs < 30 * 60_000
+    if (!existingPrefs.telegramSignupAlertSent && isRecentProfile) {
+      try {
+        const { notifyNewUserSignupTelegram } = await import('../../telegram.ts')
+        const tgRes = await notifyNewUserSignupTelegram({
+          clerkUserId: params.clerkUserId,
+          displayName: existing.display_name || params.displayName,
+          username: existing.username || params.username,
+          email: params.email,
+          signupSource: existingPrefs.signup_source || params.signupSource || 'standard',
+        })
+        if (tgRes.sent) {
+          existingPrefs.telegramSignupAlertSent = true
+          existingPrefs.telegramSignupAlertSentAt = new Date().toISOString()
+          await admin
+            .from('profiles')
+            .update({ preferences: existingPrefs })
+            .eq('id', existing.id)
+          existing.preferences = existingPrefs
+        }
+      } catch (tgErr: any) {
+        console.warn('[syncClerkUserToProfile] Non-blocking Telegram signup alert error:', tgErr?.message || tgErr)
+      }
+    }
 
     // If incoming signup source is reader_gate and profile has not completed onboarding, persist reader_gate into preferences
     if (params.signupSource === 'reader_gate' && !existing.onboarding_completed && existingPrefs.signup_source !== 'reader_gate') {
@@ -228,13 +255,25 @@ export async function syncClerkUserToProfile(params: {
   if (data?.id) {
     try {
       const { notifyNewUserSignupTelegram } = await import('../../telegram.ts')
-      await notifyNewUserSignupTelegram({
+      const tgRes = await notifyNewUserSignupTelegram({
         clerkUserId: params.clerkUserId,
         displayName: data.display_name || params.displayName,
         username: data.username || candidateUsername,
         email: params.email,
         signupSource: params.signupSource || 'standard',
       })
+      if (tgRes.sent) {
+        await admin
+          .from('profiles')
+          .update({
+            preferences: {
+              ...payload.preferences,
+              telegramSignupAlertSent: true,
+              telegramSignupAlertSentAt: new Date().toISOString(),
+            },
+          })
+          .eq('id', data.id)
+      }
     } catch (tgErr: any) {
       console.warn('[syncClerkUserToProfile] Non-blocking Telegram signup alert error:', tgErr?.message || tgErr)
     }
