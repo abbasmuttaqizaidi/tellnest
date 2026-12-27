@@ -3,7 +3,7 @@ export interface TelegramDispatchDeps {
   env?: Record<string, string | undefined>
 }
 
-function escapeTelegramHtml(value: string | null | undefined): string {
+export function escapeTelegramHtml(value: string | null | undefined): string {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -155,4 +155,58 @@ export async function notifyStoryPublishedTelegram(
   ].join('\n')
 
   return await sendTelegramNotification(message, deps)
+}
+
+/**
+ * Sends a direct HTML reply to an authorized Telegram chat (used by webhook commands).
+ */
+export async function sendTelegramReply(
+  params: {
+    chatId: string | number
+    textHtml: string
+    replyToMessageId?: number
+  },
+  deps: TelegramDispatchDeps = {}
+): Promise<{ sent: boolean; reason?: string }> {
+  const env = deps.env || (typeof process !== 'undefined' ? process.env : {})
+  const botToken = String(env.TELEGRAM_BOT_TOKEN || '').trim()
+  if (!botToken) {
+    return { sent: false, reason: 'TELEGRAM_BOT_TOKEN not configured' }
+  }
+
+  const text =
+    params.textHtml.length > 3950
+      ? `${params.textHtml.slice(0, 3920)}\n\n<i>…truncated</i>`
+      : params.textHtml
+
+  const fetchFn = deps.fetchImpl || fetch
+  const endpoint = `https://api.telegram.org/bot${botToken}/sendMessage`
+
+  try {
+    const res = await fetchFn(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: params.chatId,
+        text,
+        parse_mode: 'HTML',
+        disable_web_page_preview: true,
+        ...(params.replyToMessageId ? { reply_to_message_id: params.replyToMessageId } : {}),
+      }),
+      signal:
+        typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+          ? AbortSignal.timeout(4500)
+          : undefined,
+    })
+
+    if (!res.ok) {
+      const bodyText = await res.text().catch(() => '')
+      console.warn(`[telegram] Reply API returned HTTP ${res.status}:`, bodyText.slice(0, 200))
+      return { sent: false, reason: `HTTP ${res.status}` }
+    }
+    return { sent: true }
+  } catch (err: any) {
+    console.warn('[telegram] Failed sending reply:', err?.message || err)
+    return { sent: false, reason: err?.message || 'request failed' }
+  }
 }

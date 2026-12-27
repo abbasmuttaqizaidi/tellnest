@@ -148,6 +148,10 @@ const config = defineConfig({
           route: '/api/verify-payment',
           handler: './src/server/razorpay-verify-payment-handler.ts',
         },
+        {
+          route: '/api/telegram/webhook',
+          handler: './src/server/telegram-webhook-handler.ts',
+        },
       ],
       errorHandler: './src/error.ts',
       vercel: {
