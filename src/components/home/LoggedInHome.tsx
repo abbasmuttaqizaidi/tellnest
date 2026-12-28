@@ -1007,106 +1007,15 @@ export default function LoggedInHome({ forcedView, loaderData }: LoggedInHomePro
             className="flex items-stretch gap-3 sm:gap-3.5 overflow-x-auto scroll-smooth py-1 px-0.5 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]"
             style={{ scrollSnapType: 'x mandatory' }}
           >
-            {forYouRecommendations.map(({ work }) => {
-              const wSlug = getWorkSlug(work)
-              const saved = isWorkSaved(work.id)
-              return (
-                <div
-                  key={work.id}
-                  style={{ scrollSnapAlign: 'start' }}
-                  className="w-[145px] sm:w-[160px] md:w-[170px] shrink-0 flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-xs hover:shadow-md transition-all duration-300 overflow-hidden group active:scale-[0.98]"
-                >
-                  {/* Cover with badge */}
-                  <div className="relative aspect-[2/3] w-full overflow-hidden bg-[var(--bg-subtle)]">
-                    <Link
-                      to="/works/$workId"
-                      params={{ workId: wSlug }}
-                      preload="intent"
-                      className="block w-full h-full no-underline"
-                    >
-                      <OptimizedImage
-                        src={work.cover}
-                        alt={work.title}
-                        width={200}
-                        height={300}
-                        containerClassName="w-full h-full"
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                      />
-                    </Link>
-
-                    {/* ── TOP-LEFT: Genre Badge ── */}
-                    {work.genre && (
-                      <span className="absolute top-2 left-2 z-10 rounded-md bg-black/75 dark:bg-black/85 backdrop-blur-md px-2 py-0.5 text-[9px] font-mono font-medium text-white tracking-wide border border-white/15 shadow-xs">
-                        {work.genre}
-                      </span>
-                    )}
-
-                    {/* ── TOP-RIGHT: Bookmark Pill Button ── */}
-                    <button
-                      type="button"
-                      onClick={() => toggleSaveWork(work.id)}
-                      className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/60 backdrop-blur-md text-white flex items-center justify-center hover:bg-black transition-colors cursor-pointer z-10"
-                      title={saved ? 'Remove Bookmark' : 'Save to Shelf'}
-                    >
-                      <Bookmark className={`h-3 w-3 ${saved ? 'fill-amber-400 text-amber-400' : ''}`} />
-                    </button>
-
-                    {/* ── BOTTOM-LEFT: Chapter count ── */}
-                    <div className="absolute bottom-2 left-2 z-10 bg-black/75 text-white font-mono text-[8.5px] px-1.5 py-0.5 rounded backdrop-blur-2xs border border-white/10">
-                      {work.publishedChaptersCount ?? work.chaptersCount ?? 0} Ch
-                    </div>
-
-                    {/* ── BOTTOM-RIGHT: Status Badge (Ongoing, Completed, etc.) ── */}
-                    {(work.status || work.publicationStatus) && (
-                      <span className="absolute bottom-2 right-2 z-10 inline-flex items-center rounded-md bg-black/80 dark:bg-black/90 backdrop-blur-md px-1.5 sm:px-2 py-0.5 text-[8.5px] sm:text-[9px] font-mono font-semibold text-white uppercase tracking-wider border border-white/15 shadow-xs">
-                        <span>{work.status || work.publicationStatus || 'Ongoing'}</span>
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Card Content */}
-                  <div className="p-2.5 sm:p-3 flex-1 flex flex-col justify-between space-y-2">
-                    <div className="space-y-1">
-                      <Link
-                        to="/works/$workId"
-                        params={{ workId: wSlug }}
-                        preload="intent"
-                        className="block no-underline text-inherit group-hover:underline"
-                      >
-                        <h4 className="font-serif text-xs sm:text-[13px] font-bold text-[var(--ink-primary)] leading-tight line-clamp-1">
-                          {work.title}
-                        </h4>
-                      </Link>
-
-                      <div className="flex items-center justify-between font-mono text-[10px] text-[var(--ink-muted)]">
-                        <span className="truncate">{work.author.name}</span>
-                        <span className="shrink-0 text-[9px] text-[var(--ink-faint)]">
-                          {work.category}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="pt-1.5 border-t border-[var(--border-subtle)] flex items-center justify-between text-[10px] font-mono">
-                      <span className="text-[9px] text-[var(--ink-faint)]">
-                        {formatViewCount(work.totalReads, true)} reads
-                      </span>
-
-                      <Link
-                        to="/read/$workId/$chapterId"
-                        params={{
-                          workId: wSlug,
-                          chapterId: work.chapters?.[0]?.id || 'ch-1',
-                        }}
-                        preload="intent"
-                        className="inline-flex items-center gap-0.5 font-mono text-[9px] uppercase font-semibold text-[var(--ink-primary)] hover:underline no-underline"
-                      >
-                        Read →
-                      </Link>
-                    </div>
-                  </div>
-                </div>
-              )
-            })}
+            {forYouRecommendations.map(({ work }, idx) => (
+              <HomeStoryCard
+                key={work.id}
+                work={work}
+                priority={idx < 5}
+                topLeftBadgeTitle={`${formatViewCount(work.totalReads, false)} Reads`}
+                topLeftBadge={<span>{formatViewCount(work.totalReads, true)} Reads</span>}
+              />
+            ))}
           </div>
         ) : !isUserLoaded || isLoadingSignals || (isWorksLoading && works.length === 0) ? (
           <SectionCarouselSkeleton count={5} />
@@ -1205,7 +1114,7 @@ export default function LoggedInHome({ forcedView, loaderData }: LoggedInHomePro
       {/* =========================================================================
           SECTION: NEW VOICES (AUTHENTICATED FIVE-MONTH DISCOVERY SHOWCASE)
           ========================================================================= */}
-      <section id="new-voices" className="w-full space-y-5" style={{ contentVisibility: 'auto', containIntrinsicSize: '650px' }}>
+      <section id="new-voices" className="w-full space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-3 border-b border-[var(--border-subtle)]">
           <div className="space-y-1">
             <h3 className="font-serif text-2xl sm:text-3xl font-bold text-[var(--ink-primary)] tracking-tight">
@@ -1227,107 +1136,24 @@ export default function LoggedInHome({ forcedView, loaderData }: LoggedInHomePro
         </div>
 
         {newVoicesWorksList.length > 0 ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 sm:gap-6">
-            {newVoicesWorksList.map((work) => {
-              const wSlug = getWorkSlug(work)
-              const saved = isWorkSaved(work.id)
-              const pubDate = work.publishedAt
-              return (
-                <div
-                  key={work.id}
-                  className="rounded-2xl border border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-xs hover:shadow-md transition-all duration-300 flex flex-col overflow-hidden group active:scale-[0.98]"
-                >
-                  {/* Cover with badge */}
-                  <div className="relative aspect-[2/3] overflow-hidden bg-[var(--bg-subtle)]">
-                    <Link
-                      to="/works/$workId"
-                      params={{ workId: wSlug }}
-                      preload="intent"
-                      className="block w-full h-full no-underline"
-                    >
-                      <OptimizedImage
-                        src={work.cover}
-                        alt={work.title}
-                        width={260}
-                        height={390}
-                        containerClassName="w-full h-full"
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                      />
-                    </Link>
-
-                    {/* ── TOP-LEFT: Genre Badge ── */}
-                    {work.genre && (
-                      <span className="absolute top-2.5 left-2.5 z-10 rounded-md bg-black/75 dark:bg-black/85 backdrop-blur-md px-2 py-0.5 text-[9px] font-mono font-medium text-white tracking-wide border border-white/15 shadow-xs">
-                        {work.genre}
-                      </span>
-                    )}
-
-                    {/* ── TOP-RIGHT: Bookmark Pill Button ── */}
-                    <button
-                      type="button"
-                      onClick={() => toggleSaveWork(work.id)}
-                      className="absolute top-2.5 right-2.5 w-8 h-8 rounded-full bg-black/60 backdrop-blur-md text-white flex items-center justify-center hover:bg-black transition-colors cursor-pointer z-10"
-                      title={saved ? 'Remove Bookmark' : 'Save to Shelf'}
-                    >
-                      <Bookmark className={`h-3.5 w-3.5 ${saved ? 'fill-amber-400 text-amber-400' : ''}`} />
-                    </button>
-
-                    {/* ── BOTTOM-LEFT: Chapter count ── */}
-                    <div className="absolute bottom-2 left-2 bg-black/75 text-white font-mono text-[9px] px-1.5 py-0.5 rounded backdrop-blur-2xs border border-white/10">
-                      {work.publishedChaptersCount ?? work.chaptersCount} Ch
-                    </div>
-
-                    {/* ── BOTTOM-RIGHT: Status Badge (Ongoing, Completed, etc.) ── */}
-                    {(work.status || work.publicationStatus) && (
-                      <span className="absolute bottom-2 right-2 z-10 inline-flex items-center rounded-md bg-black/80 dark:bg-black/90 backdrop-blur-md px-1.5 sm:px-2 py-0.5 text-[9px] font-mono font-semibold text-white uppercase tracking-wider border border-white/15 shadow-xs">
-                        <span>{work.status || work.publicationStatus || 'Ongoing'}</span>
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Card Content */}
-                  <div className="p-3.5 flex-1 flex flex-col justify-between space-y-2.5">
-                    <div className="space-y-1.5">
-                      <Link
-                        to="/works/$workId"
-                        params={{ workId: wSlug }}
-                        preload="intent"
-                        className="block no-underline text-inherit group-hover:underline"
-                      >
-                        <h4 className="font-serif text-sm font-bold text-[var(--ink-primary)] leading-snug line-clamp-1">
-                          {work.title}
-                        </h4>
-                      </Link>
-
-                      <div className="flex items-center justify-between font-mono text-[11px] text-[var(--ink-muted)]">
-                        <span className="truncate">{work.author.name}</span>
-                        <span className="shrink-0 text-[10px] text-[var(--ink-faint)]">
-                          {work.category}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between">
-                      {/* <span className="font-mono text-[10px] text-[var(--ink-faint)] truncate">
-                        {pubDate ? new Date(pubDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : 'Debut'}
-                      </span> */}
-
-                      <Link
-                        to="/read/$workId/$chapterId"
-                        params={{
-                          workId: wSlug,
-                          chapterId: work.chapters?.[0]?.id || 'ch-1',
-                        }}
-                        preload="intent"
-                        className="inline-flex items-center gap-1 font-mono text-[10px] uppercase font-semibold text-[var(--ink-primary)] hover:underline no-underline"
-                      >
-                        Read Ch 1 →
-                      </Link>
-                    </div>
-                  </div>
-                </div>
-              )
-            })}
+          <div
+            className="flex items-stretch gap-3 sm:gap-3.5 overflow-x-auto scroll-smooth py-1 px-0.5 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]"
+            style={{ scrollSnapType: 'x mandatory' }}
+          >
+            {newVoicesWorksList.map((work, idx) => (
+              <HomeStoryCard
+                key={work.id}
+                work={work}
+                priority={idx < 5}
+                topLeftBadgeTitle={`${formatViewCount(work.totalReads, false)} Reads`}
+                topLeftBadge={
+                  <>
+                    <span className="text-emerald-400 font-extrabold">New</span>
+                    <span>{formatViewCount(work.totalReads, true)} Reads</span>
+                  </>
+                }
+              />
+            ))}
           </div>
         ) : isNewVoicesLoading ? (
           <NewVoicesGridSkeleton count={5} />
@@ -1388,7 +1214,7 @@ export default function LoggedInHome({ forcedView, loaderData }: LoggedInHomePro
       {/* =========================================================================
           SECTION 4: READING SHELF
           ========================================================================= */}
-      <section id="saved-shelf" className="w-full space-y-5" style={{ contentVisibility: 'auto', containIntrinsicSize: '450px' }}>
+      <section id="saved-shelf" className="w-full space-y-5">
         <div className="flex items-center justify-between pb-3 border-b border-[var(--border-subtle)]">
           <div>
             <h3 className="font-serif text-xl sm:text-2xl font-bold text-[var(--ink-primary)]">
@@ -1406,90 +1232,21 @@ export default function LoggedInHome({ forcedView, loaderData }: LoggedInHomePro
           </Link>
         </div>
 
-        {/* Dynamic & Aesthetic Reading Shelf Grid */}
+        {/* Dynamic & Aesthetic Reading Shelf Row */}
         {savedWorks.length > 0 ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-7 gap-4">
-            {savedWorks.map((work) => {
-              const wSlug = getWorkSlug(work)
-              return (
-                <Link
-                  key={work.id}
-                  to="/works/$workId"
-                  params={{ workId: wSlug }}
-                  preload="intent"
-                  className="group block cursor-pointer no-underline text-inherit"
-                >
-                  <div className="relative aspect-[2/3] rounded-xl overflow-hidden shadow-xs group-hover:shadow-md transition-all duration-300 mb-2 border border-[var(--border-subtle)] bg-[var(--bg-subtle)]">
-                    <OptimizedImage
-                      src={work.cover}
-                      alt={work.title}
-                      width={200}
-                      height={300}
-                      containerClassName="w-full h-full"
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                    />
-
-                    {/* ── TOP-LEFT: Genre Badge ── */}
-                    {work.genre && (
-                      <span className="absolute top-2 left-2 z-10 rounded bg-black/75 backdrop-blur-md px-1.5 py-0.5 text-[8.5px] font-mono font-medium text-white border border-white/15 shadow-xs">
-                        {work.genre}
-                      </span>
-                    )}
-
-                    {/* ── BOTTOM-LEFT: Chapter count ── */}
-                    <div className="absolute bottom-2 left-2 z-10 bg-black/75 text-white font-mono text-[8.5px] px-1.5 py-0.5 rounded backdrop-blur-2xs border border-white/10">
-                      {work.publishedChaptersCount ?? work.chaptersCount ?? 0} Ch
-                    </div>
-
-                    {/* ── BOTTOM-RIGHT: Status Badge ── */}
-                    {(work.status || (work as any).publicationStatus) && (
-                      <span className="absolute bottom-2 right-2 z-10 inline-flex items-center rounded bg-black/80 backdrop-blur-md px-1.5 py-0.5 text-[8.5px] font-mono font-semibold text-white uppercase tracking-wider border border-white/15 shadow-xs">
-                        <span>{work.status || (work as any).publicationStatus || 'Ongoing'}</span>
-                      </span>
-                    )}
-                  </div>
-                  <h5 className="font-serif text-xs sm:text-sm font-semibold text-[var(--ink-primary)] leading-snug line-clamp-1 group-hover:underline">
-                    {work.title}
-                  </h5>
-                  <span className="font-mono text-[10px] text-[var(--ink-muted)] block mt-0.5 truncate">
-                    {work.author.name}
-                  </span>
-                </Link>
-              )
-            })}
-
-            {/* Aesthetic Empty Shelf Slots */}
-            {savedWorks.length < 6 &&
-              Array.from({ length: Math.max(0, 6 - savedWorks.length) }).map((_, idx) => (
-                <Link
-                  key={`empty-slot-${idx}`}
-                  to="/discover"
-                  className="hidden xl:flex aspect-[2/3] rounded-xl border border-dashed border-[var(--border-subtle)]/70 bg-[var(--bg-surface)]/30 hover:bg-[var(--bg-surface)]/70 hover:border-[var(--border-subtle)] transition-all flex-col items-center justify-center text-center p-3 cursor-pointer group no-underline text-inherit"
-                >
-                  <div className="w-8 h-8 rounded-full border border-dashed border-[var(--border-subtle)] flex items-center justify-center text-[var(--ink-faint)] group-hover:text-[var(--ink-muted)] mb-1.5 transition-colors">
-                    <span className="text-base font-light">+</span>
-                  </div>
-                  <span className="font-mono text-[11px] text-[var(--ink-faint)] group-hover:text-[var(--ink-muted)] transition-colors">
-                    Add Book
-                  </span>
-                </Link>
-              ))}
-
-            {/* Action Card to Discover More */}
-            <Link
-              to="/discover"
-              className="aspect-[2/3] rounded-xl bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] border border-dashed border-[var(--border-strong)] flex flex-col items-center justify-center text-center p-3 transition-colors cursor-pointer group no-underline text-inherit"
-            >
-              <div className="w-10 h-10 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--ink-primary)] mb-2 shadow-2xs group-hover:scale-110 transition-transform">
-                <Search className="h-4 w-4" />
-              </div>
-              <span className="font-mono text-xs font-semibold text-[var(--ink-primary)]">
-                Browse More
-              </span>
-              <span className="font-mono text-[10px] text-[var(--ink-muted)] mt-0.5">
-                Explore Catalog
-              </span>
-            </Link>
+          <div
+            className="flex items-stretch gap-3 sm:gap-3.5 overflow-x-auto scroll-smooth py-1 px-0.5 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]"
+            style={{ scrollSnapType: 'x mandatory' }}
+          >
+            {savedWorks.map((work, idx) => (
+              <HomeStoryCard
+                key={work.id}
+                work={work}
+                priority={idx < 5}
+                topLeftBadgeTitle={`${formatViewCount(work.totalReads, false)} Reads`}
+                topLeftBadge={<span>{formatViewCount(work.totalReads, true)} Reads</span>}
+              />
+            ))}
           </div>
         ) : (
           /* Honest, Authentic Empty State connected to Database */

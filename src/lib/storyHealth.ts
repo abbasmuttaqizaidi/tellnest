@@ -1,3 +1,5 @@
+export const MIN_SYNOPSIS_WORDS = 50
+
 export interface StoryHealthInput {
   cover?: string | null
   hasCustomCover?: boolean
@@ -21,8 +23,19 @@ export interface StoryHealthResult {
   totalCount: number
   percentage: number
   isComplete: boolean
+  synopsisWordCount: number
+  minSynopsisWords: number
   checks: StoryHealthCheck[]
   missingLabels: string[]
+}
+
+/**
+ * Counts whitespace-delimited words in a synopsis string.
+ */
+export function countSynopsisWords(text: string | null | undefined): number {
+  const clean = String(text ?? '').trim()
+  if (!clean) return 0
+  return clean.split(/\s+/).filter(Boolean).length
 }
 
 /**
@@ -49,7 +62,8 @@ export function hasRealBookCover(
 }
 
 /**
- * Evaluates current Story Health across Cover Photo, Synopsis/Overview, Category, Genre, and Thematic Tags.
+ * Evaluates current Story Health across Cover Photo, Synopsis/Overview (min 10 words),
+ * Category, Genre, and Thematic Tags.
  */
 export function evaluateStoryHealth(
   story: StoryHealthInput | null | undefined,
@@ -61,7 +75,13 @@ export function evaluateStoryHealth(
     options?.defaultCoverAsset
   )
   const rawSynopsis = story?.synopsis ?? story?.description ?? story?.fullDescription ?? ''
-  const hasSynopsis = Boolean(String(rawSynopsis).trim())
+  const synopsisWordCount = countSynopsisWords(rawSynopsis)
+  const hasSynopsis = synopsisWordCount >= MIN_SYNOPSIS_WORDS
+  const synopsisMissingLabel =
+    synopsisWordCount > 0
+      ? `Expand Synopsis (${synopsisWordCount}/${MIN_SYNOPSIS_WORDS}w)`
+      : `Add Synopsis (${MIN_SYNOPSIS_WORDS}+ words)`
+
   const hasCategory = Boolean(String(story?.category ?? '').trim())
   const hasGenre = Boolean(String(story?.genre ?? '').trim())
   const hasTags =
@@ -70,7 +90,7 @@ export function evaluateStoryHealth(
 
   const checks: StoryHealthCheck[] = [
     { key: 'cover', label: 'Cover Photo', missingLabel: 'Add Cover', completed: hasCover },
-    { key: 'synopsis', label: 'Synopsis', missingLabel: 'Add Synopsis', completed: hasSynopsis },
+    { key: 'synopsis', label: 'Synopsis', missingLabel: synopsisMissingLabel, completed: hasSynopsis },
     { key: 'category', label: 'Category', missingLabel: 'Add Category', completed: hasCategory },
     { key: 'genre', label: 'Genre', missingLabel: 'Add Genre', completed: hasGenre },
     { key: 'tags', label: 'Thematic Tags', missingLabel: 'Add Tags', completed: hasTags },
@@ -86,7 +106,27 @@ export function evaluateStoryHealth(
     totalCount,
     percentage,
     isComplete: completedCount === totalCount,
+    synopsisWordCount,
+    minSynopsisWords: MIN_SYNOPSIS_WORDS,
     checks,
     missingLabels,
   }
+}
+
+/**
+ * Returns works whose Story Health is below 100%, along with their evaluated health result.
+ */
+export function getIncompleteHealthWorks<T extends StoryHealthInput>(
+  works: T[] | null | undefined,
+  options?: { defaultCoverAsset?: string }
+): Array<T & { health: StoryHealthResult }> {
+  if (!Array.isArray(works) || works.length === 0) return []
+  const incomplete: Array<T & { health: StoryHealthResult }> = []
+  for (const work of works) {
+    const health = evaluateStoryHealth(work, options)
+    if (!health.isComplete) {
+      incomplete.push({ ...work, health })
+    }
+  }
+  return incomplete
 }

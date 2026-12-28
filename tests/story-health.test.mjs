@@ -35,16 +35,31 @@ test('Story Health Evaluator: detects custom cover vs default placeholder, synop
     'Thematic Tags',
   ])
 
+  const shortSynopsisHealth = evaluateStoryHealth({
+    cover: 'https://res.cloudinary.com/demo/image/upload/cover.webp',
+    hasCustomCover: true,
+    synopsis: 'Too short blurb.',
+    category: 'Novels',
+    genre: 'Mystery',
+    tags: ['Slow-Burn'],
+  })
+  assert.equal(shortSynopsisHealth.completedCount, 4)
+  assert.equal(shortSynopsisHealth.isComplete, false)
+  assert.equal(shortSynopsisHealth.synopsisWordCount, 3)
+  assert.deepEqual(shortSynopsisHealth.missingLabels, ['Synopsis'])
+
   const completeHealth = evaluateStoryHealth({
     cover: 'https://res.cloudinary.com/demo/image/upload/cover.webp',
     hasCustomCover: true,
-    synopsis: 'An archival mystery set in coastal Cornwall.',
+    synopsis:
+      'An archival mystery set in coastal Cornwall where a young restorer uncovers a bundle of unposted letters hidden inside an abandoned stone lighthouse tower, forcing her to piece together a century-old maritime disappearance before fierce winter storms erase the last surviving records from the parish vault and silence the truth forever.',
     category: 'Novels',
     genre: 'Mystery',
     tags: ['Slow-Burn'],
   })
   assert.equal(completeHealth.completedCount, 5)
   assert.equal(completeHealth.isComplete, true)
+  assert.ok(completeHealth.synopsisWordCount >= 50)
   assert.deepEqual(completeHealth.missingLabels, [])
 })
 
@@ -317,6 +332,18 @@ test('Story Health UI Wiring: write.new defaults empty taxonomy/tags and write.m
   assert.ok(
     writeIndexSrc.includes('evaluateStoryHealth') && writeIndexSrc.includes('Health {health.completedCount}/{health.totalCount}'),
     'write.index must display compact Story Health indicator on each story card'
+  )
+  assert.ok(
+    writeIndexSrc.includes('getIncompleteHealthWorks') &&
+      writeIndexSrc.includes('Reach 100% to appear in keyword search'),
+    'write.index must display Studio-only incomplete Story Health banner when any work is below 100%'
+  )
+
+  const headerSrc = fs.readFileSync(path.resolve('src/components/Header.tsx'), 'utf8')
+  assert.ok(
+    headerSrc.includes('incompleteHealthCount') &&
+      headerSrc.includes('incomplete Story Health'),
+    'Header Studio button must show incomplete Story Health count badge when user has incomplete works'
   )
 })
 

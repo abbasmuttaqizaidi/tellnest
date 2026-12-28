@@ -25,6 +25,13 @@ import {
   type GlobalSearchResponse,
   type SearchStoriesResultItem,
 } from '../server/search'
+import { matchesBroadStoryQuery, sortStoriesBySearchRelevance } from '../lib/searchMatching'
+import {
+  SEARCH_PAGE_SIZE,
+  getSearchMemoryCache,
+  makeSearchCacheKey,
+  setSearchMemoryCache,
+} from '../lib/searchMemoryCache'
 
 export interface SearchRouteSearch {
   q?: string
@@ -48,10 +55,25 @@ export const Route = createFileRoute('/search')({
     if (type === 'genre') {
       const slugs = genres ? genres.split(',').filter(Boolean).slice(0, 3) : []
       if (slugs.length > 0) {
+        const cacheKey = makeSearchCacheKey({
+          type: 'genre',
+          query: q || '',
+          genreSlugs: slugs,
+          page: 1,
+          limit: SEARCH_PAGE_SIZE,
+        })
+        if (typeof window !== 'undefined') {
+          const cached = getSearchMemoryCache(cacheKey)
+          if (cached) return cached
+        }
         try {
-          return await globalSearchServerFn({
-            data: { query: q || '', type: 'genre', genreSlugs: slugs, page: 1, limit: 32 },
+          const res = await globalSearchServerFn({
+            data: { query: q || '', type: 'genre', genreSlugs: slugs, page: 1, limit: SEARCH_PAGE_SIZE },
           })
+          if (res && typeof window !== 'undefined') {
+            setSearchMemoryCache(cacheKey, res)
+          }
+          return res
         } catch (e) {
           console.warn('[SearchRoute loader] Genre search error:', e)
         }
@@ -59,10 +81,25 @@ export const Route = createFileRoute('/search')({
       return null
     }
     if (q && q.trim().length >= 2) {
+      const mode = type || 'stories'
+      const cacheKey = makeSearchCacheKey({
+        type: mode,
+        query: q.trim(),
+        page: 1,
+        limit: SEARCH_PAGE_SIZE,
+      })
+      if (typeof window !== 'undefined') {
+        const cached = getSearchMemoryCache(cacheKey)
+        if (cached) return cached
+      }
       try {
-        return await globalSearchServerFn({
-          data: { query: q.trim(), type: type || 'stories', page: 1, limit: 32 },
+        const res = await globalSearchServerFn({
+          data: { query: q.trim(), type: mode, page: 1, limit: SEARCH_PAGE_SIZE },
         })
+        if (res && typeof window !== 'undefined') {
+          setSearchMemoryCache(cacheKey, res)
+        }
+        return res
       } catch (e) {
         console.warn('[SearchRoute loader] Text search error:', e)
       }
@@ -91,21 +128,6 @@ interface QuestionnaireQuestion {
     description?: string
     tag?: string
   }[]
-}
-
-function matchesTitle(title: string | undefined | null, q: string): boolean {
-  if (!title || !q) return false
-  const t = title.toLowerCase()
-  const lowerQ = q.toLowerCase().replace(/["'“”]/g, '').trim()
-  const isBrandQuery = lowerQ === 'hatchpen' || lowerQ === 'hatch pen' || lowerQ.startsWith('hatchpen') || lowerQ.startsWith('hatch pen')
-  if (isBrandQuery) {
-    const brandTitles = ['season we fell', 'pleasure after dark', 'apartment 407']
-    if (brandTitles.some((sig) => t.includes(sig) || sig.includes(t))) return true
-  }
-  if (t.includes(lowerQ)) return true
-  if (lowerQ.includes('parameter') && t.includes(lowerQ.replace(/parameter/g, 'perimeter'))) return true
-  if (lowerQ.includes('perimeter') && t.includes(lowerQ.replace(/perimeter/g, 'parameter'))) return true
-  return false
 }
 
 const QUESTIONS_CONFIG: QuestionnaireQuestion[] = [
@@ -225,6 +247,9 @@ function SearchPage() {
   const searchCacheRef = useRef<Map<string, GlobalSearchResponse>>(new Map())
   const currentRequestIdRef = useRef(0)
   const [isSearching, setIsSearching] = useState(false)
+  const [isLoadingMore, setIsLoadingMore] = useState(false)
+  const [currentPage, setCurrentPage] = useState(1)
+  const [hasMoreResults, setHasMoreResults] = useState<boolean>(() => Boolean(loaderData?.hasMore))
   const [hasSearched, setHasSearched] = useState(() => {
     return Boolean(
       (loaderData?.stories && loaderData.stories.length > 0) ||
@@ -247,7 +272,7 @@ function SearchPage() {
   const [isRecommending, setIsRecommending] = useState(false)
   const [dynamicRecommendations, setDynamicRecommendations] = useState<SearchStoriesResultItem[]>([])
 
-  // Primary Server-Side Search Executors (Scalable to millions of records)
+  // Primary Server-Side Search Executors (Scalable to millions of records, pure RAM cache only)
   // Protected with a monotonic request sequence guard to eliminate stale race conditions
   const executeTextSearch = async (trimmed: string, mode: 'stories' | 'author') => {
     const requestId = ++currentRequestIdRef.current
@@ -255,10 +280,11 @@ function SearchPage() {
     setIsQuestionnaireSubmitted(false)
     setIsQuestionnaireOpen(false)
 
-    // Check in-memory RAM cache first (0ms instant response)
-    const cacheKey = `${mode}:${trimmed.toLowerCase()}`
-    const cached = searchCacheRef.current.get(cacheKey)
+    // Check shared in-memory RAM cache first (0ms instant response, zero browser storage)
+    const cacheKey = makeSearchCacheKey({ type: mode, query: trimmed, page: 1, limit: SEARCH_PAGE_SIZE })
+    const cached = searchCacheRef.current.get(cacheKey) || getSearchMemoryCache(cacheKey)
     if (cached) {
+      searchCacheRef.current.set(cacheKey, cached)
       if (mode === 'author') {
         setServerAuthors(cached.authors || [])
         setServerResults({ stories: [] })
@@ -266,34 +292,42 @@ function SearchPage() {
         setServerResults({ stories: cached.stories })
         setServerAuthors([])
       }
+      setCurrentPage(1)
+      setHasMoreResults(Boolean(cached.hasMore))
       setHasSearched(true)
       setIsSearching(false)
       return
     }
 
     setIsSearching(true)
+    setCurrentPage(1)
+    setHasMoreResults(false)
     try {
       if (mode === 'author') {
         const res = await globalSearchServerFn({
-          data: { query: trimmed, type: 'author', page: 1 },
+          data: { query: trimmed, type: 'author', page: 1, limit: SEARCH_PAGE_SIZE },
         })
         if (requestId !== currentRequestIdRef.current) return
         if (res) {
           searchCacheRef.current.set(cacheKey, res)
+          setSearchMemoryCache(cacheKey, res)
           setServerAuthors(res.authors || [])
           setServerResults({ stories: [] })
+          setHasMoreResults(Boolean(res.hasMore))
           setHasSearched(true)
         }
       } else {
         // stories mode
         const res = await globalSearchServerFn({
-          data: { query: trimmed, type: 'stories', page: 1, limit: 32 },
+          data: { query: trimmed, type: 'stories', page: 1, limit: SEARCH_PAGE_SIZE },
         })
         if (requestId !== currentRequestIdRef.current) return
         if (res) {
           searchCacheRef.current.set(cacheKey, res)
+          setSearchMemoryCache(cacheKey, res)
           setServerResults({ stories: res.stories })
           setServerAuthors([])
+          setHasMoreResults(Boolean(res.hasMore))
           setHasSearched(true)
         }
       }
@@ -312,35 +346,50 @@ function SearchPage() {
     if (slugs.length === 0) {
       setServerResults({ stories: [] })
       setServerAuthors([])
+      setCurrentPage(1)
+      setHasMoreResults(false)
       setHasSearched(false)
       return
     }
     const requestId = ++currentRequestIdRef.current
     setSearchError(null)
-    setIsSearching(true)
     setIsQuestionnaireSubmitted(false)
     setIsQuestionnaireOpen(false)
 
     const trimmedQuery = textQuery.trim()
-    const cacheKey = `genre:${slugs.slice().sort().join(',')}:${trimmedQuery.toLowerCase()}`
-    const cached = searchCacheRef.current.get(cacheKey)
+    const cacheKey = makeSearchCacheKey({
+      type: 'genre',
+      query: trimmedQuery,
+      genreSlugs: slugs,
+      page: 1,
+      limit: SEARCH_PAGE_SIZE,
+    })
+    const cached = searchCacheRef.current.get(cacheKey) || getSearchMemoryCache(cacheKey)
     if (cached) {
+      searchCacheRef.current.set(cacheKey, cached)
       setServerResults({ stories: cached.stories })
       setServerAuthors([])
+      setCurrentPage(1)
+      setHasMoreResults(Boolean(cached.hasMore))
       setHasSearched(true)
       setIsSearching(false)
       return
     }
 
+    setIsSearching(true)
+    setCurrentPage(1)
+    setHasMoreResults(false)
     try {
       const res = await globalSearchServerFn({
-        data: { query: trimmedQuery, type: 'genre', genreSlugs: slugs, page: 1 },
+        data: { query: trimmedQuery, type: 'genre', genreSlugs: slugs, page: 1, limit: SEARCH_PAGE_SIZE },
       })
       if (requestId !== currentRequestIdRef.current) return
       if (res) {
         searchCacheRef.current.set(cacheKey, res)
+        setSearchMemoryCache(cacheKey, res)
         setServerResults({ stories: res.stories })
         setServerAuthors([])
+        setHasMoreResults(Boolean(res.hasMore))
         setHasSearched(true)
       }
     } catch (err: any) {
@@ -353,6 +402,79 @@ function SearchPage() {
       }
     }
   }
+
+  // Load next page of results (stories, author, or genre)
+  const handleLoadMore = async () => {
+    if (isSearching || isLoadingMore || !hasMoreResults) return
+    const nextPage = currentPage + 1
+    const requestId = currentRequestIdRef.current
+    setIsLoadingMore(true)
+
+    try {
+      const res = await globalSearchServerFn({
+        data:
+          searchMode === 'genre'
+            ? {
+                query: submittedQuery.trim(),
+                type: 'genre',
+                genreSlugs: selectedGenreSlugs,
+                page: nextPage,
+                limit: SEARCH_PAGE_SIZE,
+              }
+            : {
+                query: submittedQuery.trim(),
+                type: searchMode,
+                page: nextPage,
+                limit: SEARCH_PAGE_SIZE,
+              },
+      })
+      if (requestId !== currentRequestIdRef.current || !res) return
+
+      if (searchMode === 'author') {
+        setServerAuthors((prev) => {
+          const seen = new Set(prev.map((a) => a.id))
+          return [...prev, ...(res.authors || []).filter((a) => !seen.has(a.id))]
+        })
+      } else {
+        setServerResults((prev) => {
+          const seen = new Set(prev.stories.map((s) => s.id))
+          return {
+            stories: [...prev.stories, ...(res.stories || []).filter((s) => !seen.has(s.id))],
+          }
+        })
+      }
+      setCurrentPage(nextPage)
+      setHasMoreResults(Boolean(res.hasMore))
+    } catch (err: any) {
+      console.warn('[SearchPage] Load more warning:', err?.message)
+    } finally {
+      if (requestId === currentRequestIdRef.current) {
+        setIsLoadingMore(false)
+      }
+    }
+  }
+
+  // Seed RAM cache from SSR/route loaderData so mount never triggers a duplicate request
+  useEffect(() => {
+    if (!loaderData) return
+    const key =
+      loaderData.type === 'genre'
+        ? makeSearchCacheKey({
+            type: 'genre',
+            query: loaderData.query || '',
+            genreSlugs: selectedGenreSlugs,
+            page: 1,
+            limit: SEARCH_PAGE_SIZE,
+          })
+        : makeSearchCacheKey({
+            type: loaderData.type,
+            query: loaderData.query || submittedQuery,
+            page: 1,
+            limit: SEARCH_PAGE_SIZE,
+          })
+    searchCacheRef.current.set(key, loaderData)
+    setSearchMemoryCache(key, loaderData)
+  }, [loaderData, selectedGenreSlugs, submittedQuery])
 
   // Reactive synchronizer listening to validated route search parameters
   useEffect(() => {
@@ -381,7 +503,33 @@ function SearchPage() {
     }
   }, [searchMode, submittedQuery, searchParams.genres])
 
-  // Handle user typing (without auto-debouncing: search triggers strictly on Enter or search button click)
+  // Debounced live search as user types in stories/author mode (200ms)
+  useEffect(() => {
+    if (!isSignedIn || searchMode === 'genre' || isQuestionnaireOpen || isQuestionnaireSubmitted) return
+    const trimmed = searchInput.trim()
+    if (trimmed === submittedQuery.trim()) return
+
+    const effectiveLen = trimmed.replace(/^#+/, '').trim().length
+    if (effectiveLen < 2) return
+
+    const lower = trimmed.toLowerCase()
+    if (lower === 'hatchpen hits' || lower === 'hatch pen hits') return
+
+    const timer = setTimeout(() => {
+      navigate({
+        to: '/search',
+        search: {
+          type: searchMode,
+          q: trimmed,
+        },
+        replace: true,
+      })
+    }, 200)
+
+    return () => clearTimeout(timer)
+  }, [searchInput, submittedQuery, searchMode, isSignedIn, isQuestionnaireOpen, isQuestionnaireSubmitted, navigate])
+
+  // Handle user typing (live debounced search + Enter immediate submit)
   const handleInputChange = (val: string) => {
     if (!enforceAuth()) return
     setSearchInput(val)
@@ -471,6 +619,9 @@ function SearchPage() {
     setSearchError(null)
     setServerResults({ stories: [] })
     setServerAuthors([])
+    setCurrentPage(1)
+    setHasMoreResults(false)
+    setIsLoadingMore(false)
     setHasSearched(false)
     setIsSearching(false)
     setIsQuestionnaireSubmitted(false)
@@ -490,12 +641,18 @@ function SearchPage() {
 
   // Search Results: Prefers fast indexed server results, with resilient in-memory fallback
   const matchingWorks = useMemo(() => {
-    // In genre mode, results come from server directly with optional text query filtering
+    const q = submittedQuery.trim()
+    const hasQuery = q.replace(/^#+/, '').trim().length >= 2
+
+    // In genre mode, results come from server directly with optional broad text query filtering
     if (searchMode === 'genre') {
       if (selectedGenreSlugs.length === 0) return []
       let list = serverResults.stories
-      if (submittedQuery.trim().length >= 2) {
-        list = list.filter((w: any) => matchesTitle(w.title, submittedQuery))
+      if (hasQuery) {
+        list = sortStoriesBySearchRelevance(
+          list.filter((w: any) => matchesBroadStoryQuery(w, q)),
+          q
+        )
       }
       if (selectedCategory !== 'all') {
         return list.filter((w: any) => w.categorySlug === selectedCategory)
@@ -503,20 +660,13 @@ function SearchPage() {
       return list
     }
 
-    if (!submittedQuery.trim() || submittedQuery.trim().length < 2) return []
+    if (!hasQuery) return []
 
-    const q = submittedQuery.trim()
-
-    if (hasSearched) {
-      const list = serverResults.stories.filter((w: any) => matchesTitle(w.title, q))
-      if (selectedCategory !== 'all') {
-        return list.filter((w: any) => w.categorySlug === selectedCategory)
-      }
-      return list
-    }
-
-    if (serverResults.stories.length > 0) {
-      const list = serverResults.stories.filter((w: any) => matchesTitle(w.title, q))
+    if (hasSearched || serverResults.stories.length > 0) {
+      const list = sortStoriesBySearchRelevance(
+        serverResults.stories.filter((w: any) => matchesBroadStoryQuery(w, q)),
+        q
+      )
       if (selectedCategory !== 'all') {
         return list.filter((w: any) => w.categorySlug === selectedCategory)
       }
@@ -526,10 +676,11 @@ function SearchPage() {
     // Author mode: no story fallback
     if (searchMode === 'author') return []
 
-    return allWorks.filter((w) => {
+    const fallback = allWorks.filter((w) => {
       if (selectedCategory !== 'all' && w.categorySlug !== selectedCategory) return false
-      return matchesTitle(w.title, q)
+      return matchesBroadStoryQuery(w, q)
     })
+    return sortStoriesBySearchRelevance(fallback, q)
   }, [serverResults.stories, allWorks, submittedQuery, selectedCategory, hasSearched, searchMode, selectedGenreSlugs])
 
   const totalResults = matchingWorks.length
@@ -669,7 +820,7 @@ function SearchPage() {
             >
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                  <span className="text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)]">
+                  <span className="text-xs font-sans uppercase tracking-wider text-[var(--ink-muted)]">
                     Reading Recommendations
                   </span>
                   <h1 className="text-xl sm:text-2xl font-semibold text-[var(--ink-primary)] mt-1">
@@ -692,14 +843,14 @@ function SearchPage() {
                       setIsQuestionnaireOpen(true)
                       setCurrentStepIndex(0)
                     }}
-                    className="px-3.5 py-2 rounded-lg border border-[var(--border-subtle)] text-xs font-mono text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] transition-colors"
+                    className="px-3.5 py-2 rounded-lg border border-[var(--border-subtle)] text-xs font-sans text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] transition-colors"
                   >
                     Change Answers
                   </button>
                   <button
                     type="button"
                     onClick={handleClear}
-                    className="px-3.5 py-2 rounded-lg bg-[var(--ink-primary)] text-[var(--bg-canvas)] text-xs font-mono hover:opacity-90 transition-opacity"
+                    className="px-3.5 py-2 rounded-lg bg-[var(--ink-primary)] text-[var(--bg-canvas)] text-xs font-sans hover:opacity-90 transition-opacity"
                   >
                     Back to Search
                   </button>
@@ -710,7 +861,7 @@ function SearchPage() {
             {isRecommending ? (
               <div className="py-16 flex flex-col items-center justify-center space-y-3 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl shadow-xs">
                 <Loader2 className="w-6 h-6 animate-spin text-[var(--ink-primary)]" />
-                <p className="text-sm font-mono text-[var(--ink-secondary)]">
+                <p className="text-sm font-sans text-[var(--ink-secondary)]">
                   Curating recommendations from platform database...
                 </p>
               </div>
@@ -732,7 +883,7 @@ function SearchPage() {
                   <h2 className="text-base font-medium text-[var(--ink-primary)]">
                     Suggested Manuscripts ({recommendedWorks.length})
                   </h2>
-                  <span className="text-xs font-mono text-[var(--ink-muted)]">
+                  <span className="text-xs font-sans text-[var(--ink-muted)]">
                     Filtered to your mindset
                   </span>
                 </div>
@@ -762,7 +913,7 @@ function SearchPage() {
             {/* Top Bar with Step Progress */}
             <div className="px-6 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <span className="text-xs font-mono text-[var(--ink-muted)]">
+                <span className="text-xs font-sans text-[var(--ink-muted)]">
                   Step {currentStepIndex + 1} of {QUESTIONS_CONFIG.length}
                 </span>
                 <div className="flex gap-1 ml-2">
@@ -1090,7 +1241,7 @@ function SearchPage() {
                         'Search stories (min 2 letters)...',
                         "Search 'A Winter in Kyoto'...",
                         "Search 'The Cold Perimeter'...",
-                        'Search by title, genre, or premise...',
+                        'Search by title, author, genre, tags, or premise...',
                       ]
                 }
                 leftSlot={
@@ -1108,11 +1259,11 @@ function SearchPage() {
 
             {/* Validation Feedback & Character Counter */}
             {searchError ? (
-              <p className="text-xs text-rose-500 font-mono mt-3 transition-all">
+              <p className="text-xs text-rose-500 font-sans mt-3 transition-all">
                 {searchError}
               </p>
             ) : searchInput.trim().length === 1 ? (
-              <p className="text-xs text-[var(--ink-muted)] font-mono mt-3 transition-all">
+              <p className="text-xs text-[var(--ink-muted)] font-sans mt-3 transition-all">
                 1 more letter needed (min 2 letters)
               </p>
             ) : null}
@@ -1167,6 +1318,7 @@ function SearchPage() {
               defaultExpanded={true}
               isExpanded={true}
               collapseOnBlur={false}
+              autoFocus
               resultsCount={searchMode === 'author' ? serverAuthors.length : totalResults}
               placeholders={
                 searchMode === 'genre'
@@ -1180,7 +1332,7 @@ function SearchPage() {
                       'Search stories (min 2 letters)...',
                       "Search 'A Winter in Kyoto'...",
                       "Search 'The Cold Perimeter'...",
-                      'Search by title, genre, or premise...',
+                      'Search by title, author, genre, tags, or premise...',
                     ]
               }
               leftSlot={
@@ -1195,7 +1347,7 @@ function SearchPage() {
               }
             />
             {searchError && (
-              <p className="text-xs text-rose-500 font-mono mt-2">
+              <p className="text-xs text-rose-500 font-sans mt-2">
                 {searchError}
               </p>
             )}
@@ -1222,7 +1374,7 @@ function SearchPage() {
                 ) : serverAuthors.length === 0 && isSearching ? (
                   <div className="py-20 flex flex-col items-center justify-center gap-3 text-[var(--ink-muted)]">
                     <Loader2 className="w-6 h-6 animate-spin text-[var(--ink-secondary)]" />
-                    <p className="text-sm font-mono">Searching authors for &ldquo;{submittedQuery}&rdquo;...</p>
+                    <p className="text-sm font-sans">Searching authors for &ldquo;{submittedQuery}&rdquo;...</p>
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 mt-6">
@@ -1255,7 +1407,7 @@ function SearchPage() {
                           <div className="font-medium text-sm text-[var(--ink-primary)] truncate group-hover:underline">
                             {author.displayName}
                           </div>
-                          <div className="text-xs font-mono text-[var(--ink-muted)] truncate">
+                          <div className="text-xs font-sans text-[var(--ink-muted)] truncate">
                             @{author.username}
                           </div>
                           {author.bio && (
@@ -1264,11 +1416,25 @@ function SearchPage() {
                             </p>
                           )}
                         </div>
-                        <span className="text-xs font-mono text-[var(--ink-secondary)] group-hover:text-[var(--ink-primary)] transition-colors">
+                        <span className="text-xs font-sans text-[var(--ink-secondary)] group-hover:text-[var(--ink-primary)] transition-colors">
                           View Profile →
                         </span>
                       </Link>
                     ))}
+                  </div>
+                )}
+
+                {hasMoreResults && serverAuthors.length > 0 && (
+                  <div className="pt-8 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={handleLoadMore}
+                      disabled={isLoadingMore}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-xs font-sans font-medium text-[var(--ink-primary)] transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      {isLoadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      <span>{isLoadingMore ? 'Loading more...' : 'Load More Authors'}</span>
+                    </button>
                   </div>
                 )}
               </>
@@ -1280,7 +1446,7 @@ function SearchPage() {
                 {/* Brand Navigation Hub for "HatchPen" queries */}
                 {submittedQuery.toLowerCase().trim().includes('hatchpen') && (
                   <div className="mb-6 p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xs space-y-3">
-                    <p className="text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)] font-semibold">
+                    <p className="text-xs font-sans uppercase tracking-wider text-[var(--ink-muted)] font-semibold">
                       Featured HatchPen Destinations
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1335,7 +1501,7 @@ function SearchPage() {
                         : `Stories & Manuscripts (${matchingWorks.length})`}
                     </span>
                     {isSearching && (
-                      <div className="flex items-center gap-1.5 text-xs text-[var(--ink-muted)] font-mono ml-2">
+                      <div className="flex items-center gap-1.5 text-xs text-[var(--ink-muted)] font-sans ml-2">
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
                         <span>Searching...</span>
                       </div>
@@ -1350,23 +1516,25 @@ function SearchPage() {
                       onChange={setSelectedCategory}
                       items={[
                         { id: 'all', label: 'All Categories' },
-                        ...categories.map((c) => ({
-                          id: c.slug,
-                          label: c.name,
-                          badge: (searchMode === 'genre'
-                            ? (submittedQuery.trim().length >= 2
-                                ? serverResults.stories.filter((w: any) => w.title?.toLowerCase().includes(submittedQuery.trim().toLowerCase()) && w.categorySlug === c.slug).length
-                                : serverResults.stories.filter((w: any) => w.categorySlug === c.slug).length)
-                            : serverResults.stories.filter((w: any) => w.title?.toLowerCase().includes(submittedQuery.trim().toLowerCase()) && w.categorySlug === c.slug).length
-                          ) || undefined,
-                        }))
+                        ...categories.map((c) => {
+                          const qTrimmed = submittedQuery.trim()
+                          const hasQ = qTrimmed.replace(/^#+/, '').trim().length >= 2
+                          const catCount = serverResults.stories.filter(
+                            (w: any) => w.categorySlug === c.slug && (!hasQ || matchesBroadStoryQuery(w, qTrimmed))
+                          ).length
+                          return {
+                            id: c.slug,
+                            label: c.name,
+                            badge: catCount || undefined,
+                          }
+                        })
                       ]}
                     />
                     {selectedCategory !== 'all' && (
                       <button
                         type="button"
                         onClick={() => setSelectedCategory('all')}
-                        className="text-xs font-mono text-[var(--ink-muted)] hover:text-[var(--ink-primary)] px-2 py-1 transition-colors cursor-pointer"
+                        className="text-xs font-sans text-[var(--ink-muted)] hover:text-[var(--ink-primary)] px-2 py-1 transition-colors cursor-pointer"
                       >
                         Clear
                       </button>
@@ -1385,7 +1553,7 @@ function SearchPage() {
                     customDescription={
                       searchMode === 'genre'
                         ? 'Try selecting different genres from the dropdown.'
-                        : "Try searching by a broader title like 'Kyoto', 'Cold', or 'Perimeter'."
+                        : 'Try searching by title, author, genre, tag, or keyword.'
                     }
                     actionLabel="Clear Search"
                     onAction={handleClear}
@@ -1393,7 +1561,7 @@ function SearchPage() {
                 ) : totalResults === 0 && isSearching ? (
                   <div className="py-20 flex flex-col items-center justify-center gap-3 text-[var(--ink-muted)]">
                     <Loader2 className="w-6 h-6 animate-spin text-[var(--ink-secondary)]" />
-                    <p className="text-sm font-mono">
+                    <p className="text-sm font-sans">
                       {searchMode === 'genre'
                         ? 'Loading stories for selected genres...'
                         : `Searching stories for \u201c${submittedQuery}\u201d...`}
@@ -1406,6 +1574,19 @@ function SearchPage() {
                         {matchingWorks.map((work) => (
                           <WorkCard key={work.id} work={work as any} layout="portrait" />
                         ))}
+                      </div>
+                    )}
+                    {hasMoreResults && matchingWorks.length > 0 && (
+                      <div className="pt-8 flex justify-center">
+                        <button
+                          type="button"
+                          onClick={handleLoadMore}
+                          disabled={isLoadingMore}
+                          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-xs font-sans font-medium text-[var(--ink-primary)] transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          {isLoadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                          <span>{isLoadingMore ? 'Loading more...' : 'Load More Stories'}</span>
+                        </button>
                       </div>
                     )}
                   </div>

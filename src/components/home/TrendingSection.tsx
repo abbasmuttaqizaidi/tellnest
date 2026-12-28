@@ -1,12 +1,10 @@
-import React, { useState, useMemo, useRef } from 'react'
-import { Link } from '@tanstack/react-router'
-import { Bookmark, ChevronLeft, ChevronRight } from 'lucide-react'
-import { useUser } from '@clerk/react'
+import { useState, useMemo, useRef } from 'react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { useApp } from '../../context/AppContext'
-import { getWorkSlug, type Work } from '../../data/mockData'
+import type { Work } from '../../data/mockData'
 import { formatViewCount } from '../../lib/utils'
-import { OptimizedImage } from '../OptimizedImage'
 import { SectionCarouselSkeleton } from './HomeSkeletons'
+import { HomeStoryCard } from './HomeStoryCard'
 import { isReligiousWork } from '../../lib/discover/filters'
 
 export interface TrendingSectionProps {
@@ -37,8 +35,7 @@ export function TrendingSection({
   showControls = true,
   showSkeleton = true,
 }: TrendingSectionProps) {
-  const { allWorks, isWorkSaved, toggleSaveWork, openAuthModal, isOwnWork, isWorksLoading } = useApp()
-  const { isSignedIn } = useUser()
+  const { allWorks, isOwnWork, isWorksLoading } = useApp()
   const [activeGenre, setActiveGenre] = useState<string>('all')
   const carouselRef = useRef<HTMLDivElement>(null)
 
@@ -75,24 +72,10 @@ export function TrendingSection({
     container.scrollBy({ left: scrollAmount, behavior: 'smooth' })
   }
 
-  const handleBookmarkClick = (e: React.MouseEvent, workId: string) => {
-    e.preventDefault()
-    e.stopPropagation()
-    if (!isSignedIn) {
-      openAuthModal({
-        canClose: true,
-        title: 'Save to Library',
-        reason: 'Sign in to save stories and keep track of your reading list.',
-      })
-      return
-    }
-    toggleSaveWork(workId)
-  }
-
   const isLoading = showSkeleton && isWorksLoading && trendingWorksList.length === 0
 
   return (
-    <section id={id} className={`w-full space-y-4 ${className}`} style={{ contentVisibility: 'auto', containIntrinsicSize: '550px' }}>
+    <section id={id} className={`w-full space-y-4 ${className}`}>
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-3 border-b border-[var(--border-subtle)]">
         <div className="space-y-1">
           <h3 className="font-serif text-2xl sm:text-3xl font-bold text-[var(--ink-primary)] tracking-tight">
@@ -157,79 +140,20 @@ export function TrendingSection({
           style={{ scrollSnapType: 'x mandatory' }}
         >
           {trendingWorksList.map((work, idx) => {
-            const wSlug = getWorkSlug(work)
-            const saved = isWorkSaved(work.id)
             const rank = (work as any).trendingRank ?? (idx + 1)
-
             return (
-              <div
+              <HomeStoryCard
                 key={work.id}
-                style={{ scrollSnapAlign: 'start' }}
-                className="w-[145px] sm:w-[160px] md:w-[170px] shrink-0 flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] hover:border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-xs hover:shadow-md transition-all duration-300 overflow-hidden group active:scale-[0.98]"
-              >
-                {/* Cover with badge */}
-                <div className="relative aspect-[2/3] w-full overflow-hidden bg-[var(--bg-subtle)]">
-                  <Link
-                    to="/works/$workId"
-                    params={{ workId: wSlug }}
-                    preload="intent"
-                    className="block w-full h-full no-underline"
-                  >
-                    <OptimizedImage
-                      src={work.cover}
-                      alt={`${work.title} by ${work.author?.name || 'Author'} — #${rank} Trending story cover`}
-                      width={170}
-                      height={255}
-                      containerClassName="w-full h-full"
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                    />
-                  </Link>
-
-                  {/* Rank Badge #1..#10 */}
-                  <span
-                    title={`${formatViewCount(work.totalReads, false)} Reads`}
-                    className="absolute top-2 left-2 z-10 rounded bg-black/85 backdrop-blur-xs px-1.5 py-0.5 text-[9px] font-mono font-bold text-white border border-white/20 shadow-xs flex items-center gap-1 pointer-events-none"
-                  >
+                work={work}
+                priority={idx < 5}
+                topLeftBadgeTitle={`${formatViewCount(work.totalReads, false)} Reads`}
+                topLeftBadge={
+                  <>
                     <span className="text-amber-400 font-extrabold">#{rank}</span>
                     <span>{formatViewCount(work.totalReads, true)} Reads</span>
-                  </span>
-
-                  {/* Bookmark Toggle */}
-                  <button
-                    type="button"
-                    onClick={(e) => handleBookmarkClick(e, work.id)}
-                    className="absolute top-2 right-2 z-10 p-1.5 rounded-full bg-black/60 hover:bg-black/85 text-white/90 hover:text-white backdrop-blur-xs transition cursor-pointer"
-                    title={saved ? 'Remove from Saved' : 'Save to Shelf'}
-                    aria-label={saved ? 'Remove from Saved' : 'Save to Shelf'}
-                  >
-                    <Bookmark className={`h-3.5 w-3.5 ${saved ? 'fill-current text-amber-400' : ''}`} />
-                  </button>
-                </div>
-
-                {/* Info */}
-                <div className="p-3 flex flex-col flex-1 justify-between gap-2">
-                  <div className="space-y-1">
-                    <Link
-                      to="/works/$workId"
-                      params={{ workId: wSlug }}
-                      preload="intent"
-                      className="font-serif text-xs sm:text-sm font-bold text-[var(--ink-primary)] line-clamp-1 group-hover:underline no-underline block"
-                    >
-                      {work.title}
-                    </Link>
-                    <p className="font-mono text-[10px] sm:text-[11px] text-[var(--ink-muted)] truncate">
-                      {work.author?.name || 'Unknown Author'}
-                    </p>
-                  </div>
-
-                  <div className="pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between text-[10px] font-mono text-[var(--ink-muted)]">
-                    <span className="truncate">{work.genre || 'Fiction'}</span>
-                    <span className="text-[9px] text-amber-600 dark:text-amber-400 font-semibold uppercase">
-                      {work.status || (work as any).publicationStatus || 'Ongoing'}
-                    </span>
-                  </div>
-                </div>
-              </div>
+                  </>
+                }
+              />
             )
           })}
         </div>

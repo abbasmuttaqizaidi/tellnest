@@ -390,7 +390,7 @@ export const OmniSearch: FC<OmniSearchProps> = ({
                     setScopeDropdownOpen((prev) => !prev)
                   }}
                   className={cn(
-                    'flex items-center gap-1 rounded-full font-mono font-medium transition-all cursor-pointer outline-none',
+                    'flex items-center gap-1 rounded-full font-sans font-medium transition-all cursor-pointer outline-none',
                     sizeMap.scopeBtn,
                     scopeDropdownOpen
                       ? 'bg-[var(--ink-primary)] text-[var(--accent-contrast)]'
@@ -426,7 +426,7 @@ export const OmniSearch: FC<OmniSearchProps> = ({
                       onClick={(e) => e.stopPropagation()}
                       className="absolute top-full left-0 mt-2 z-50 min-w-52 max-w-64 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1.5 shadow-2xl ring-1 ring-black/5 select-none"
                     >
-                      <div className="px-2.5 py-1 mb-1 border-b border-[var(--border-subtle)] text-[10px] font-mono uppercase tracking-wider text-[var(--ink-muted)]">
+                      <div className="px-2.5 py-1 mb-1 border-b border-[var(--border-subtle)] text-[10px] font-sans uppercase tracking-wider text-[var(--ink-muted)]">
                         Select Inquire Scope
                       </div>
                       <div className="space-y-0.5 max-h-64 sm:max-h-80 overflow-y-auto overscroll-contain pr-1">
@@ -442,7 +442,7 @@ export const OmniSearch: FC<OmniSearchProps> = ({
                                 handleScopeSelect(s.id)
                               }}
                               className={cn(
-                                'w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-mono transition-colors text-left cursor-pointer',
+                                'w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-sans transition-colors text-left cursor-pointer',
                                 isScopeActive
                                   ? 'bg-[var(--ink-primary)] text-[var(--accent-contrast)] font-medium shadow-xs'
                                   : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]'
@@ -483,7 +483,7 @@ export const OmniSearch: FC<OmniSearchProps> = ({
                   )}
                 >
                   <span className="truncate">{typewriterText}</span>
-                  <span className="font-mono text-xs font-bold text-[var(--ink-primary)] animate-pulse ml-0.5">
+                  <span className="font-sans text-xs font-bold text-[var(--ink-primary)] animate-pulse ml-0.5">
                     |
                   </span>
                 </div>
@@ -520,7 +520,7 @@ export const OmniSearch: FC<OmniSearchProps> = ({
               {resultsCount !== undefined && resultsCount > 0 && (
                 <span
                   className={cn(
-                    'rounded-full bg-[var(--bg-subtle)] border border-[var(--border-subtle)] font-mono text-[var(--ink-secondary)] font-medium leading-none',
+                    'rounded-full bg-[var(--bg-subtle)] border border-[var(--border-subtle)] font-sans text-[var(--ink-secondary)] font-medium leading-none',
                     sizeMap.badge
                   )}
                 >

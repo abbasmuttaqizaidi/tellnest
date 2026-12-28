@@ -12,6 +12,7 @@ import {
   BookOpen,
   Trash2,
   AlertTriangle,
+  AlertCircle,
   Trophy,
   ArrowRight,
   Lock,
@@ -23,7 +24,7 @@ import {
   CheckCircle2,
 } from 'lucide-react'
 import { formatViewCount, formatHeartCount } from '../lib/utils'
-import { evaluateStoryHealth } from '../lib/storyHealth'
+import { evaluateStoryHealth, getIncompleteHealthWorks } from '../lib/storyHealth'
 import { CompactContestBanner } from '../components/CompactContestBanner'
 import { deleteWriterWorkServerFn } from '../server/writer'
 import { getWriterContestStatusServerFn } from '../server/contests'
@@ -140,6 +141,11 @@ function WriterStudioPage() {
     [writerWorks]
   )
 
+  const incompleteHealthWorks = useMemo(
+    () => getIncompleteHealthWorks(writerWorks),
+    [writerWorks]
+  )
+
   const filteredWorks = useMemo(() => {
     let list = writerWorks
 
@@ -206,6 +212,28 @@ function WriterStudioPage() {
       </header>
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+        {/* Studio-Only Story Health Incomplete Banner */}
+        {hasLoadedWriterWorks && incompleteHealthWorks.length > 0 && (
+          <div className="rounded-xl border border-amber-500/35 bg-amber-500/5 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <AlertCircle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
+              <p className="text-xs text-[var(--ink-primary)] font-sans leading-snug">
+                {incompleteHealthWorks.length === 1
+                  ? `"${incompleteHealthWorks[0].title}" is at ${incompleteHealthWorks[0].health.percentage}% Story Health. Reach 100% to appear in keyword search.`
+                  : `${incompleteHealthWorks.length} stories are below 100% Story Health. Reach 100% to appear in keyword search.`}
+              </p>
+            </div>
+            <Link
+              to="/write/manage/$workId"
+              params={{ workId: incompleteHealthWorks[0].id }}
+              className="inline-flex items-center gap-1 text-xs font-sans font-semibold text-amber-700 dark:text-amber-300 hover:underline shrink-0 no-underline"
+            >
+              <span>Complete now</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+        )}
+
         {/* Compact Contest Participation Banner (Active Entry) */}
         {contestStatus?.entry && contestStatus.contest && (
           <CompactContestBanner

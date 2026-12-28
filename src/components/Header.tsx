@@ -24,6 +24,7 @@ import {
   Flame,
   Building2,
 } from 'lucide-react'
+import { getIncompleteHealthWorks } from '../lib/storyHealth'
 import { useUser, useClerk } from '@clerk/react'
 import { useApp } from '../context/AppContext'
 import { PaletteSearch } from '../design-system/PaletteSearch'
@@ -47,6 +48,13 @@ import {
   getMySubUserArticleStudioServerFn,
   type SubUserArticleStudioSummary,
 } from '../server/companyAccess'
+import { globalSearchServerFn, type SearchStoriesResultItem } from '../server/search'
+import {
+  SEARCH_PAGE_SIZE,
+  getSearchMemoryCache,
+  makeSearchCacheKey,
+  setSearchMemoryCache,
+} from '../lib/searchMemoryCache'
 
 export interface HeaderProps {
   serverAuthenticated?: boolean
@@ -161,7 +169,16 @@ export default function Header({ serverAuthenticated, serverUser }: HeaderProps 
     isHeaderScrolled,
     mobileDrawerOpen,
     setMobileDrawerOpen,
+    writerWorks,
+    hasLoadedWriterWorks,
   } = useApp()
+  const incompleteHealthCount = React.useMemo(
+    () =>
+      isSignedIn && hasLoadedWriterWorks
+        ? getIncompleteHealthWorks(writerWorks).length
+        : 0,
+    [isSignedIn, hasLoadedWriterWorks, writerWorks]
+  )
   const isAvatarRemoved = customAvatarUrl === 'none'
   const activeAvatar = isAvatarRemoved
     ? null
@@ -255,9 +272,96 @@ export default function Header({ serverAuthenticated, serverUser }: HeaderProps 
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [navSearchQuery, setNavSearchQuery] = useState('')
   const [isNavSearchOpen, setIsNavSearchOpen] = useState(false)
+  const [navSearchResults, setNavSearchResults] = useState<SearchStoriesResultItem[]>([])
+  const [isNavSearching, setIsNavSearching] = useState(false)
+  const navSearchSeqRef = useRef(0)
+  const navSearchContainerRef = useRef<HTMLDivElement>(null)
 
   const routerState = useRouterState()
   const currentPath = routerState.location.pathname
+
+  // Live debounced navbar search dropdown (pure RAM cache only, zero browser storage)
+  useEffect(() => {
+    if (!isNavSearchOpen || !isSignedIn) {
+      setNavSearchResults([])
+      setIsNavSearching(false)
+      return
+    }
+
+    const trimmed = navSearchQuery.trim()
+    const effectiveLen = trimmed.replace(/^#+/, '').trim().length
+    if (effectiveLen < 2) {
+      setNavSearchResults([])
+      setIsNavSearching(false)
+      return
+    }
+
+    const cacheKey = makeSearchCacheKey({
+      type: 'stories',
+      query: trimmed,
+      page: 1,
+      limit: SEARCH_PAGE_SIZE,
+    })
+    const cached = getSearchMemoryCache(cacheKey)
+    if (cached) {
+      setNavSearchResults(cached.stories.slice(0, 6))
+      setIsNavSearching(false)
+      return
+    }
+
+    const reqId = ++navSearchSeqRef.current
+    setIsNavSearching(true)
+    const timer = setTimeout(async () => {
+      try {
+        const res = await globalSearchServerFn({
+          data: { query: trimmed, type: 'stories', page: 1, limit: SEARCH_PAGE_SIZE },
+        })
+        if (reqId !== navSearchSeqRef.current) return
+        if (res) {
+          setSearchMemoryCache(cacheKey, res)
+          setNavSearchResults(res.stories.slice(0, 6))
+        }
+      } catch (e) {
+        if (reqId === navSearchSeqRef.current) {
+          setNavSearchResults([])
+        }
+      } finally {
+        if (reqId === navSearchSeqRef.current) {
+          setIsNavSearching(false)
+        }
+      }
+    }, 180)
+
+    return () => clearTimeout(timer)
+  }, [navSearchQuery, isNavSearchOpen, isSignedIn])
+
+  // Close navbar search dropdown on outside click or Escape
+  useEffect(() => {
+    if (!isNavSearchOpen) return
+    const handleOutside = (e: MouseEvent | TouchEvent) => {
+      if (navSearchContainerRef.current && !navSearchContainerRef.current.contains(e.target as Node)) {
+        setIsNavSearchOpen(false)
+      }
+    }
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsNavSearchOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handleOutside)
+    document.addEventListener('touchstart', handleOutside)
+    window.addEventListener('keydown', handleEscape)
+    return () => {
+      document.removeEventListener('mousedown', handleOutside)
+      document.removeEventListener('touchstart', handleOutside)
+      window.removeEventListener('keydown', handleEscape)
+    }
+  }, [isNavSearchOpen])
+
+  // Close navbar search dropdown on route navigation
+  useEffect(() => {
+    setIsNavSearchOpen(false)
+  }, [currentPath])
 
   const [mounted, setMounted] = useState(false)
 
@@ -506,6 +610,7 @@ export default function Header({ serverAuthenticated, serverUser }: HeaderProps 
           {/* Responsive Expansion OmniSearch on Nav Menu (Hidden on public homepage) */}
           {!isPublicHome && (
             <div
+              ref={navSearchContainerRef}
               onClickCapture={(e) => {
                 if (!isSignedIn) {
                   e.preventDefault()
@@ -517,7 +622,7 @@ export default function Header({ serverAuthenticated, serverUser }: HeaderProps 
                   })
                 }
               }}
-              className={`transition-[flex-grow,max-width] duration-160 ease-[cubic-bezier(0.2,0,0,1)] min-w-0 ${
+              className={`relative transition-[flex-grow,max-width] duration-160 ease-[cubic-bezier(0.2,0,0,1)] min-w-0 ${
                 isNavSearchOpen
                   ? 'flex-1 max-w-xs sm:max-w-sm md:max-w-md w-full'
                   : 'flex-initial'
@@ -529,6 +634,7 @@ export default function Header({ serverAuthenticated, serverUser }: HeaderProps 
                 iconButtonClassName="bg-white text-black border border-neutral-200/80 shadow-xs hover:bg-neutral-100 hover:text-black"
                 value={navSearchQuery}
                 onChange={setNavSearchQuery}
+                isLoading={isNavSearching}
                 isExpanded={isNavSearchOpen}
                 onExpand={() => {
                   if (!isSignedIn) {
@@ -556,10 +662,12 @@ export default function Header({ serverAuthenticated, serverUser }: HeaderProps 
                   const lower = trimmed.toLowerCase()
                   if (lower === 'hatchpen hits' || lower === 'hatch pen hits') {
                     navigate({ to: '/hatchpen-hits' as any })
+                    setNavSearchQuery('')
+                    setNavSearchResults([])
                     setIsNavSearchOpen(false)
                     return
                   }
-                  if (trimmed.length < 2) {
+                  if (trimmed.replace(/^#+/, '').trim().length < 2) {
                     showToast('Please enter at least 2 letters to search.')
                     return
                   }
@@ -570,6 +678,8 @@ export default function Header({ serverAuthenticated, serverUser }: HeaderProps 
                       type: 'stories',
                     } as any,
                   })
+                  setNavSearchQuery('')
+                  setNavSearchResults([])
                   setIsNavSearchOpen(false)
                 }}
                 shortcut={false}
@@ -578,9 +688,81 @@ export default function Header({ serverAuthenticated, serverUser }: HeaderProps 
                   "Search stories & manuscripts...",
                   "Search 'A Winter in Kyoto'...",
                   "Search 'The Cold Perimeter'...",
-                  "Search by title or premise...",
+                  "Search by title, author, genre, or tags...",
                 ]}
               />
+
+              {/* Instant Live Suggestions Dropdown */}
+              {isNavSearchOpen &&
+                isSignedIn &&
+                navSearchQuery.trim().replace(/^#+/, '').trim().length >= 2 && (
+                  <div className="absolute left-0 right-0 top-full mt-1.5 z-50 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl overflow-hidden">
+                    {isNavSearching && navSearchResults.length === 0 ? (
+                      <div className="px-3.5 py-3 text-xs font-sans text-[var(--ink-muted)]">
+                        Searching stories...
+                      </div>
+                    ) : navSearchResults.length === 0 ? (
+                      <div className="px-3.5 py-3 text-xs text-[var(--ink-muted)]">
+                        No matches for &ldquo;{navSearchQuery.trim()}&rdquo;
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-[var(--border-subtle)] max-h-80 overflow-y-auto">
+                        {navSearchResults.map((story) => (
+                          <Link
+                            key={story.id}
+                            to="/works/$workId"
+                            params={{ workId: story.slug || story.id }}
+                            preload="intent"
+                            onClick={() => {
+                              setNavSearchQuery('')
+                              setNavSearchResults([])
+                              setIsNavSearchOpen(false)
+                            }}
+                            className="flex items-center gap-2.5 px-3 py-2 hover:bg-[var(--bg-subtle)] transition-colors no-underline text-inherit"
+                          >
+                            <img
+                              src={story.cover || '/default-book-cover.webp'}
+                              alt={story.title}
+                              className="h-9 w-7 rounded object-cover border border-[var(--border-subtle)] shrink-0"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="text-xs font-semibold text-[var(--ink-primary)] truncate">
+                                {story.title}
+                              </p>
+                              <p className="text-[11px] text-[var(--ink-muted)] truncate">
+                                {story.author?.name || 'Hatchpen Author'} • {story.genre || story.category}
+                              </p>
+                            </div>
+                          </Link>
+                        ))}
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const trimmed = navSearchQuery.trim()
+                        if (trimmed.replace(/^#+/, '').trim().length < 2) return
+                        navigate({
+                          to: '/search',
+                          search: {
+                            q: trimmed,
+                            type: 'stories',
+                          } as any,
+                        })
+                        setNavSearchQuery('')
+                        setNavSearchResults([])
+                        setIsNavSearchOpen(false)
+                      }}
+                      className="w-full flex items-center justify-between px-3.5 py-2 border-t border-[var(--border-subtle)] bg-[var(--bg-subtle)]/60 hover:bg-[var(--bg-subtle)] text-[11px] font-sans font-medium text-[var(--ink-primary)] transition-colors cursor-pointer"
+                    >
+                      <span className="truncate">
+                        View all results for &ldquo;{navSearchQuery.trim()}&rdquo;
+                      </span>
+                      <ArrowRight className="h-3 w-3 shrink-0 ml-2" />
+                    </button>
+                  </div>
+                )}
             </div>
           )}
 
@@ -589,10 +771,23 @@ export default function Header({ serverAuthenticated, serverUser }: HeaderProps 
             <Link
               to="/write"
               preload="intent"
+              title={
+                incompleteHealthCount > 0
+                  ? `${incompleteHealthCount} ${incompleteHealthCount === 1 ? 'story is' : 'stories are'} below 100% Story Health — complete to appear in keyword search`
+                  : 'Writer Studio'
+              }
               className={`${isNavSearchOpen ? 'hidden xl:inline-flex' : 'hidden sm:inline-flex'} items-center gap-1.5 rounded border border-[var(--ink-primary)] bg-[var(--ink-primary)] px-3 py-1.5 text-xs font-medium text-[var(--accent-contrast)] hover:opacity-90 transition-opacity flex-shrink-0 ${isOnboardingRoute ? 'pointer-events-none opacity-40 select-none' : ''}`}
             >
               <PenTool className="h-3.5 w-3.5" />
               <span className="font-sans font-semibold tracking-wide">Studio</span>
+              {incompleteHealthCount > 0 && (
+                <span
+                  className="rounded-full bg-amber-400 text-black px-1.5 py-0.5 text-[10px] font-sans font-bold leading-none"
+                  aria-label={`${incompleteHealthCount} incomplete Story Health`}
+                >
+                  {incompleteHealthCount}
+                </span>
+              )}
             </Link>
           )}
 
@@ -675,10 +870,20 @@ export default function Header({ serverAuthenticated, serverUser }: HeaderProps 
                       to="/write"
                       preload="intent"
                       onClick={() => setUserMenuOpen(false)}
-                      className="flex items-center gap-2 px-3 py-1.5 text-xs text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] transition-colors"
+                      className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] transition-colors"
                     >
-                      <PenTool className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
-                      <span>Studio Dashboard</span>
+                      <span className="flex items-center gap-2">
+                        <PenTool className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
+                        <span>Studio Dashboard</span>
+                      </span>
+                      {incompleteHealthCount > 0 && (
+                        <span
+                          className="rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 px-1.5 py-0.5 text-[10px] font-sans font-bold leading-none"
+                          aria-label={`${incompleteHealthCount} incomplete Story Health`}
+                        >
+                          {incompleteHealthCount}
+                        </span>
+                      )}
                     </Link>
                     <Link
                       to="/write/new"
@@ -960,10 +1165,20 @@ export default function Header({ serverAuthenticated, serverUser }: HeaderProps 
                 to="/write"
                 preload="intent"
                 onClick={() => setMobileDrawerOpen(false)}
-                className="flex items-center gap-2 py-1.5 px-2.5 rounded-lg text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] transition-colors"
+                className="flex items-center justify-between gap-2 py-1.5 px-2.5 rounded-lg text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] transition-colors"
               >
-                <PenTool className="h-4 w-4 text-[var(--ink-muted)]" />
-                <span>Studio Dashboard</span>
+                <span className="flex items-center gap-2">
+                  <PenTool className="h-4 w-4 text-[var(--ink-muted)]" />
+                  <span>Studio Dashboard</span>
+                </span>
+                {incompleteHealthCount > 0 && (
+                  <span
+                    className="rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 px-1.5 py-0.5 text-[10px] font-sans font-bold leading-none"
+                    aria-label={`${incompleteHealthCount} incomplete Story Health`}
+                  >
+                    {incompleteHealthCount}
+                  </span>
+                )}
               </Link>
               <Link
                 to="/write/new"

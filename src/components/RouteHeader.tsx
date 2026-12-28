@@ -22,6 +22,7 @@ import {
 } from 'lucide-react'
 import { useUser } from '@clerk/react'
 import { useApp } from '../context/AppContext'
+import { getIncompleteHealthWorks } from '../lib/storyHealth'
 export interface RouteHeaderProps {
   title: string
   subtitle?: string
@@ -41,7 +42,13 @@ export function RouteHeader({ title, subtitle, rightExtra, className = '' }: Rou
     siteTheme,
     setSiteTheme,
     setMobileDrawerOpen,
+    writerWorks,
+    hasLoadedWriterWorks,
   } = useApp()
+  const incompleteHealthCount =
+    isSignedIn && hasLoadedWriterWorks
+      ? getIncompleteHealthWorks(writerWorks).length
+      : 0
 
   // Eagerly preload navigation routes in background so route changes are instant (< 50ms)
   useEffect(() => {
@@ -339,6 +346,14 @@ export function RouteHeader({ title, subtitle, rightExtra, className = '' }: Rou
           >
             <Plus className="h-3.5 w-3.5" />
             <span>New</span>
+            {incompleteHealthCount > 0 && (
+              <span
+                className="rounded-full bg-amber-400 text-black px-1.5 py-0.5 text-[10px] font-sans font-bold leading-none"
+                aria-label={`${incompleteHealthCount} incomplete Story Health`}
+              >
+                {incompleteHealthCount}
+              </span>
+            )}
           </button>
 
           {/* Dropdown for Creator Workspace */}
@@ -362,9 +377,17 @@ export function RouteHeader({ title, subtitle, rightExtra, className = '' }: Rou
                   <div className="mt-0.5 h-6 w-6 rounded-md bg-[var(--bg-subtle)] group-hover:bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center shrink-0">
                     <PenLine className="h-3.5 w-3.5 text-[var(--ink-primary)]" />
                   </div>
-                  <div className="min-w-0">
-                    <p className="font-semibold text-[var(--ink-primary)] leading-tight">
-                      Studio Dashboard
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold text-[var(--ink-primary)] leading-tight flex items-center justify-between gap-1.5">
+                      <span>Studio Dashboard</span>
+                      {incompleteHealthCount > 0 && (
+                        <span
+                          className="rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 px-1.5 py-0.5 text-[10px] font-sans font-bold leading-none"
+                          aria-label={`${incompleteHealthCount} incomplete Story Health`}
+                        >
+                          {incompleteHealthCount}
+                        </span>
+                      )}
                     </p>
                     <p className="text-[10px] text-[var(--ink-muted)] mt-0.5 leading-tight">
                       Manage manuscripts & stats

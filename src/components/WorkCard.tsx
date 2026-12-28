@@ -30,6 +30,9 @@ export default function WorkCard({ work, layout = 'portrait', aspectRatio = 'asp
       ? `@${work.author.handle}`
       : 'Anonymous Author'
   const authorAvatarUrl = showAuthorAvatar ? work.author.avatar : '/unisex-avatar.svg'
+  const resolvedReads = work.totalReads ?? (work as any).viewCount ?? (work as any).view_count ?? 0
+  const resolvedChapters =
+    work.publishedChaptersCount ?? work.chaptersCount ?? (work as any).chapter_count ?? undefined
 
   if (layout === 'horizontal') {
     return (
@@ -143,12 +146,14 @@ export default function WorkCard({ work, layout = 'portrait', aspectRatio = 'asp
             </Link>
 
             <div className="flex items-center gap-3 font-mono text-[10px]">
-              <span className="flex items-center gap-1">
-                <BookOpen className="h-3 w-3" />
-                {work.publishedChaptersCount} Chs
-              </span>
-              <span title={`${formatViewCount(work.totalReads, false)} Reads`}>
-                {formatViewCount(work.totalReads, true)} Reads
+              {resolvedChapters !== undefined && (
+                <span className="flex items-center gap-1">
+                  <BookOpen className="h-3 w-3" />
+                  {resolvedChapters} Chs
+                </span>
+              )}
+              <span title={`${formatViewCount(resolvedReads, false)} Reads`}>
+                {formatViewCount(resolvedReads, true)} Reads
               </span>
               {progress && (
                 <span className="text-[var(--ink-primary)] font-semibold">
@@ -238,9 +243,11 @@ export default function WorkCard({ work, layout = 'portrait', aspectRatio = 'asp
           <span className="font-mono text-[10px] uppercase tracking-wider">
             {work.category}
           </span>
-          <span className="font-mono text-[10px] text-[var(--ink-muted)]">
-            {work.publishedChaptersCount} {work.publishedChaptersCount === 1 ? 'Ch' : 'Chs'}
-          </span>
+          {resolvedChapters !== undefined && (
+            <span className="font-mono text-[10px] text-[var(--ink-muted)]">
+              {resolvedChapters} {resolvedChapters === 1 ? 'Ch' : 'Chs'}
+            </span>
+          )}
         </div>
 
         {/* Title */}
@@ -281,8 +288,8 @@ export default function WorkCard({ work, layout = 'portrait', aspectRatio = 'asp
         </Link>
 
         <div className="flex items-center font-mono text-[9px] sm:text-[10px] text-[var(--ink-faint)] shrink-0 whitespace-nowrap">
-          <span title={`${formatViewCount(work.totalReads, false)} Reads`}>
-            {formatViewCount(work.totalReads, true)} Reads
+          <span title={`${formatViewCount(resolvedReads, false)} Reads`}>
+            {formatViewCount(resolvedReads, true)} Reads
           </span>
         </div>
       </div>

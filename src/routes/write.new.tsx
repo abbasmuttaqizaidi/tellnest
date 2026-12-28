@@ -18,6 +18,7 @@ import {
   type ComboboxOption,
 } from '../design-system'
 import { ArrowLeft, X, FileUp } from 'lucide-react'
+import { MIN_SYNOPSIS_WORDS, countSynopsisWords } from '../lib/storyHealth'
 
 export const Route = createFileRoute('/write/new')({
   head: () =>
@@ -356,14 +357,33 @@ function CreateWorkPage() {
                 </div>
 
                 <div>
-                  <label className="block text-[11px] sm:text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)] mb-1 sm:mb-1.5">
-                    Synopsis / Overview
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1 sm:mb-1.5">
+                    <label className="block text-[11px] sm:text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)]">
+                      Synopsis / Overview
+                    </label>
+                    {(() => {
+                      const words = countSynopsisWords(description)
+                      const meetsMin = words >= MIN_SYNOPSIS_WORDS
+                      return (
+                        <span
+                          className={`text-[11px] font-sans ${
+                            words === 0
+                              ? 'text-[var(--ink-muted)]'
+                              : meetsMin
+                              ? 'text-emerald-600 dark:text-emerald-400 font-medium'
+                              : 'text-amber-600 dark:text-amber-400 font-medium'
+                          }`}
+                        >
+                          {words}/{MIN_SYNOPSIS_WORDS} words min
+                        </span>
+                      )
+                    })()}
+                  </div>
                   <textarea
                     rows={3}
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
-                    placeholder="A compelling synopsis for readers browsing your folio..."
+                    placeholder="A compelling synopsis for readers browsing your folio (at least 50 words for Story Health)..."
                     className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 sm:p-3 text-xs text-[var(--ink-primary)] leading-relaxed focus:outline-none focus:border-[var(--ink-primary)] placeholder-[var(--ink-faint)] transition-colors resize-y"
                   />
                 </div>

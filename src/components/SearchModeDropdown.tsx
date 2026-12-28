@@ -118,7 +118,7 @@ export function SearchModeDropdown({
         }}
         className={cn(
           'inline-flex items-center gap-1.5 rounded-full px-2 py-1',
-          'font-mono text-xs text-[var(--ink-secondary)]',
+          'font-sans text-xs text-[var(--ink-secondary)]',
           'hover:bg-[var(--bg-subtle)] transition-colors',
           'select-none whitespace-nowrap'
         )}
@@ -168,7 +168,7 @@ export function SearchModeDropdown({
                         onClick={() => handleSelectMode(m)}
                         className={cn(
                           'w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-left',
-                          'font-mono text-xs transition-colors',
+                          'font-sans text-xs transition-colors',
                           isActive
                             ? 'bg-[var(--bg-subtle)] text-[var(--ink-primary)]'
                             : 'text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--ink-primary)]'
@@ -208,7 +208,7 @@ export function SearchModeDropdown({
                       onClick={() => setPanel('main')}
                       className={cn(
                         'flex items-center gap-1.5 px-2 py-1 rounded-lg',
-                        'font-mono text-xs text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer'
+                        'font-sans text-xs text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer'
                       )}
                     >
                       <ArrowLeft className="w-3 h-3" />
@@ -220,7 +220,7 @@ export function SearchModeDropdown({
                         <button
                           type="button"
                           onClick={() => onGenresChange([])}
-                          className="text-[11px] font-mono text-[var(--ink-muted)] hover:text-[var(--ink-primary)] px-2 py-1 transition-colors cursor-pointer"
+                          className="text-[11px] font-sans text-[var(--ink-muted)] hover:text-[var(--ink-primary)] px-2 py-1 transition-colors cursor-pointer"
                         >
                           Clear
                         </button>
@@ -232,7 +232,7 @@ export function SearchModeDropdown({
                           setPanel('main')
                         }}
                         className={cn(
-                          'px-2.5 py-1 rounded-md font-mono text-xs font-medium transition-all cursor-pointer',
+                          'px-2.5 py-1 rounded-md font-sans text-xs font-medium transition-all cursor-pointer',
                           'bg-[var(--ink-primary)] text-[var(--accent-contrast)] hover:opacity-90 active:scale-95'
                         )}
                       >
@@ -259,7 +259,7 @@ export function SearchModeDropdown({
                             title={isDisabled ? 'Max 3 genres selected' : undefined}
                             className={cn(
                               'w-full flex items-center gap-2 px-3 py-2 rounded-lg text-left',
-                              'font-mono text-xs transition-colors',
+                              'font-sans text-xs transition-colors',
                               isSelected
                                 ? 'bg-[var(--ink-primary)] text-[var(--accent-contrast)]'
                                 : isDisabled

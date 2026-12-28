@@ -64,7 +64,7 @@ import {
 } from '../server/writer'
 import { getPublicWorkServerFn } from '../server/works'
 import { formatViewCount, formatHeartCount } from '../lib/utils'
-import { evaluateStoryHealth } from '../lib/storyHealth'
+import { MIN_SYNOPSIS_WORDS, countSynopsisWords, evaluateStoryHealth } from '../lib/storyHealth'
 
 const LANGUAGE_OPTIONS: SelectOption[] = [
   { id: 'English', label: 'English' },
@@ -3113,14 +3113,33 @@ function WorkManagementPage() {
                       highlightedEditSection === 'synopsis' ? 'ring-2 ring-amber-500/50 bg-amber-500/5 p-2 -m-2' : ''
                     }`}
                   >
-                    <label className="block text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)] mb-1.5">
-                      Synopsis / Overview
-                    </label>
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <label className="block text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)]">
+                        Synopsis / Overview
+                      </label>
+                      {(() => {
+                        const words = countSynopsisWords(editDescription)
+                        const meetsMin = words >= MIN_SYNOPSIS_WORDS
+                        return (
+                          <span
+                            className={`text-[11px] font-sans ${
+                              words === 0
+                                ? 'text-[var(--ink-muted)]'
+                                : meetsMin
+                                ? 'text-emerald-600 dark:text-emerald-400 font-medium'
+                                : 'text-amber-600 dark:text-amber-400 font-medium'
+                            }`}
+                          >
+                            {words}/{MIN_SYNOPSIS_WORDS} words min
+                          </span>
+                        )
+                      })()}
+                    </div>
                     <textarea
                       rows={4}
                       value={editDescription}
                       onChange={(e) => setEditDescription(e.target.value)}
-                      placeholder="A compelling synopsis for readers browsing your folio..."
+                      placeholder="A compelling synopsis for readers browsing your folio (at least 50 words for Story Health)..."
                       className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 text-xs text-[var(--ink-primary)] leading-relaxed focus:outline-none focus:border-[var(--ink-primary)] transition-colors resize-y"
                     />
                   </div>

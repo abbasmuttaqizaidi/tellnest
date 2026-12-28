@@ -6,7 +6,8 @@
 @theme {
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-serif: "Outfit", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  /* Use clean UI sans across interface labels/pills while preserving code/pre/kbd monospace below */
+  --font-mono: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-handwriting: "Caveat", cursive, sans-serif;
   --font-newsreader: "Newsreader", Georgia, serif;
   --font-reading: "Source Serif 4", Georgia, serif;
@@ -537,8 +538,14 @@ img[src*="white"] {
   margin-bottom: 1.25rem;
 }
 
+.tiptap code,
+code,
+pre,
+kbd {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
 .tiptap code {
-  font-family: monospace;
   font-size: 0.88em;
   background-color: var(--bg-subtle);
   color: var(--ink-primary);

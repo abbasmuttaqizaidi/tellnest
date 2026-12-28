@@ -121,16 +121,156 @@ test('Relevance Ranking: Stories with matching title rank ahead of description-o
   assert.equal(stories[1].id, 'story-desc-only', 'Story with description match should rank second')
 })
 
-test('Exact Substring Title Matching: "co" matches "The Cold Perimeter" and excludes non-matching titles', async () => {
+test('Short Query Exact Word Matching (<= 3 chars): "war" matches exact word "war" and excludes substrings like "towards" or "warm"', async () => {
   const { executeGlobalSearch } = await import('../src/server/search.ts')
-  const res = await executeGlobalSearch({ query: 'co' })
+  const { matchesBroadStoryQuery, scoreStorySearchMatch } = await import('../src/lib/searchMatching.ts')
+
+  const res = await executeGlobalSearch({ query: 'war', skipDb: true })
   assert.equal(res.type, 'stories')
+  assert.ok(res.stories.some((s) => s.title === 'The Cold Perimeter'), 'Cold War tag must match exact word "war"')
   for (const story of res.stories) {
     assert.ok(
-      story.title.toLowerCase().includes('co'),
-      `Every returned story must have "co" in its title in exact order. Received: "${story.title}"`
+      matchesBroadStoryQuery(story, 'war'),
+      `Every returned story must match exact word "war". Received: "${story.title}"`
     )
   }
+
+  // Must NOT match substrings like "towards", "warm", "aware", "forward"
+  const falsePositiveCandidate = {
+    id: 'fp-1',
+    title: 'The Girl Who Saw',
+    synopsis: 'She walked towards the warm light, aware of the warning ahead.',
+    category: 'Novels',
+    genre: 'Mystery',
+    tags: ['Forward'],
+    author: { name: 'Edward Ward', handle: 'edward' },
+  }
+  assert.equal(scoreStorySearchMatch(falsePositiveCandidate, 'war'), 0, '3-char query "war" must NOT match "towards", "warm", "aware", "warning", "forward", "Edward", or "Ward"')
+
+  // 4+ char queries still match substrings across broad fields
+  const coldRes = await executeGlobalSearch({ query: 'cold', skipDb: true })
+  assert.equal(coldRes.stories[0]?.title, 'The Cold Perimeter', '4-char query "cold" must match and rank "The Cold Perimeter" first')
+})
+
+test('Broad Field Search in stories mode: matches author name, hashtag/tag, genre, and description', async () => {
+  const { executeGlobalSearch } = await import('../src/server/search.ts')
+
+  const authorRes = await executeGlobalSearch({ query: 'Takahashi', type: 'stories', skipDb: true })
+  assert.ok(
+    authorRes.stories.some((s) => s.title === 'A Winter in Kyoto'),
+    'Searching author name in stories mode must return their stories'
+  )
+
+  const tagRes = await executeGlobalSearch({ query: '#bunker', type: 'stories', skipDb: true })
+  assert.ok(
+    tagRes.stories.some((s) => s.title === 'The Cold Perimeter'),
+    'Searching hashtag/tag in stories mode must return tagged stories'
+  )
+
+  const slowBurnRes = await executeGlobalSearch({ query: 'slow burn', type: 'stories', skipDb: true })
+  assert.ok(
+    slowBurnRes.stories.some((s) => s.title === 'The Bureaucracy of Miracles'),
+    'Searching hyphenated tag with spaces must match Slow‑Burn stories'
+  )
+})
+
+test('Broad Search Helper: matches title, author, tags, genre, category, synopsis, and multi-word queries', async () => {
+  const { scoreStorySearchMatch, sortStoriesBySearchRelevance } = await import('../src/lib/searchMatching.ts')
+
+  const sampleStories = [
+    {
+      id: '1',
+      title: 'Midnight Harbor',
+      synopsis: 'A quiet winter harbor mystery.',
+      category: 'Short Stories',
+      genre: 'Mystery',
+      tags: ['Slow-Burn', 'Coastal'],
+      viewCount: 5000,
+      author: { name: 'Amina Noor', handle: 'aminanoor' },
+    },
+    {
+      id: '2',
+      title: 'Winter Letters',
+      synopsis: 'Letters found in an attic.',
+      category: 'Novels',
+      genre: 'Literary Fiction',
+      tags: ['Epistolary'],
+      viewCount: 100,
+      author: { name: 'Rohan Mehta', handle: 'rohan' },
+    },
+  ]
+
+  const ranked = sortStoriesBySearchRelevance(
+    sampleStories.filter((s) => scoreStorySearchMatch(s, 'winter') > 0),
+    'winter'
+  )
+  assert.equal(ranked.length, 2)
+  assert.equal(ranked[0].id, '2', 'Title match must rank ahead of synopsis match regardless of viewCount')
+
+  assert.ok(scoreStorySearchMatch(sampleStories[0], 'amina') > 0, 'Must match author name')
+  assert.ok(scoreStorySearchMatch(sampleStories[0], '#coastal') > 0, 'Must match hashtag with leading #')
+  assert.ok(scoreStorySearchMatch(sampleStories[0], 'short stories') > 0, 'Must match category')
+  assert.ok(scoreStorySearchMatch(sampleStories[0], 'amina mystery') > 0, 'Must match multi-word cross-field query')
+  assert.equal(scoreStorySearchMatch(sampleStories[1], 'amina mystery'), 0, 'Must not match when a token is missing')
+})
+
+test('Story Health Gate in Search: hides <100% healthy stories on keyword search, but shows on exact full title', async () => {
+  const { passesSearchHealthOrExactTitle } = await import('../src/lib/searchMatching.ts')
+  const { executeGlobalSearch } = await import('../src/server/search.ts')
+
+  const unhealthyStory = {
+    id: 'unhealthy-1',
+    title: 'FATAL ROSE',
+    cover: 'https://example.com/cover.webp',
+    synopsis: 'Too short synopsis under fifty words.',
+    category: 'Short Stories',
+    genre: 'Romance',
+    tags: ['Enemies to lovers'],
+  }
+
+  // Keyword / partial search hides <100% healthy story
+  assert.equal(passesSearchHealthOrExactTitle(unhealthyStory, 'love'), false)
+  assert.equal(passesSearchHealthOrExactTitle(unhealthyStory, 'fatal'), false)
+  assert.equal(passesSearchHealthOrExactTitle(unhealthyStory, 'rose'), false)
+
+  // Exact full title (case-insensitive) shows it
+  assert.equal(passesSearchHealthOrExactTitle(unhealthyStory, 'FATAL ROSE'), true)
+  assert.equal(passesSearchHealthOrExactTitle(unhealthyStory, 'fatal rose'), true)
+
+  // Mock Starlight Clockmaker (28-word synopsis -> 80% health) hidden on keyword, visible on full title
+  const keywordRes = await executeGlobalSearch({ query: 'clockmaker', skipDb: true })
+  assert.equal(
+    keywordRes.stories.some((s) => s.title === 'The Starlight Clockmaker'),
+    false,
+    'Partial keyword "clockmaker" must exclude <100% healthy mock story'
+  )
+
+  const exactRes = await executeGlobalSearch({ query: 'The Starlight Clockmaker', skipDb: true })
+  assert.equal(
+    exactRes.stories.some((s) => s.title === 'The Starlight Clockmaker'),
+    true,
+    'Exact full title must still return the story even if Story Health < 100%'
+  )
+})
+
+test('Search Route & Navbar Invariant: /search uses broad matching instead of title-only filtering', () => {
+  const searchRouteContent = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/routes/search.tsx'),
+    'utf-8'
+  )
+
+  assert.ok(
+    searchRouteContent.includes('matchesBroadStoryQuery'),
+    'search.tsx must use matchesBroadStoryQuery for broad-field filtering'
+  )
+  assert.ok(
+    searchRouteContent.includes('sortStoriesBySearchRelevance'),
+    'search.tsx must rank results using sortStoriesBySearchRelevance'
+  )
+  assert.ok(
+    !searchRouteContent.includes('function matchesTitle('),
+    'search.tsx must not fall back to title-only matchesTitle filtering'
+  )
 })
 
 test('Pagination: Page and limit capping behaves predictably', async () => {
@@ -331,16 +471,18 @@ test('Genre Mode: Server function validator strictly caps genreSlugs to 3', asyn
   )
 })
 
-test('Genre Mode with Text Query: Combines genre filter and contiguous title substring search', async () => {
+test('Genre Mode with Text Query: Combines genre filter and broad-field text matching', async () => {
   const { executeGlobalSearch } = await import('../src/server/search.ts')
+  const { matchesBroadStoryQuery } = await import('../src/lib/searchMatching.ts')
 
-  const res = await executeGlobalSearch({ query: 'co', type: 'genre', genreSlugs: ['literary-fiction'] })
+  const res = await executeGlobalSearch({ query: 'cold', type: 'genre', genreSlugs: ['literary-fiction'] })
   assert.equal(res.type, 'genre')
   assert.ok(Array.isArray(res.stories))
+  assert.ok(res.stories.length > 0)
   for (const story of res.stories) {
     assert.ok(
-      story.title.toLowerCase().includes('co'),
-      `Story "${story.title}" must contain "co" in exact order`
+      matchesBroadStoryQuery(story, 'cold'),
+      `Story "${story.title}" must match "cold" across broad fields`
     )
   }
 })
@@ -348,8 +490,8 @@ test('Genre Mode with Text Query: Combines genre filter and contiguous title sub
 test('Search Robustness: Quotes stripping and phonetic tolerance ("The Cold Parameter" matches "The Cold Perimeter")', async () => {
   const { executeGlobalSearch } = await import('../src/server/search.ts')
 
-  // With quotes: "co"
-  const quotedRes = await executeGlobalSearch({ query: '"co"' })
+  // With quotes: "cold"
+  const quotedRes = await executeGlobalSearch({ query: '"cold"' })
   assert.ok(quotedRes.stories.some(s => s.title === 'The Cold Perimeter'))
 
   // With common user spelling variant "parameter"

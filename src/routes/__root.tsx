@@ -47,6 +47,7 @@ function GlobalManuscriptModals() {
 }
 
 import appCss from '../styles.css?url'
+import defaultBookCoverAsset from '../assets/default-book-cover.webp'
 
 const isProduction =
   (typeof import.meta !== 'undefined' && Boolean(import.meta.env?.PROD)) ||
@@ -348,6 +349,11 @@ export const Route = createRootRoute({
       {
         rel: 'apple-touch-icon',
         href: '/apple-touch-icon.png',
+      },
+      {
+        rel: 'preload',
+        as: 'image',
+        href: defaultBookCoverAsset,
       },
       {
         rel: 'manifest',

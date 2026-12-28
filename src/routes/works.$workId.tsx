@@ -1246,15 +1246,18 @@ function WorkDetailPage() {
             </div>
           </div>
 
-          {/* Tags / Tropes Discovery */}
+          {/* Tags / Tropes Discovery (Clicks disabled for now while catalog is small; /tag/$slug routes & slugs preserved) */}
           <div className="flex flex-wrap items-center gap-1.5 pt-1">
             {workTags.map((tag) => (
               <Link
                 key={tag}
                 to="/tag/$slug"
                 params={{ slug: slugify(tag) }}
-                className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs font-mono text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)] transition-all no-underline inline-flex items-center gap-1 cursor-pointer"
-                title={`Explore #${tag} stories & novels`}
+                aria-disabled="true"
+                tabIndex={-1}
+                onClick={(e) => e.preventDefault()}
+                className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs font-mono text-[var(--ink-muted)] no-underline inline-flex items-center gap-1 pointer-events-none select-none"
+                title={`#${tag}`}
               >
                 <Tag className="w-2.5 h-2.5 opacity-50" />
                 <span>#{tag}</span>
