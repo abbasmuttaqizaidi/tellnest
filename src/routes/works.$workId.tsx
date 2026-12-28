@@ -65,10 +65,10 @@ import { buildStoryAnalyticsParams, trackAnalyticsEvent } from '../lib/googleAna
 import { getCachedClientStory, setCachedClientStory } from '../lib/storyClientCache'
 
 export const Route = createFileRoute('/works/$workId')({
-  // In-Memory SWR (Desktop & Mobile): Keeps story details fresh in RAM for 60s; instant 0ms navigation
-  staleTime: 60_000,
-  gcTime: 1000 * 60 * 5,
-  pendingMs: 0,
+  // In-Memory SWR (Desktop & Mobile): Keeps story details fresh in RAM for 3m; prevents premature skeleton flash
+  staleTime: 180_000,
+  gcTime: 1000 * 60 * 10,
+  pendingMs: 250,
   pendingComponent: WorkDetailsSkeleton,
   loader: async ({ params }) => {
     const cleanId = (params.workId || '').trim().toLowerCase()

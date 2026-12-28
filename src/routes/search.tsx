@@ -40,9 +40,9 @@ export interface SearchRouteSearch {
 }
 
 export const Route = createFileRoute('/search')({
-  // In-Memory SWR (Desktop & Mobile): Keeps search page fast in RAM for 30s
-  staleTime: 30_000,
-  gcTime: 1000 * 60 * 5,
+  // In-Memory SWR (Desktop & Mobile): Keeps search page fast in RAM for 3m
+  staleTime: 180_000,
+  gcTime: 1000 * 60 * 10,
   validateSearch: (search: Record<string, unknown>): SearchRouteSearch => {
     const q = typeof search.q === 'string' && search.q.trim() ? search.q.trim() : undefined
     const rawType = typeof search.type === 'string' ? search.type.toLowerCase() : ''

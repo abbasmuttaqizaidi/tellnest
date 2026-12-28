@@ -177,9 +177,9 @@ const GLOBAL_JSON_LD = JSON.stringify({
   ],
 })
 
-// In-memory client cache for root auth state to eliminate blocking 2-3s serverless roundtrips on route changes
+// In-memory client cache for root auth state to eliminate blocking serverless roundtrips on route changes
 let clientAuthUserCache: { user: any; timestamp: number } | null = null
-const CLIENT_AUTH_CACHE_TTL_MS = 60_000 // 60 seconds
+const CLIENT_AUTH_CACHE_TTL_MS = 300_000 // 5 minutes (busted immediately on login/logout/onboarding events)
 
 export function clearClientAuthUserCache() {
   clientAuthUserCache = null
@@ -198,8 +198,8 @@ if (typeof window !== 'undefined') {
 }
 
 export const Route = createRootRoute({
-  staleTime: 60_000,
-  gcTime: 300_000,
+  staleTime: 300_000,
+  gcTime: 600_000,
   beforeLoad: async () => {
     try {
       if (typeof window !== 'undefined') {

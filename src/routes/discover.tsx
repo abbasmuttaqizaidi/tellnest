@@ -34,10 +34,17 @@ export interface DiscoverLoaderData {
 
 const PAGE_SIZE = 12
 
+const DISCOVER_CLIENT_CACHE_TTL_MS = 120_000
+const discoverClientCache = new Map<string, { data: DiscoverLoaderData; timestamp: number }>()
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('hatchpen:story-updated', () => discoverClientCache.clear())
+}
+
 export const Route = createFileRoute('/discover')({
-  // In-Memory SWR (Desktop & Mobile): Keeps data fresh in RAM for 30s; instant 0ms navigation
-  staleTime: 30_000,
-  gcTime: 1000 * 60 * 5,
+  // In-Memory SWR (Desktop & Mobile): Keeps data fresh in RAM for 3m; instant 0ms navigation
+  staleTime: 180_000,
+  gcTime: 1000 * 60 * 10,
   validateSearch: (search: Record<string, unknown>): DiscoverRouteSearch => {
     const rawTab = typeof search.tab === 'string' ? search.tab : ''
     const validTabs = ['all', 'new_chapters', 'new_this_week', 'trending', 'rising']
@@ -77,6 +84,20 @@ export const Route = createFileRoute('/discover')({
     page,
   }),
   loader: async ({ deps }): Promise<DiscoverLoaderData> => {
+    const cacheKey = JSON.stringify({
+      tab: deps.tab || 'all',
+      category: deps.category || 'all',
+      genre: deps.genre || 'all',
+      status: deps.status || 'all',
+      q: deps.q || '',
+      page: deps.page || 1,
+    })
+    if (typeof window !== 'undefined') {
+      const cached = discoverClientCache.get(cacheKey)
+      if (cached && Date.now() - cached.timestamp < DISCOVER_CLIENT_CACHE_TTL_MS) {
+        return cached.data
+      }
+    }
     try {
       const [paginated, taxonomy] = await Promise.all([
         getPaginatedDiscoverWorksServerFn({
@@ -93,10 +114,14 @@ export const Route = createFileRoute('/discover')({
         getTaxonomyServerFn().catch(() => null),
       ])
 
-      return {
+      const result = {
         paginatedWorks: paginated,
         taxonomy,
       }
+      if (typeof window !== 'undefined') {
+        discoverClientCache.set(cacheKey, { data: result, timestamp: Date.now() })
+      }
+      return result
     } catch (err) {
       console.warn('[DiscoverRoute loader] Failed to load paginated discover works:', err)
       return {

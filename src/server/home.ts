@@ -113,7 +113,10 @@ export const getHomePageDataServerFn = createServerFn({ method: 'GET' })
       executeGetTrendingWorks({ limit: 10 }).catch(() => null),
       executeGetBingeableWorks({ limit: 10, currentUserId: authUser.userId }).catch(() => null),
       isAuth
-        ? executeGetNewVoices({ excludeBingeable: true }).catch(() => null)
+        ? executeGetNewVoices({
+            excludeBingeable: true,
+            getAuthState: async () => (authUser.userId ? { userId: authUser.userId } : null),
+          }).catch(() => null)
         : null,
     ])
 

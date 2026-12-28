@@ -1901,6 +1901,7 @@ export interface NewVoicesDependencies {
   getAuthState?: () => Promise<{ userId?: string | null } | null>
   getPlatformWorks?: () => Promise<any[]>
   setResponseStatus?: (status: number) => void
+  excludeBingeable?: boolean
 }
 
 /**

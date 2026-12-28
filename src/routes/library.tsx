@@ -40,9 +40,9 @@ export interface LibrarySearch {
 }
 
 export const Route = createFileRoute('/library')({
-  // In-Memory SWR (Desktop & Mobile): Keeps shelf data fresh in RAM for 30s; instant 0ms navigation
-  staleTime: 30_000,
-  gcTime: 1000 * 60 * 5,
+  // In-Memory SWR (Desktop & Mobile): Keeps shelf data fresh in RAM for 3m; instant 0ms navigation
+  staleTime: 180_000,
+  gcTime: 1000 * 60 * 10,
   validateSearch: (search: Record<string, unknown>): LibrarySearch => {
     const rawTab = typeof search.tab === 'string' ? search.tab.toLowerCase() : ''
     const validTabs: LibrarySearch['tab'][] = ['all', 'reading', 'saved', 'completed']

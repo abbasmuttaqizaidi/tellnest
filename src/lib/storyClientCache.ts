@@ -4,7 +4,7 @@
  */
 
 const clientStoryCache = new Map<string, { work: any; loreBible?: any; timestamp: number }>()
-export const CLIENT_STORY_CACHE_TTL_MS = 120_000 // 2 minutes in-memory client cache
+export const CLIENT_STORY_CACHE_TTL_MS = 300_000 // 5 minutes in-memory client cache
 
 export function getCachedClientStory(idOrSlug: string) {
   const cleanId = (idOrSlug || '').trim().toLowerCase()
@@ -103,6 +103,9 @@ export async function getOrFetchWriterContestStatus<T>(
 
 export function clearClientStoryCache(idOrSlug?: string) {
   clearWriterContestStatusCache()
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('hatchpen:story-updated'))
+  }
   if (!idOrSlug) {
     clientStoryCache.clear()
     return

@@ -71,9 +71,9 @@ import {
 } from '../lib/analytics/funnelAttribution'
 
 export const Route = createFileRoute('/read/$workId/$chapterId')({
-  staleTime: 0,
-  gcTime: 0,
-  pendingMs: 0,
+  staleTime: 60_000,
+  gcTime: 1000 * 60 * 5,
+  pendingMs: 250,
   pendingComponent: ReaderSkeleton,
   loader: async ({ params }) => {
     // 1. Fetch full public work from Supabase

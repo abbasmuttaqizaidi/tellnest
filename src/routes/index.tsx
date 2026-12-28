@@ -40,11 +40,25 @@ function HomePendingComponent() {
   return hasLikelyClientSessionOnHome() ? <LoggedInHomeSkeleton /> : <PublicHome />
 }
 
+const CLIENT_HOME_CACHE_TTL_MS = 120_000 // 2 minutes in-memory home feed cache
+let clientHomeFeedCache: { key: string; data: HomeLoaderData; timestamp: number } | null = null
+
+export function clearClientHomeFeedCache() {
+  clientHomeFeedCache = null
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('hatchpen:logged-out', clearClientHomeFeedCache)
+  window.addEventListener('hatchpen:logged-in', clearClientHomeFeedCache)
+  window.addEventListener('hatchpen:onboarding-completed', clearClientHomeFeedCache)
+  window.addEventListener('hatchpen:story-updated', clearClientHomeFeedCache)
+}
+
 export const Route = createFileRoute('/')({
-  // In-Memory SWR (Desktop & Mobile): Keeps data fresh in RAM for 30s; instant 0ms navigation
-  staleTime: 30_000,
-  // Retains cached in-memory response for 5 minutes before automatic garbage collection
-  gcTime: 1000 * 60 * 5,
+  // In-Memory SWR (Desktop & Mobile): Keeps data fresh in RAM for 2m; instant 0ms navigation
+  staleTime: 120_000,
+  // Retains cached in-memory response for 10 minutes before automatic garbage collection
+  gcTime: 1000 * 60 * 10,
   pendingMs: 0,
   pendingComponent: HomePendingComponent,
   validateSearch: (search: Record<string, unknown>) => ({
@@ -54,13 +68,29 @@ export const Route = createFileRoute('/')({
     try {
       const authUser = context?.authUser ?? (await getAuthUserServerFn())
       const currentUserId = authUser?.userId || null
+      const cacheKey = currentUserId || 'guest'
+
+      if (typeof window !== 'undefined') {
+        if (currentUserId || hasLikelyClientSessionOnHome()) {
+          void import('../components/home/LoggedInHome')
+        }
+        if (
+          clientHomeFeedCache &&
+          clientHomeFeedCache.key === cacheKey &&
+          Date.now() - clientHomeFeedCache.timestamp < CLIENT_HOME_CACHE_TTL_MS &&
+          (!currentUserId || clientHomeFeedCache.data?.authUser?.isAuthenticated)
+        ) {
+          return clientHomeFeedCache.data
+        }
+      }
+
       const data = await getHomePageDataServerFn({ data: { currentUserId } })
 
       // Double-check religious works exclusion on home page feeds
       const sanitizeFeed = (list: any[] | null | undefined) =>
         Array.isArray(list) ? list.filter((w) => !isReligiousWork(w)) : null
 
-      return {
+      const result: HomeLoaderData = {
         ...data,
         authUser: authUser || data.authUser,
         initialTopShelf: sanitizeFeed(data.initialTopShelf),
@@ -68,6 +98,16 @@ export const Route = createFileRoute('/')({
         initialBingeable: sanitizeFeed(data.initialBingeable),
         initialNewVoices: sanitizeFeed(data.initialNewVoices),
       }
+
+      if (typeof window !== 'undefined' && !result.catalogError) {
+        clientHomeFeedCache = {
+          key: result.authUser?.userId || cacheKey,
+          data: result,
+          timestamp: Date.now(),
+        }
+      }
+
+      return result
     } catch (err) {
       console.warn('[Route Loader] getHomePageDataServerFn failed:', err)
       return {
