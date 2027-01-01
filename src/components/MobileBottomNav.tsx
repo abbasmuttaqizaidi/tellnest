@@ -37,6 +37,20 @@ export function MobileBottomNav() {
   }
 
   const isContestActive = currentPath.startsWith('/writing-contests')
+  const isHomeActive = currentPath === '/'
+  const isDiscoverActive = currentPath.startsWith('/discover')
+  const isSearchActive = currentPath.startsWith('/search')
+  const isLibraryActive = currentPath.startsWith('/library')
+  const isStudioActive = currentPath.startsWith('/write')
+
+  const getTabClass = (isActive: boolean, isHighlighted = false) =>
+    `flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-xl text-[9.5px] leading-tight transition-all ${
+      isActive
+        ? 'bg-[var(--ink-primary)] text-[var(--accent-contrast)] font-semibold shadow-xs'
+        : isHighlighted
+          ? 'text-[var(--ink-secondary)] font-medium hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]'
+          : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)]'
+    }`
 
   return (
     <div className="md:hidden">
@@ -48,47 +62,45 @@ export function MobileBottomNav() {
         data-testid="mobile-bottom-nav"
         className="fixed bottom-0 inset-x-0 z-30 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md shadow-[0_-4px_16px_rgba(0,0,0,0.06)] pb-[env(safe-area-inset-bottom)]"
       >
-        <div className="grid grid-cols-6 h-14 max-w-lg mx-auto items-center px-1">
+        <div className="grid grid-cols-6 gap-0.5 h-14 max-w-lg mx-auto items-center px-1.5">
           <Link
             to="/"
             search={{} as any}
-            className={`flex flex-col items-center justify-center gap-0.5 text-[9.5px] no-underline transition-colors ${
-              currentPath === '/'
-                ? 'text-[var(--ink-primary)] font-semibold'
-                : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-            }`}
+            className={`${getTabClass(isHomeActive)} no-underline`}
           >
-            <Home className="h-4 w-4" />
+            <Home className="h-4 w-4 shrink-0" />
             <span>Home</span>
           </Link>
 
           <Link
             to="/discover"
-            className={`flex flex-col items-center justify-center gap-0.5 text-[9.5px] no-underline transition-colors ${
-              currentPath.startsWith('/discover')
-                ? 'text-[var(--ink-primary)] font-semibold'
-                : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-            }`}
+            className={`${getTabClass(isDiscoverActive)} no-underline`}
           >
-            <Compass className="h-4 w-4" />
+            <Compass className="h-4 w-4 shrink-0" />
             <span>Discover</span>
           </Link>
 
-          {/* Emphasized Compact Contest Button */}
+          {/* Compact Emphasized Contest Tab (active gets solid dark pill, inactive has warm icon accent only) */}
           <Link
             to="/writing-contests"
-            className="flex items-center justify-center no-underline px-0.5"
+            className={`${getTabClass(isContestActive, true)} no-underline`}
           >
-            <span
-              className={`flex flex-col items-center justify-center gap-0.5 px-2 py-1 rounded-xl border text-[9.5px] font-semibold transition-all shadow-2xs ${
-                isContestActive
-                  ? 'bg-amber-500 text-white border-amber-500'
-                  : 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/45 hover:bg-amber-500/20'
-              }`}
-            >
-              <Trophy className="h-3.5 w-3.5 shrink-0" />
-              <span>Contest</span>
+            <span className="relative">
+              <Trophy
+                className={`h-4 w-4 shrink-0 ${
+                  isContestActive
+                    ? 'text-[var(--accent-contrast)]'
+                    : 'text-amber-600 dark:text-amber-400'
+                }`}
+              />
+              {!isContestActive && (
+                <span
+                  aria-hidden="true"
+                  className="absolute -top-0.5 -right-1 h-1.5 w-1.5 rounded-full bg-amber-500 ring-1 ring-[var(--bg-surface)]"
+                />
+              )}
             </span>
+            <span>Contest</span>
           </Link>
 
           <button
@@ -104,41 +116,33 @@ export function MobileBottomNav() {
               }
               navigate({ to: '/search' as any })
             }}
-            className={`flex flex-col items-center justify-center gap-0.5 text-[9.5px] cursor-pointer transition-colors ${
-              currentPath.startsWith('/search')
-                ? 'text-[var(--ink-primary)] font-semibold'
-                : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-            }`}
+            className={`${getTabClass(isSearchActive)} cursor-pointer`}
           >
-            <Search className="h-4 w-4" />
+            <Search className="h-4 w-4 shrink-0" />
             <span>Search</span>
           </button>
 
           <Link
             to="/library"
-            className={`flex flex-col items-center justify-center gap-0.5 text-[9.5px] no-underline transition-colors ${
-              currentPath.startsWith('/library')
-                ? 'text-[var(--ink-primary)] font-semibold'
-                : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-            }`}
+            className={`${getTabClass(isLibraryActive)} no-underline`}
           >
-            <Bookmark className="h-4 w-4" />
+            <Bookmark className="h-4 w-4 shrink-0" />
             <span>Library</span>
           </Link>
 
           {isSignedIn ? (
             <Link
               to="/write"
-              className={`relative flex flex-col items-center justify-center gap-0.5 text-[9.5px] no-underline transition-colors ${
-                currentPath.startsWith('/write')
-                  ? 'text-[var(--ink-primary)] font-semibold'
-                  : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-              }`}
+              className={`${getTabClass(isStudioActive)} no-underline`}
             >
               <span className="relative">
-                <PenTool className="h-4 w-4" />
+                <PenTool className="h-4 w-4 shrink-0" />
                 {incompleteHealthCount > 0 && (
-                  <span className="absolute -top-1 -right-1.5 h-2 w-2 rounded-full bg-amber-400 ring-1 ring-[var(--bg-surface)]" />
+                  <span
+                    className={`absolute -top-1 -right-1.5 h-2 w-2 rounded-full bg-amber-400 ring-1 ${
+                      isStudioActive ? 'ring-[var(--ink-primary)]' : 'ring-[var(--bg-surface)]'
+                    }`}
+                  />
                 )}
               </span>
               <span>Studio</span>
@@ -147,9 +151,9 @@ export function MobileBottomNav() {
             <button
               type="button"
               onClick={openPublicWriteModal}
-              className="flex flex-col items-center justify-center gap-0.5 text-[9.5px] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] cursor-pointer transition-colors"
+              className={`${getTabClass(false)} cursor-pointer`}
             >
-              <PenTool className="h-4 w-4" />
+              <PenTool className="h-4 w-4 shrink-0" />
               <span>Write</span>
             </button>
           )}

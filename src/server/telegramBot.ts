@@ -8,6 +8,8 @@ export type ParsedTelegramCommand =
   | { type: 'users_details' }
   | { type: 'story_metrics'; query: string }
   | { type: 'user_lookup'; query: string }
+  | { type: 'contestants' }
+  | { type: 'increase_participants'; delta: number }
 
 /**
  * Parses incoming Telegram messages strictly by explicit command syntax.
@@ -52,7 +54,36 @@ export function parseTelegramCommand(rawText: string | null | undefined): Parsed
     return { type: 'users_details' }
   }
 
+  if (
+    lower === 'contestants' ||
+    lower === '/contestants' ||
+    lower === 'contest-entries' ||
+    lower === '/contest-entries' ||
+    lower === 'contest_entries' ||
+    lower === '/contest_entries' ||
+    lower === 'contest-works' ||
+    lower === '/contest-works' ||
+    lower === 'contest_works' ||
+    lower === '/contest_works' ||
+    lower === 'contestants-works' ||
+    lower === '/contestants-works'
+  ) {
+    return { type: 'contestants' }
+  }
+
   const normalizedLeading = withoutMention.replace(/^\/+/, '').trim()
+
+  const increaseMatch = normalizedLeading.match(
+    /^(?:contest[-_ ]?add|add[-_ ]?participants|participants[-_ ]?add|increase[-_ ]?participants|contest[-_ ]?boost)(?:\s+([+-]?\d+))?$/i
+  )
+  if (increaseMatch) {
+    const parsedDelta = increaseMatch[1] ? Number.parseInt(increaseMatch[1], 10) : NaN
+    return {
+      type: 'increase_participants',
+      delta: Number.isFinite(parsedDelta) ? parsedDelta : 0,
+    }
+  }
+
   const metricsMatch = normalizedLeading.match(/^(.+?)-metrics$/i)
   if (metricsMatch && metricsMatch[1]?.trim()) {
     return {
@@ -92,6 +123,13 @@ function buildHelpMessage(): string {
     '5. <code>&lt;name-or-email&gt;-user</code>',
     '   Search specific user details &amp; their published stories.',
     '   <i>Example:</i> <code>shreya-user</code>',
+    '',
+    '6. <code>contestants</code> <i>(or <code>contest-works</code>)</i>',
+    '   Show all registered contestants, their works, likes &amp; status for the active contest.',
+    '',
+    '7. <code>contest-add &lt;count&gt;</code> <i>(or <code>increase-participants &lt;count&gt;</code>)</i>',
+    '   Increase the displayed participant count for the active contest.',
+    '   <i>Example:</i> <code>contest-add 5</code>',
   ].join('\n')
 }
 
@@ -396,6 +434,190 @@ async function handleUserLookupCommand(
     .join('\n\n')
 }
 
+function isLiveContestEntry(entry: any): boolean {
+  const work = Array.isArray(entry?.work) ? entry.work[0] : entry?.work || entry?.works
+  if (!work) return false
+  const status = String(entry?.status || '').toLowerCase()
+  if (status !== 'accepted' && status !== 'winner') return false
+  return (
+    String(work.visibility || '').toLowerCase() === 'public' &&
+    String(work.publication_status || '').toLowerCase() === 'published'
+  )
+}
+
+async function resolveTargetContest(admin: any): Promise<any | null> {
+  const { data: active } = await admin
+    .from('contests')
+    .select('id, title, status, participant_boost_count')
+    .eq('status', 'active')
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+
+  if (active) return active
+
+  const { data: latest } = await admin
+    .from('contests')
+    .select('id, title, status, participant_boost_count')
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+
+  return latest || null
+}
+
+async function handleContestantsCommand(admin: any): Promise<string> {
+  const contest = await resolveTargetContest(admin)
+  if (!contest) {
+    return '❌ Koi active contest nahi mila.'
+  }
+
+  const { data: rawEntries, error } = await admin
+    .from('contest_entries')
+    .select(
+      'id, work_id, author_id, status, submitted_at, author:author_id(id, username, display_name), work:work_id(id, title, slug, like_count, view_count, publication_status, visibility, category:categories(id, name))'
+    )
+    .eq('contest_id', contest.id)
+    .order('submitted_at', { ascending: false })
+
+  if (error) {
+    return `❌ Contestants fetch failed: ${escapeTelegramHtml(error.message)}`
+  }
+
+  const entries = (Array.isArray(rawEntries) ? rawEntries : []).map((entry: any) => {
+    const author = Array.isArray(entry.author) ? entry.author[0] : entry.author
+    const work = Array.isArray(entry.work) ? entry.work[0] : entry.work
+    const catObj = work?.category ? (Array.isArray(work.category) ? work.category[0] : work.category) : null
+    return {
+      ...entry,
+      author,
+      work,
+      categoryName: catObj?.name || 'Fiction',
+      isActive: isLiveContestEntry(entry),
+    }
+  })
+
+  entries.sort((a: any, b: any) => Number(b.work?.like_count || 0) - Number(a.work?.like_count || 0))
+
+  const activeCount = entries.filter((e: any) => e.isActive).length
+  const boostCount = Math.max(0, Number(contest.participant_boost_count) || 0)
+  const displayedTotal = activeCount + boostCount
+
+  const headerLines = [
+    `🏆 <b>Contestants — ${escapeTelegramHtml(contest.title || 'Active Contest')}</b>`,
+    `• <b>Registered Entries:</b> ${entries.length} (${activeCount} active/public)`,
+    `• <b>Boost Count:</b> +${boostCount}  |  <b>Displayed Total:</b> ${displayedTotal}`,
+    '',
+  ]
+
+  if (entries.length === 0) {
+    headerLines.push('Abhi tak is contest mein koi story register nahi hui hai.')
+    headerLines.push('')
+    headerLines.push('<i>Participants badhane ke liye bhejo:</i> <code>contest-add 5</code>')
+    return headerLines.join('\n')
+  }
+
+  const MAX_TELEGRAM_CHARS = 3700
+  const blocks: string[] = []
+  let currentLength = headerLines.join('\n').length
+  let shownCount = 0
+
+  for (let i = 0; i < entries.length; i++) {
+    const item = entries[i]
+    const authorName = escapeTelegramHtml(
+      item.author?.display_name || item.author?.username || 'HatchPen Author'
+    )
+    const authorHandle = item.author?.username ? ` (@${escapeTelegramHtml(item.author.username)})` : ''
+    const title = escapeTelegramHtml(item.work?.title || 'Untitled Story')
+    const likes = Number(item.work?.like_count || 0).toLocaleString('en-IN')
+    const views = Number(item.work?.view_count || 0).toLocaleString('en-IN')
+    const statusBadge = item.status === 'winner'
+      ? '🏆 winner'
+      : item.isActive
+        ? escapeTelegramHtml(item.status || 'accepted')
+        : `${escapeTelegramHtml(item.status || 'pending')} · ${escapeTelegramHtml(item.work?.publication_status || 'draft')}`
+    const handle = item.work?.slug || item.work_id
+    const link = handle ? `https://hatchpen.com/works/${encodeURIComponent(handle)}` : ''
+
+    const block = [
+      `${i + 1}. <b>${title}</b>`,
+      `   👤 ${authorName}${authorHandle} · <i>${escapeTelegramHtml(item.categoryName)}</i>`,
+      `   ❤️ ${likes} likes · 👁 ${views} views · [${statusBadge}]`,
+      ...(link ? [`   🔗 ${escapeTelegramHtml(link)}`] : []),
+    ].join('\n')
+
+    if (currentLength + block.length + 120 > MAX_TELEGRAM_CHARS) {
+      break
+    }
+    blocks.push(block)
+    currentLength += block.length + 2
+    shownCount++
+  }
+
+  const footer: string[] = []
+  if (entries.length > shownCount) {
+    footer.push('', `<i>…and ${entries.length - shownCount} more entries in Admin Panel.</i>`)
+  }
+  footer.push('', '<i>Participants badhane ke liye bhejo:</i> <code>contest-add 5</code>')
+
+  return [...headerLines, blocks.join('\n\n'), ...footer].join('\n')
+}
+
+async function handleIncreaseParticipantsCommand(admin: any, delta: number): Promise<string> {
+  if (!Number.isInteger(delta) || delta < 1 || delta > 10000) {
+    return [
+      '❌ Positive participant count chahiye (1 se 10000 ke beech).',
+      '<i>Example:</i> <code>contest-add 5</code> ya <code>increase-participants 10</code>',
+    ].join('\n')
+  }
+
+  const contest = await resolveTargetContest(admin)
+  if (!contest) {
+    return '❌ Koi active contest nahi mila.'
+  }
+
+  const { data: rawEntries } = await admin
+    .from('contest_entries')
+    .select('id, status, work:work_id(publication_status, visibility)')
+    .eq('contest_id', contest.id)
+
+  const activeEntriesCount = (Array.isArray(rawEntries) ? rawEntries : []).filter((e: any) =>
+    isLiveContestEntry(e)
+  ).length
+
+  const prevBoost = Math.max(0, Number(contest.participant_boost_count) || 0)
+  const nextBoost = prevBoost + delta
+
+  const { error } = await admin
+    .from('contests')
+    .update({
+      participant_boost_count: nextBoost,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', contest.id)
+
+  if (error) {
+    return `❌ Participants update failed: ${escapeTelegramHtml(error.message)}`
+  }
+
+  try {
+    const contestsMod = await import('./contests.ts')
+    contestsMod.clearContestCaches?.()
+  } catch {}
+
+  const prevTotal = activeEntriesCount + prevBoost
+  const nextTotal = activeEntriesCount + nextBoost
+
+  return [
+    '✅ <b>Contest Participants Increased</b>',
+    `• <b>Contest:</b> ${escapeTelegramHtml(contest.title || 'Active Contest')}`,
+    `• <b>Added:</b> +${delta}`,
+    `• <b>Boost Count:</b> ${prevBoost} → <b>${nextBoost}</b>`,
+    `• <b>Real Active Entries:</b> ${activeEntriesCount}`,
+    `• <b>Displayed Total:</b> ${prevTotal} → <b>${nextTotal}</b>`,
+  ].join('\n')
+}
+
 export async function handleTelegramBotCommand(
   rawText: string,
   deps: {
@@ -420,6 +642,22 @@ export async function handleTelegramBotCommand(
   const admin = deps.adminClient || createAdminClient()
   const env = deps.env || (typeof process !== 'undefined' ? process.env : {})
   const fetchImpl = deps.fetchImpl || fetch
+
+  if (parsed.type === 'contestants') {
+    return {
+      handled: true,
+      commandType: 'contestants',
+      replyHtml: await handleContestantsCommand(admin),
+    }
+  }
+
+  if (parsed.type === 'increase_participants') {
+    return {
+      handled: true,
+      commandType: 'increase_participants',
+      replyHtml: await handleIncreaseParticipantsCommand(admin, parsed.delta),
+    }
+  }
 
   if (parsed.type === 'story_metrics') {
     return {
