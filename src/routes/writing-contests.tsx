@@ -1,9 +1,10 @@
 import { createFileRoute, Link, useRouter } from '@tanstack/react-router'
 import { useState, useMemo, useEffect } from 'react'
+import { motion } from 'motion/react'
 import { useUser } from '@clerk/react'
+import { OptimizedImage } from '../components/OptimizedImage'
 import {
   Trophy,
-  Sparkles,
   Award,
   CheckCircle2,
   HelpCircle,
@@ -226,6 +227,7 @@ function WritingContestsPage() {
   }, [])
 
   const contest = liveData?.contest ?? loaderData?.contest
+  const winnerWork = liveData?.winnerWork ?? loaderData?.winnerWork ?? null
   const leaderboard = liveData?.leaderboard || loaderData?.leaderboard || []
   const totalContestants =
     liveData?.totalContestants ?? loaderData?.totalContestants ?? (leaderboard.length || 0) + (contest?.participant_boost_count || 0)
@@ -287,6 +289,102 @@ function WritingContestsPage() {
         <span>/</span>
         <span className="text-[var(--ink-primary)] font-semibold">Writing Contests</span>
       </nav>
+
+      {/* Top Official Winner Spotlight Banner (Mobile-Optimized with Celebratory Effects) */}
+      {winnerWork && (
+        <motion.section
+          initial={{ opacity: 0, y: -12, scale: 0.99 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+          className="relative overflow-hidden rounded-2xl sm:rounded-3xl border border-amber-500/50 bg-gradient-to-br from-amber-500/15 via-[var(--bg-surface)] to-amber-600/10 p-4 sm:p-6 md:p-7 shadow-md"
+        >
+          {/* Ambient radial glow orbs */}
+          <div className="pointer-events-none absolute -top-12 -right-12 h-40 w-40 rounded-full bg-amber-400/20 blur-3xl" />
+          <div className="pointer-events-none absolute -bottom-12 -left-12 h-36 w-36 rounded-full bg-amber-500/15 blur-3xl" />
+
+          {/* Subtle celebratory sheen sweep */}
+          <motion.div
+            aria-hidden="true"
+            initial={{ x: '-120%' }}
+            animate={{ x: '220%' }}
+            transition={{ duration: 2.8, repeat: Infinity, repeatDelay: 4.5, ease: 'easeInOut' }}
+            className="pointer-events-none absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-amber-300/15 to-transparent -skew-x-12"
+          />
+
+          <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4 sm:gap-5">
+            <div className="flex items-start sm:items-center gap-3.5 sm:gap-4 min-w-0 flex-1">
+              {/* Story Cover Thumbnail */}
+              <Link
+                to="/works/$workId"
+                params={{ workId: winnerWork.slug || winnerWork.id }}
+                className="shrink-0 block w-14 sm:w-16 md:w-[72px] aspect-[2/3] rounded-lg sm:rounded-xl overflow-hidden border border-amber-500/40 shadow-sm bg-[var(--bg-subtle)] group"
+              >
+                <OptimizedImage
+                  src={winnerWork.cover_image || '/default-book-cover.webp'}
+                  alt={`${winnerWork.title} — Winning Story Cover`}
+                  width={96}
+                  height={144}
+                  priority
+                  containerClassName="w-full h-full"
+                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                />
+              </Link>
+
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 sm:py-1 rounded-full bg-gradient-to-r from-amber-500 to-amber-600 text-white font-mono text-[10px] sm:text-[11px] font-bold shadow-[0_0_16px_rgba(245,158,11,0.35)]">
+                    <motion.span
+                      animate={{ rotate: [0, -10, 10, -5, 0], scale: [1, 1.12, 1] }}
+                      transition={{ duration: 2.2, repeat: Infinity, repeatDelay: 3 }}
+                      className="inline-flex"
+                    >
+                      <Trophy className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                    </motion.span>
+                    <span>Official Winner</span>
+                  </span>
+
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full border border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200 font-mono text-[10px] sm:text-[11px] font-semibold">
+                    {winnerWork.contestMonthLabel || formattedMonth}
+                  </span>
+                </div>
+
+                <Link
+                  to="/works/$workId"
+                  params={{ workId: winnerWork.slug || winnerWork.id }}
+                  className="block no-underline"
+                >
+                  <h2 className="font-serif text-lg sm:text-2xl font-bold text-[var(--ink-primary)] hover:underline leading-snug line-clamp-2">
+                    {winnerWork.title}
+                  </h2>
+                </Link>
+
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs sm:text-sm text-[var(--ink-secondary)]">
+                  <span className="truncate max-w-full">
+                    by{' '}
+                    <span className="font-semibold text-[var(--ink-primary)]">
+                      {winnerWork.author?.name || winnerWork.author?.username || 'HatchPen Author'}
+                    </span>
+                  </span>
+                  <span className="text-[var(--ink-faint)]">•</span>
+                  <span className="inline-flex items-center gap-1 font-mono text-[11px] sm:text-xs font-semibold text-rose-600 dark:text-rose-400">
+                    <Heart className="w-3.5 h-3.5 fill-current" />
+                    <span>{formatHeartCount(winnerWork.like_count || 0)} Likes</span>
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <Link
+              to="/works/$workId"
+              params={{ workId: winnerWork.slug || winnerWork.id }}
+              className="w-full sm:w-auto shrink-0 inline-flex items-center justify-center gap-2 px-4 sm:px-5 py-2.5 sm:py-3 rounded-xl bg-[var(--ink-primary)] text-[var(--accent-contrast)] text-xs sm:text-sm font-semibold hover:opacity-90 active:scale-[0.98] transition-all shadow-sm no-underline"
+            >
+              <span>Read Winning Story</span>
+              <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            </Link>
+          </div>
+        </motion.section>
+      )}
 
       {/* Hero Section */}
       <section className="relative overflow-hidden rounded-2xl sm:rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 sm:p-10 md:p-12 shadow-xs text-center">

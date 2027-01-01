@@ -1,4 +1,5 @@
-import { Trophy, RefreshCw, Sparkles, Users, Copy, Check } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { Trophy, RefreshCw, Award, SlidersHorizontal, Users, Copy, Check, Search, X } from 'lucide-react'
 import { Button } from '../../design-system'
 import { formatHeartCount } from '../../lib/utils'
 import { useAdminPanel } from './AdminPanelContext'
@@ -34,7 +35,93 @@ export function AdminContestsSection() {
     copiedId,
     setCopiedId,
     handleSelectWinner,
+    handleClearWinner,
+    searchContestCandidateWorks,
+    adminWorks,
   } = useAdminPanel()
+
+  const [candidateQuery, setCandidateQuery] = useState('')
+  const [candidateWorks, setCandidateWorks] = useState<any[]>([])
+  const [isSearchingCandidates, setIsSearchingCandidates] = useState(false)
+
+  const registeredWorkIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const e of adminContestData?.entries || []) {
+      if (e?.work?.id) ids.add(e.work.id)
+      if (e?.work_id) ids.add(e.work_id)
+    }
+    return ids
+  }, [adminContestData?.entries])
+
+  const declaredWinner = useMemo(() => {
+    const winnerId = adminContestData?.contest?.winner_work_id
+    if (!winnerId) return null
+    if (adminContestData?.winnerWork && adminContestData.winnerWork.id === winnerId) {
+      return adminContestData.winnerWork
+    }
+    const matchedEntry = (adminContestData?.entries || []).find(
+      (e: any) => e?.work?.id === winnerId || e?.work_id === winnerId
+    )
+    if (matchedEntry?.work) {
+      return {
+        id: matchedEntry.work.id,
+        title: matchedEntry.work.title,
+        slug: matchedEntry.work.slug || matchedEntry.work.id,
+        like_count: matchedEntry.work.like_count || 0,
+        publication_status: matchedEntry.work.publication_status,
+        visibility: matchedEntry.work.visibility,
+        isRegisteredEntry: true,
+        author: {
+          username: matchedEntry.author?.username || 'author',
+          name: matchedEntry.author?.display_name || matchedEntry.author?.full_name || matchedEntry.author?.username,
+        },
+      }
+    }
+    return {
+      id: winnerId,
+      title: 'Selected Winner Work',
+      slug: winnerId,
+      like_count: 0,
+      isRegisteredEntry: false,
+      author: null,
+    }
+  }, [adminContestData])
+
+  useEffect(() => {
+    let active = true
+    const timer = setTimeout(async () => {
+      if (typeof searchContestCandidateWorks === 'function') {
+        setIsSearchingCandidates(true)
+        try {
+          const rows = await searchContestCandidateWorks(candidateQuery)
+          if (active && Array.isArray(rows)) {
+            setCandidateWorks(rows)
+          }
+        } catch {
+          // Ignore transient lookup error
+        } finally {
+          if (active) setIsSearchingCandidates(false)
+        }
+      } else if (Array.isArray(adminWorks)) {
+        const q = candidateQuery.trim().toLowerCase()
+        const filtered = adminWorks.filter((w: any) => {
+          if (!q) return true
+          return (
+            String(w.title || '').toLowerCase().includes(q) ||
+            String(w.slug || '').toLowerCase().includes(q) ||
+            String(w.authorName || '').toLowerCase().includes(q) ||
+            String(w.authorUsername || '').toLowerCase().includes(q)
+          )
+        })
+        setCandidateWorks(filtered.slice(0, 25))
+      }
+    }, candidateQuery.trim() ? 220 : 0)
+
+    return () => {
+      active = false
+      clearTimeout(timer)
+    }
+  }, [candidateQuery, adminContestData?.contest?.id])
 
   const activeParticipantsCount = Number(
     adminContestData?.activeEntriesCount ??
@@ -83,7 +170,7 @@ export function AdminContestsSection() {
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 shadow-2xs">
           <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-[var(--ink-muted)]">
             <span>Window Status</span>
-            <Sparkles className="h-3.5 w-3.5 text-[var(--ink-faint)]" />
+            <Award className="h-3.5 w-3.5 text-[var(--ink-faint)]" />
           </div>
           <div className="mt-1 flex items-baseline gap-2">
             <span className="text-sm font-mono font-bold uppercase text-[var(--ink-primary)]">
@@ -119,7 +206,7 @@ export function AdminContestsSection() {
         {/* CONFIGURATION FORM */}
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-2xs space-y-4">
           <div className="flex items-center gap-2 text-[var(--ink-primary)] font-serif text-base font-bold pb-2 border-b border-[var(--border-subtle)]">
-            <Sparkles className="h-4 w-4 text-[var(--accent)]" />
+            <SlidersHorizontal className="h-4 w-4 text-[var(--accent)]" />
             <h3>Contest Settings</h3>
           </div>
 
@@ -352,8 +439,176 @@ export function AdminContestsSection() {
           </form>
         </div>
 
+        {/* PARTICIPATING ENTRIES & ANY-STORY WINNER PICKER */}
+        <div className="space-y-5 min-w-0">
+          {declaredWinner && (
+            <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 sm:p-5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500 text-white font-mono text-[10px] font-bold">
+                    <Trophy className="h-3 w-3" />
+                    <span>Official Winner</span>
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] font-mono text-[10px] text-[var(--ink-secondary)]">
+                    {declaredWinner.isRegisteredEntry
+                      ? 'Registered Contestant'
+                      : 'Direct Admin Pick (Not Registered)'}
+                  </span>
+                </div>
+                {typeof handleClearWinner === 'function' && (
+                  <button
+                    type="button"
+                    onClick={handleClearWinner}
+                    disabled={isSavingContest}
+                    className="px-2.5 py-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:border-red-500 hover:text-red-600 font-mono text-[10px] font-medium transition-colors cursor-pointer"
+                  >
+                    Clear Winner
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <a
+                    href={`/works/${declaredWinner.slug || declaredWinner.id}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-serif text-base font-bold text-[var(--ink-primary)] hover:underline block truncate"
+                  >
+                    {declaredWinner.title}
+                  </a>
+                  {declaredWinner.author && (
+                    <p className="text-xs text-[var(--ink-secondary)] mt-0.5">
+                      by{' '}
+                      <span className="font-medium text-[var(--ink-primary)]">
+                        {declaredWinner.author.name || declaredWinner.author.username}
+                      </span>
+                      {declaredWinner.author.username ? ` (@${declaredWinner.author.username})` : ''}
+                    </p>
+                  )}
+                </div>
+                <div className="text-right font-mono text-xs font-bold text-[var(--ink-primary)]">
+                  {formatHeartCount(declaredWinner.like_count || 0)} Likes
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* DECLARE ANY PLATFORM STORY AS WINNER */}
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 sm:p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <div className="flex items-center gap-2 text-[var(--ink-primary)] font-serif text-base font-bold">
+                  <Trophy className="h-4 w-4 text-amber-500" />
+                  <h3>Declare Any Story as Winner</h3>
+                </div>
+                <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">
+                  Select any manuscript on the platform — even if the author did not register for the contest.
+                </p>
+              </div>
+            </div>
+
+            <div className="relative">
+              <Search className="h-3.5 w-3.5 text-[var(--ink-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={candidateQuery}
+                onChange={(e) => setCandidateQuery(e.target.value)}
+                placeholder="Search any story by title, slug, or author..."
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] pl-9 pr-8 py-2 text-xs text-[var(--ink-primary)] focus:outline-hidden focus:border-[var(--ink-primary)]"
+              />
+              {candidateQuery && (
+                <button
+                  type="button"
+                  onClick={() => setCandidateQuery('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--ink-muted)] hover:text-[var(--ink-primary)] cursor-pointer"
+                  aria-label="Clear story search"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            {isSearchingCandidates && candidateWorks.length === 0 ? (
+              <p className="text-xs font-mono text-[var(--ink-muted)] py-4 text-center">
+                Searching platform stories...
+              </p>
+            ) : candidateWorks.length === 0 ? (
+              <p className="text-xs font-mono text-[var(--ink-muted)] py-4 text-center">
+                No matching manuscripts found.
+              </p>
+            ) : (
+              <div className="max-h-64 overflow-y-auto divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-subtle)]">
+                {candidateWorks.map((w: any) => {
+                  const isWinner = adminContestData?.contest?.winner_work_id === w.id
+                  const isRegistered = registeredWorkIds.has(w.id)
+                  const authorLabel =
+                    w.author?.display_name || w.authorName || w.author?.username || w.authorUsername || 'Author'
+                  const authorHandle = w.author?.username || w.authorUsername || ''
+                  return (
+                    <div
+                      key={w.id}
+                      className={`flex items-center justify-between gap-3 px-3 py-2.5 text-xs ${
+                        isWinner ? 'bg-amber-500/10' : 'hover:bg-[var(--bg-subtle)]/50'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <a
+                            href={`/works/${w.slug || w.id}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-medium text-[var(--ink-primary)] hover:underline truncate max-w-[260px]"
+                          >
+                            {w.title}
+                          </a>
+                          <span
+                            className={`px-1.5 py-0.5 rounded border font-mono text-[9px] uppercase font-semibold ${
+                              isRegistered
+                                ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/20'
+                                : 'bg-[var(--bg-subtle)] text-[var(--ink-muted)] border-[var(--border-subtle)]'
+                            }`}
+                          >
+                            {isRegistered ? 'Registered' : 'Not Registered'}
+                          </span>
+                          {w.publication_status && (
+                            <span className="px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] border border-[var(--border-subtle)] font-mono text-[9px] uppercase text-[var(--ink-muted)]">
+                              {w.publication_status}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-[var(--ink-muted)] truncate mt-0.5">
+                          by {authorLabel}
+                          {authorHandle ? ` (@${authorHandle})` : ''} • {formatHeartCount(w.like_count ?? w.likesCount ?? 0)} Likes
+                        </p>
+                      </div>
+
+                      <div className="shrink-0">
+                        {isWinner ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500 text-white font-mono text-[10px] font-bold">
+                            <Trophy className="h-3 w-3" />
+                            <span>Winner</span>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleSelectWinner(w.id, w.title)}
+                            disabled={isSavingContest || !adminContestData?.contest}
+                            className="px-2.5 py-1 rounded-md bg-[var(--ink-primary)] text-[var(--accent-contrast)] hover:opacity-90 font-mono text-[10px] font-medium transition-opacity cursor-pointer disabled:opacity-50"
+                          >
+                            Declare Winner
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+
         {/* PARTICIPATING ENTRIES & UPI REGISTRY */}
-        <div className="lg:col-span-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 sm:p-6 space-y-4">
+        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 sm:p-6 space-y-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-[var(--ink-primary)] font-serif text-base font-bold">
               <Users className="h-4 w-4 text-[var(--accent)]" />
@@ -491,7 +746,7 @@ export function AdminContestsSection() {
                               </span>
                             ) : (
                               <button
-                                onClick={() => handleSelectWinner(entry.work?.id)}
+                                onClick={() => handleSelectWinner(entry.work?.id, entry.work?.title)}
                                 disabled={isSavingContest}
                                 className="px-2.5 py-1 rounded-md bg-[var(--ink-primary)] text-[var(--accent-contrast)] hover:opacity-90 font-mono text-[10px] font-medium transition-opacity cursor-pointer"
                               >
@@ -506,6 +761,7 @@ export function AdminContestsSection() {
               </table>
             </div>
           )}
+        </div>
         </div>
       </div>
     </section>

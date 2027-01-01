@@ -41,6 +41,7 @@ import {
 import {
   getAdminContestOverviewServerFn,
   saveAdminContestConfigServerFn,
+  searchAdminContestWorksServerFn,
 } from '../server/contests'
 import {
   adminListCompanyAccessRequestsServerFn,
@@ -987,10 +988,12 @@ function SecretAdminPanelPage() {
     }
   }
 
-  const handleSelectWinner = async (workId: string) => {
-    if (!adminToken || !adminContestData?.contest) return
-    if (!confirm('Are you sure you want to declare this manuscript as the official winner?')) return
+  const handleSelectWinner = async (workId: string, workTitle?: string) => {
+    if (!adminToken || !adminContestData?.contest || !workId) return
+    const label = workTitle ? `"${workTitle}"` : 'this manuscript'
+    if (!confirm(`Are you sure you want to declare ${label} as the official winner?`)) return
     setIsSavingContest(true)
+    setContestUpdateNotice(null)
     try {
       await saveAdminContestConfigServerFn({
         data: {
@@ -1002,12 +1005,54 @@ function SecretAdminPanelPage() {
           },
         },
       })
-      void loadAdminContest()
+      setContestUpdateNotice({
+        type: 'success',
+        message: `${workTitle ? `"${workTitle}"` : 'Selected story'} declared as the official contest winner.`,
+      })
+      await loadAdminContest()
     } catch (err: any) {
       alert(err?.message || 'Failed to mark winner.')
     } finally {
       setIsSavingContest(false)
     }
+  }
+
+  const handleClearWinner = async () => {
+    if (!adminToken || !adminContestData?.contest) return
+    if (!confirm('Clear the currently declared contest winner and set contest status back to Active?')) return
+    setIsSavingContest(true)
+    setContestUpdateNotice(null)
+    try {
+      await saveAdminContestConfigServerFn({
+        data: {
+          adminToken,
+          config: {
+            id: adminContestData.contest.id,
+            winnerWorkId: null,
+            status: 'active',
+          },
+        },
+      })
+      setContestUpdateNotice({
+        type: 'success',
+        message: 'Declared winner cleared and contest reopened as Active.',
+      })
+      await loadAdminContest()
+    } catch (err: any) {
+      alert(err?.message || 'Failed to clear winner.')
+    } finally {
+      setIsSavingContest(false)
+    }
+  }
+
+  const searchContestCandidateWorks = async (query: string) => {
+    if (!adminToken) return []
+    return await searchAdminContestWorksServerFn({
+      data: {
+        adminToken,
+        query,
+      },
+    })
   }
 
   // Inspectlet Management Handlers
@@ -2361,6 +2406,8 @@ function SecretAdminPanelPage() {
     isSavingContest,
     setCopiedId,
     handleSelectWinner,
+    handleClearWinner,
+    searchContestCandidateWorks,
     companyRequests,
     loadCompanyAccessRequests,
     loadingCompanyRequests,

@@ -7,7 +7,6 @@ import {
   ShieldAlert,
   CheckCircle2,
   AlertCircle,
-  Sparkles,
   BookOpen,
   ArrowRight,
   Lock,

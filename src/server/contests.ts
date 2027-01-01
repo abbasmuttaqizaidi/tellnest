@@ -45,11 +45,34 @@ export interface ContestLeaderboardItem {
   }
 }
 
+export interface ContestWinnerWork {
+  id: string
+  title: string
+  slug: string
+  cover_image?: string | null
+  genre?: string | null
+  category?: string | null
+  like_count: number
+  publication_status?: string | null
+  visibility?: string | null
+  isRegisteredEntry: boolean
+  upi_id?: string | null
+  contestTitle?: string | null
+  contestMonthLabel?: string | null
+  author: {
+    id: string
+    username: string
+    name?: string | null
+    avatar_url?: string | null
+  }
+}
+
 export interface ContestPublicPageData {
   contest: ContestInfo | null
   leaderboard: ContestLeaderboardItem[]
   totalEntries: number
   totalContestants: number
+  winnerWork?: ContestWinnerWork | null
 }
 
 export interface SubmitContestEntryPayload {
@@ -89,6 +112,82 @@ export function clearContestCaches(profileId?: string, contestId?: string) {
   clearContestEligibleWorksCache(profileId, contestId)
   activeContestCache.clear()
   writerContestStatusCache.clear()
+}
+
+async function resolveContestWinnerWork(
+  client: SupabaseClient<any>,
+  winnerWorkId?: string | null,
+  entries: any[] = []
+): Promise<ContestWinnerWork | null> {
+  const cleanId = typeof winnerWorkId === 'string' ? winnerWorkId.trim() : ''
+  if (!cleanId) return null
+
+  const matchedEntry = (entries || []).find(
+    (e: any) => e?.work_id === cleanId || e?.work?.id === cleanId
+  )
+  if (matchedEntry?.work) {
+    const w = matchedEntry.work
+    const author = matchedEntry.author || w.author || {}
+    return {
+      id: w.id || cleanId,
+      title: w.title || 'Untitled Work',
+      slug: w.slug || w.id || cleanId,
+      cover_image: w.cover_image || w.cover_image_path || null,
+      genre: w.genre || null,
+      category: typeof w.category === 'string' ? w.category : w.category?.name || null,
+      like_count: Number(w.like_count || 0),
+      publication_status: w.publication_status || null,
+      visibility: w.visibility || null,
+      isRegisteredEntry: true,
+      upi_id: matchedEntry.upi_id || null,
+      author: {
+        id: author.id || '',
+        username: author.username || 'author',
+        name: author.name || author.display_name || author.full_name || author.username || 'HatchPen Author',
+        avatar_url: author.avatar_url || author.avatar_path || null,
+      },
+    }
+  }
+
+  try {
+    const { data: workRow, error } = await client
+      .from('works')
+      .select(
+        'id, title, slug, cover_image_path, like_count, publication_status, visibility, category:categories(id, name), author:author_id(id, username, display_name, avatar_path)'
+      )
+      .eq('id', cleanId)
+      .maybeSingle()
+
+    if (error || !workRow) return null
+    const catObj = Array.isArray((workRow as any).category)
+      ? (workRow as any).category[0]
+      : (workRow as any).category
+    const authorObj = Array.isArray((workRow as any).author)
+      ? (workRow as any).author[0]
+      : (workRow as any).author
+
+    return {
+      id: (workRow as any).id,
+      title: (workRow as any).title || 'Untitled Work',
+      slug: (workRow as any).slug || (workRow as any).id,
+      cover_image: (workRow as any).cover_image_path || null,
+      genre: null,
+      category: catObj?.name || null,
+      like_count: Number((workRow as any).like_count || 0),
+      publication_status: (workRow as any).publication_status || null,
+      visibility: (workRow as any).visibility || null,
+      isRegisteredEntry: false,
+      upi_id: null,
+      author: {
+        id: authorObj?.id || '',
+        username: authorObj?.username || 'author',
+        name: authorObj?.display_name || authorObj?.username || 'HatchPen Author',
+        avatar_url: authorObj?.avatar_path || null,
+      },
+    }
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -179,24 +278,59 @@ export async function executeGetActiveContest(
       }
     }
 
-    // Fetch accepted entries with work and author details
-    const { data: entries, error: entriesErr } = await client
-      .from('contest_entries')
-      .select(
-        'id, work_id, submitted_at, status, works:work_id(id, title, slug, cover_image_path, like_count, published_at, visibility, publication_status, profiles:author_id(id, username, display_name, avatar_path))'
-      )
-      .eq('contest_id', activeContest.id)
-      .eq('status', 'accepted')
+    // Determine winner source: prefer activeContest's winner_work_id, else most recent completed contest's declared winner_work_id
+    const winnerSourceContest =
+      activeContest.winner_work_id
+        ? activeContest
+        : contestData && !contestErr && contestData.winner_work_id
+          ? contestData
+          : null
+
+    const formatContestMonthUtc = (isoDate?: string | null) => {
+      if (!isoDate) return null
+      const d = new Date(isoDate)
+      if (Number.isNaN(d.getTime())) return null
+      return d.toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+    }
+
+    // Fetch accepted entries with work and author details (skip UUID query for fallback default-monthly-contest ID)
+    let entries: any[] | null = null
+    let entriesErr: any = null
+    if (activeContest.id !== 'default-monthly-contest') {
+      const res = await client
+        .from('contest_entries')
+        .select(
+          'id, work_id, submitted_at, status, works:work_id(id, title, slug, cover_image_path, like_count, published_at, visibility, publication_status, profiles:author_id(id, username, display_name, avatar_path))'
+        )
+        .eq('contest_id', activeContest.id)
+        .eq('status', 'accepted')
+      entries = res.data
+      entriesErr = res.error
+    }
 
     const boostCount = Math.max(0, Number(activeContest.participant_boost_count) || 0)
 
     if (entriesErr || !Array.isArray(entries)) {
-      return {
+      const resolvedFallbackWinner = winnerSourceContest?.winner_work_id
+        ? await resolveContestWinnerWork(client, winnerSourceContest.winner_work_id, [])
+        : null
+      if (resolvedFallbackWinner && winnerSourceContest) {
+        resolvedFallbackWinner.contestTitle = winnerSourceContest.title || null
+        resolvedFallbackWinner.contestMonthLabel = formatContestMonthUtc(
+          winnerSourceContest.start_date || winnerSourceContest.end_date
+        )
+      }
+      const fallbackPayload: ContestPublicPageData = {
         contest: activeContest,
         leaderboard: [],
         totalEntries: 0,
         totalContestants: boostCount,
+        ...(resolvedFallbackWinner ? { winnerWork: resolvedFallbackWinner } : {}),
       }
+      if (useCache) {
+        activeContestCache.set(slug, { data: fallbackPayload, timestamp: Date.now() })
+      }
+      return fallbackPayload
     }
 
     // Rank stories by verified like_count descending (strictly public + published works)
@@ -233,12 +367,22 @@ export async function executeGetActiveContest(
       .map((item, idx) => ({ ...item, rank: idx + 1 }))
 
     const realEntries = items.length
+    const winnerWork = winnerSourceContest?.winner_work_id
+      ? await resolveContestWinnerWork(client, winnerSourceContest.winner_work_id, items)
+      : null
+    if (winnerWork && winnerSourceContest) {
+      winnerWork.contestTitle = winnerSourceContest.title || null
+      winnerWork.contestMonthLabel = formatContestMonthUtc(
+        winnerSourceContest.start_date || winnerSourceContest.end_date
+      )
+    }
 
     const responsePayload: ContestPublicPageData = {
       contest: activeContest,
       leaderboard: items,
       totalEntries: realEntries,
       totalContestants: realEntries + boostCount,
+      ...(winnerWork ? { winnerWork } : {}),
     }
     if (useCache) {
       activeContestCache.set(slug, { data: responsePayload, timestamp: Date.now() })
@@ -801,10 +945,14 @@ export async function executeGetAdminContestOverview(
   const activeEntriesCount = entries.filter((e: any) => e.isActiveParticipant).length
   const totalEntriesCount = entries.length
   const boostCount = Math.max(0, Number(contest.participant_boost_count) || 0)
+  const winnerWork = contest.winner_work_id
+    ? await resolveContestWinnerWork(client, contest.winner_work_id, entries)
+    : null
 
   return {
     contest,
     entries,
+    winnerWork,
     activeEntriesCount,
     totalEntriesCount,
     boostCount,
@@ -825,11 +973,12 @@ function getCurrentUtcMonthWindow(now: Date = new Date()) {
 }
 
 /**
- * Admin: Updates contest configuration or selects a winner.
+ * Admin: Searches all platform stories so an admin can declare ANY story as winner,
+ * even if the story was not registered in contest_entries.
  */
-export async function executeSaveAdminContestConfig(
+export async function executeSearchAdminContestWorks(
   adminToken: string,
-  config: Partial<ContestInfo> & { winnerWorkId?: string },
+  query = '',
   deps: ContestDependencies = {}
 ) {
   const verifyFn = deps.verifyAdminToken || isValidAdminToken
@@ -839,6 +988,101 @@ export async function executeSaveAdminContestConfig(
 
   const getClient = deps.createAdminClient || createAdminClient
   const client = getClient()
+  const clean = String(query || '').replace(/[,()]/g, ' ').trim()
+
+  let worksQuery = client
+    .from('works')
+    .select(
+      'id, title, slug, like_count, view_count, publication_status, visibility, status, created_at, category:categories(id, name), author:author_id(id, username, display_name)'
+    )
+    .order('like_count', { ascending: false })
+    .order('created_at', { ascending: false })
+    .limit(25)
+
+  if (clean.length > 0) {
+    let matchedAuthorIds: string[] = []
+    try {
+      const { data: profileMatches } = await client
+        .from('profiles')
+        .select('id')
+        .or(`username.ilike.%${clean}%,display_name.ilike.%${clean}%`)
+        .limit(20)
+      if (Array.isArray(profileMatches)) {
+        matchedAuthorIds = profileMatches.map((p: any) => p.id).filter(Boolean)
+      }
+    } catch {}
+
+    const orParts = [`title.ilike.%${clean}%`, `slug.ilike.%${clean}%`]
+    if (matchedAuthorIds.length > 0) {
+      orParts.push(`author_id.in.(${matchedAuthorIds.join(',')})`)
+    }
+    worksQuery = worksQuery.or(orParts.join(','))
+  }
+
+  const { data: rows, error } = await worksQuery
+  if (error) {
+    throw new Error(error.message)
+  }
+
+  return (rows || []).map((w: any) => {
+    const catObj = Array.isArray(w.category) ? w.category[0] : w.category
+    const authorObj = Array.isArray(w.author) ? w.author[0] : w.author
+    return {
+      id: w.id,
+      title: w.title || 'Untitled Work',
+      slug: w.slug || w.id,
+      like_count: Number(w.like_count || 0),
+      view_count: Number(w.view_count || 0),
+      publication_status: w.publication_status || 'draft',
+      visibility: w.visibility || 'public',
+      status: w.status || 'ongoing',
+      category: catObj?.name || 'Fiction',
+      author: {
+        id: authorObj?.id || '',
+        username: authorObj?.username || 'author',
+        display_name: authorObj?.display_name || authorObj?.username || 'HatchPen Author',
+      },
+    }
+  })
+}
+
+/**
+ * Admin: Updates contest configuration or selects/clears a winner (registered or any platform work).
+ */
+export async function executeSaveAdminContestConfig(
+  adminToken: string,
+  config: Partial<ContestInfo> & { winnerWorkId?: string | null },
+  deps: ContestDependencies = {}
+) {
+  const verifyFn = deps.verifyAdminToken || isValidAdminToken
+  if (!verifyFn(adminToken)) {
+    throw new Error('Unauthorized admin access.')
+  }
+
+  const getClient = deps.createAdminClient || createAdminClient
+  const client = getClient()
+
+  const normalizedWinnerWorkId =
+    config.winnerWorkId === null
+      ? null
+      : typeof config.winnerWorkId === 'string' && config.winnerWorkId.trim()
+        ? config.winnerWorkId.trim()
+        : undefined
+
+  if (typeof normalizedWinnerWorkId === 'string') {
+    const { data: targetWork, error: targetWorkErr } = await client
+      .from('works')
+      .select('id, title')
+      .eq('id', normalizedWinnerWorkId)
+      .maybeSingle()
+
+    if (targetWorkErr) {
+      throw new Error(targetWorkErr.message)
+    }
+    if (!targetWork) {
+      throw new Error('Selected manuscript could not be found.')
+    }
+  }
 
   // Resolve target contest ID: either explicit UUID or active DB contest fallback
   let targetId = config.id && config.id !== 'default-monthly-contest' ? config.id : null
@@ -900,11 +1144,31 @@ export async function executeSaveAdminContestConfig(
       ...(config.participant_boost_count !== undefined
         ? { participant_boost_count: Math.max(0, Number(config.participant_boost_count) || 0) }
         : {}),
-      ...(config.winnerWorkId ? { winner_work_id: config.winnerWorkId } : {}),
+      ...(normalizedWinnerWorkId !== undefined ? { winner_work_id: normalizedWinnerWorkId } : {}),
       updated_at: now.toISOString(),
     }
     const { error } = await client.from('contests').update(updatePayload).eq('id', targetId)
     if (error) throw new Error(error.message)
+
+    // Keep contest_entries statuses tidy when entries exist, without requiring winner to be registered
+    if (normalizedWinnerWorkId !== undefined) {
+      try {
+        await client
+          .from('contest_entries')
+          .update({ status: 'accepted' })
+          .eq('contest_id', targetId)
+          .eq('status', 'winner')
+
+        if (typeof normalizedWinnerWorkId === 'string') {
+          await client
+            .from('contest_entries')
+            .update({ status: 'winner' })
+            .eq('contest_id', targetId)
+            .eq('work_id', normalizedWinnerWorkId)
+        }
+      } catch {}
+    }
+
     clearContestCaches()
     void import('./works.ts').then((m) => m.invalidateAllWorkCaches?.()).catch(() => {})
     return { success: true, contestId: targetId }
@@ -969,4 +1233,10 @@ export const saveAdminContestConfigServerFn = createServerFn({ method: 'POST' })
   .validator((data: { adminToken: string; config: any }) => data)
   .handler(async ({ data }) => {
     return await executeSaveAdminContestConfig(data.adminToken, data.config)
+  })
+
+export const searchAdminContestWorksServerFn = createServerFn({ method: 'POST' })
+  .validator((data: { adminToken: string; query?: string }) => data)
+  .handler(async ({ data }) => {
+    return await executeSearchAdminContestWorks(data.adminToken, data.query || '')
   })

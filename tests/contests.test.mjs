@@ -11,6 +11,7 @@ import {
   executeGetEligibleUserWorksForContest,
   executeGetWriterContestStatus,
   executeGetAdminContestOverview,
+  executeSearchAdminContestWorks,
   isActiveContestParticipantEntry,
   clearContestEligibleWorksCache,
 } from '../src/server/contests.ts'
@@ -1358,4 +1359,268 @@ test('Contest Registration: default-monthly-contest ID fallback, duplicate 23505
   assert.ok(adminContestsSectionSrc.includes('adminContestData?.activeEntriesCount') && adminSrc.includes('applyAdminContestOverview'), 'Admin panel must auto-load and display activeEntriesCount')
   assert.ok(contestsRouteSrc.includes('getActiveContestServerFn') && contestsRouteSrc.includes('reloadWriterWorksFromDb()'), 'writing-contests must refresh live totalContestants & writerWorks after registration')
   assert.ok(writeIndexSrc.includes('Promise.all([loadContestStatus(true), reloadWriterWorksFromDb()])'), 'write.index must sync both contest status and writerWorks locks after registration')
+})
+
+test('Admin Unregistered Winner Declaration: Admin can declare and clear ANY platform story as winner, even if not registered in contest_entries', async () => {
+  const now = new Date()
+  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString()
+  const monthEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0, 23, 59, 59)).toISOString()
+
+  const contestState = {
+    id: 'contest-unreg-winner-test',
+    title: 'The HatchPen Indie Writer Contest — ₹2,000 Cash Prize',
+    slug: 'monthly-indie-contest',
+    contest_type: 'monthly',
+    theme: 'Open Theme',
+    category_restriction: 'all',
+    prize_inr: 2000,
+    start_date: monthStart,
+    end_date: monthEnd,
+    status: 'active',
+    winner_work_id: null,
+  }
+
+  const unregisteredWork = {
+    id: 'unregistered-work-999',
+    title: 'The Midnight Archivist',
+    slug: 'the-midnight-archivist',
+    cover_image_path: '/default-book-cover.webp',
+    like_count: 84,
+    view_count: 1200,
+    publication_status: 'published',
+    visibility: 'public',
+    status: 'completed',
+    category: { id: 'cat-1', name: 'Literary Fiction' },
+    author: { id: 'auth-999', username: 'archivist_pen', display_name: 'Mira Sen', avatar_path: null },
+  }
+
+  const createMockClient = () => ({
+    from(table) {
+      if (table === 'contests') {
+        return {
+          select() {
+            return {
+              eq() {
+                return {
+                  maybeSingle: async () => ({ data: { ...contestState }, error: null }),
+                  order() {
+                    return {
+                      limit() {
+                        return { maybeSingle: async () => ({ data: { ...contestState }, error: null }) }
+                      },
+                    }
+                  },
+                }
+              },
+              or() {
+                return {
+                  order() {
+                    return {
+                      limit() {
+                        return { maybeSingle: async () => ({ data: { ...contestState }, error: null }) }
+                      },
+                    }
+                  },
+                }
+              },
+              order() {
+                return {
+                  limit() {
+                    return { maybeSingle: async () => ({ data: { ...contestState }, error: null }) }
+                  },
+                }
+              },
+            }
+          },
+          update(payload) {
+            return {
+              eq: async (_col, id) => {
+                if (id === contestState.id) {
+                  Object.assign(contestState, payload)
+                }
+                return { error: null }
+              },
+            }
+          },
+        }
+      }
+
+      if (table === 'contest_entries') {
+        return {
+          select() {
+            return {
+              eq() {
+                return {
+                  order: async () => ({ data: [], error: null }),
+                  eq: async () => ({ data: [], error: null }),
+                }
+              },
+            }
+          },
+          update() {
+            return {
+              eq() {
+                return { eq: async () => ({ error: null }) }
+              },
+            }
+          },
+        }
+      }
+
+      if (table === 'works') {
+        return {
+          select() {
+            return {
+              eq(_col, val) {
+                return {
+                  maybeSingle: async () => ({
+                    data: val === unregisteredWork.id ? unregisteredWork : null,
+                    error: null,
+                  }),
+                }
+              },
+              order() {
+                return {
+                  order() {
+                    return {
+                      limit() {
+                        const listQuery = {
+                          or: async () => ({ data: [unregisteredWork], error: null }),
+                          then: (resolve, reject) =>
+                            Promise.resolve({ data: [unregisteredWork], error: null }).then(resolve, reject),
+                        }
+                        return listQuery
+                      },
+                    }
+                  },
+                }
+              },
+            }
+          },
+        }
+      }
+
+      if (table === 'profiles') {
+        return {
+          select() {
+            return {
+              or() {
+                return {
+                  limit: async () => ({ data: [{ id: 'auth-999' }], error: null }),
+                }
+              },
+            }
+          },
+        }
+      }
+
+      throw new Error(`Unexpected table ${table}`)
+    },
+  })
+
+  // 1. Search candidate works returns unregistered platform story
+  const candidates = await executeSearchAdminContestWorks('valid-token', 'Archivist', {
+    verifyAdminToken: () => true,
+    createAdminClient: createMockClient,
+  })
+  assert.equal(candidates.length, 1)
+  assert.equal(candidates[0].id, unregisteredWork.id)
+  assert.equal(candidates[0].title, 'The Midnight Archivist')
+
+  // 2. Declare unregistered story as winner
+  const declareRes = await executeSaveAdminContestConfig(
+    'valid-token',
+    {
+      id: contestState.id,
+      winnerWorkId: unregisteredWork.id,
+      status: 'completed',
+    },
+    {
+      verifyAdminToken: () => true,
+      createAdminClient: createMockClient,
+    }
+  )
+  assert.equal(declareRes.success, true)
+  assert.equal(contestState.winner_work_id, unregisteredWork.id)
+  assert.equal(contestState.status, 'completed')
+
+  // 3. Admin overview & Public contest page resolve winnerWork with isRegisteredEntry=false
+  const adminOverview = await executeGetAdminContestOverview('valid-token', {
+    verifyAdminToken: () => true,
+    createAdminClient: createMockClient,
+  })
+  assert.equal(adminOverview.winnerWork?.id, unregisteredWork.id)
+  assert.equal(adminOverview.winnerWork?.title, 'The Midnight Archivist')
+  assert.equal(adminOverview.winnerWork?.isRegisteredEntry, false)
+
+  const publicData = await executeGetActiveContest('monthly-indie-contest', {
+    createAdminClient: createMockClient,
+  })
+  assert.equal(publicData.contest?.winner_work_id, unregisteredWork.id)
+  assert.equal(publicData.winnerWork?.id, unregisteredWork.id)
+  assert.equal(publicData.winnerWork?.isRegisteredEntry, false)
+
+  // 4. Clearing winner resets winner_work_id to null
+  await executeSaveAdminContestConfig(
+    'valid-token',
+    {
+      id: contestState.id,
+      winnerWorkId: null,
+      status: 'active',
+    },
+    {
+      verifyAdminToken: () => true,
+      createAdminClient: createMockClient,
+    }
+  )
+  assert.equal(contestState.winner_work_id, null)
+  assert.equal(contestState.status, 'active')
+
+  // 5. Completed contest from previous month that has winner_work_id still exposes winnerWork
+  // even when activeContest rolls over to current month default-monthly-contest
+  const completedPrevMonthContest = {
+    ...contestState,
+    id: 'contest-prev-month-completed',
+    start_date: '2026-12-01T00:00:00.000Z',
+    end_date: '2026-12-31T23:59:59.999Z',
+    status: 'completed',
+    winner_work_id: unregisteredWork.id,
+  }
+  const createPrevMonthClient = () => {
+    const base = createMockClient()
+    return {
+      from(table) {
+        if (table === 'contests') {
+          return {
+            select: () => ({
+              or: () => ({
+                order: () => ({
+                  limit: () => ({
+                    maybeSingle: async () => ({ data: completedPrevMonthContest, error: null }),
+                  }),
+                }),
+              }),
+            }),
+          }
+        }
+        return base.from(table)
+      },
+    }
+  }
+
+  const rolloverWithWinner = await executeGetActiveContest('monthly-indie-contest', {
+    createAdminClient: createPrevMonthClient,
+  })
+  assert.equal(rolloverWithWinner.contest?.id, 'default-monthly-contest')
+  assert.equal(rolloverWithWinner.winnerWork?.id, unregisteredWork.id)
+  assert.equal(rolloverWithWinner.winnerWork?.contestMonthLabel, 'December 2026')
+
+  // 6. UI invariants: AdminContestsSection includes any-story winner picker
+  const sectionSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/admin/AdminContestsSection.tsx'),
+    'utf8'
+  )
+  assert.ok(sectionSrc.includes('Declare Any Story as Winner'))
+  assert.ok(sectionSrc.includes('searchContestCandidateWorks'))
+  assert.ok(sectionSrc.includes('handleClearWinner'))
 })
