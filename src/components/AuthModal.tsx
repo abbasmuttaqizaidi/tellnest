@@ -71,6 +71,9 @@ export function AuthModal() {
   // Automatically close modal when user successfully signs in and route un-onboarded standard users
   useEffect(() => {
     if (isSignedIn && isAuthModalOpen && user) {
+      if (typeof window !== 'undefined') {
+        sessionStorage.removeItem('hatchpen_just_logged_out')
+      }
       markClientSessionActive()
       closeAuthModal(true)
       router.invalidate()

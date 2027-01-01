@@ -5,7 +5,11 @@ import { saveUserOnboardingServerFn, getUserOnboardingStatusServerFn, syncClerkU
 import { verifyUsernameAvailabilityServerFn } from '../server/settings'
 import { GLOBAL_CATEGORIES, GLOBAL_GENRES } from '../lib/taxonomy'
 import { generateMeta } from '../lib/seo'
-import { sanitizeInternalReturnUrl, resolveOnboardingDisplayName } from '../lib/authSession'
+import {
+  sanitizeInternalReturnUrl,
+  resolveOnboardingDisplayName,
+  markClientSessionActive,
+} from '../lib/authSession'
 import { clearClientAuthUserCache } from './__root'
 
 export { sanitizeInternalReturnUrl }
@@ -369,6 +373,8 @@ export default function OnboardingPage() {
       } catch {}
 
       if (typeof window !== 'undefined') {
+        sessionStorage.removeItem('hatchpen_just_logged_out')
+        markClientSessionActive()
         sessionStorage.setItem('hatchpen_just_completed_onboarding', 'true')
         localStorage.setItem(`hatchpen_onboarding_completed_${user.id}`, 'true')
         localStorage.setItem(`hatchpen_new_voices_popup_dismissed_${user.id}`, 'true')
