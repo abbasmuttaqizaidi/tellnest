@@ -824,3 +824,102 @@ export async function sendAdminDirectEmail(
     replyTo: payload.replyTo || 'shreya.roy@hatchpen.com',
   })
 }
+
+export interface FreeBoostEmailParams {
+  to: string
+  authorName?: string | null
+  workTitle: string
+  placement: 'trending' | 'bingeable' | 'featured'
+  workUrl?: string
+  endsAt?: string | null
+}
+
+function formatPlacementLabel(placement: FreeBoostEmailParams['placement']): string {
+  if (placement === 'bingeable') return 'Bingeable Reads on Home'
+  if (placement === 'featured') return 'Featured on Home'
+  return 'Trending Serials on Home'
+}
+
+/**
+ * Email #1: Sent when a first-time author requests their free Home boost.
+ */
+export async function sendFreeBoostPendingEmail(
+  params: FreeBoostEmailParams
+): Promise<SendEmailResult> {
+  const cleanTo = (params.to || '').trim()
+  if (!cleanTo || !cleanTo.includes('@')) {
+    return { success: false, error: 'Missing valid recipient email' }
+  }
+  const safeName = (params.authorName || 'Writer').trim()
+  const placementLabel = formatPlacementLabel(params.placement)
+  const ctaUrl = params.workUrl || 'https://hatchpen.com/write'
+
+  const subject = `Your free boost request for "${params.workTitle}" is pending review`
+  const headline = 'Free Boost Request Received'
+  const message = [
+    `Hi ${safeName},`,
+    '',
+    `Thank you for requesting your **first-time free Home boost** for **${params.workTitle}** (${placementLabel}).`,
+    '',
+    'Your request is currently **Pending Review** and will be reviewed and approved by our editorial team **within 24 hours**. You will receive another email as soon as your story goes live on the Home page for 30 days.',
+    '',
+    'You can check your pending status anytime inside Writer Studio.',
+  ].join('\n')
+
+  return await sendAdminDirectEmail({
+    to: cleanTo,
+    from: 'HatchPen Editorial <editorial@hatchpen.com>',
+    subject,
+    headline,
+    message,
+    ctaText: 'Open Writer Studio',
+    ctaUrl,
+    layoutMode: 'personal',
+  })
+}
+
+/**
+ * Email #2: Sent when Admin approves a free first-time boost request and it goes live.
+ */
+export async function sendFreeBoostApprovedEmail(
+  params: FreeBoostEmailParams
+): Promise<SendEmailResult> {
+  const cleanTo = (params.to || '').trim()
+  if (!cleanTo || !cleanTo.includes('@')) {
+    return { success: false, error: 'Missing valid recipient email' }
+  }
+  const safeName = (params.authorName || 'Writer').trim()
+  const placementLabel = formatPlacementLabel(params.placement)
+  const ctaUrl = params.workUrl || 'https://hatchpen.com/'
+  const endsAtLabel = params.endsAt
+    ? new Date(params.endsAt).toLocaleDateString('en-US', {
+        month: 'long',
+        day: 'numeric',
+        year: 'numeric',
+        timeZone: 'UTC',
+      })
+    : '30 days from today'
+
+  const subject = `Congratulations! "${params.workTitle}" is now boosted live on HatchPen`
+  const headline = 'Congratulations — Your Boost Is Live!'
+  const message = [
+    `Hi ${safeName},`,
+    '',
+    `Great news! Our team has approved your free first-time boost for **${params.workTitle}**.`,
+    '',
+    `Your story is now **LIVE** in **${placementLabel}** and will stay featured until **${endsAtLabel}**.`,
+    '',
+    'Share your story link with readers to make the most of your Home spotlight!',
+  ].join('\n')
+
+  return await sendAdminDirectEmail({
+    to: cleanTo,
+    from: 'HatchPen Editorial <editorial@hatchpen.com>',
+    subject,
+    headline,
+    message,
+    ctaText: 'View Your Live Story',
+    ctaUrl,
+    layoutMode: 'personal',
+  })
+}

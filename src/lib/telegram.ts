@@ -41,7 +41,8 @@ export function isProductionNotificationEnv(
  */
 export async function sendTelegramNotification(
   messageHtml: string,
-  deps: TelegramDispatchDeps = {}
+  deps: TelegramDispatchDeps = {},
+  options: { replyMarkup?: Record<string, any> } = {}
 ): Promise<{ sent: boolean; reason?: string }> {
   const env = deps.env || (typeof process !== 'undefined' ? process.env : {})
   if (!isProductionNotificationEnv(env)) {
@@ -77,6 +78,7 @@ export async function sendTelegramNotification(
           text: messageHtml,
           parse_mode: 'HTML',
           disable_web_page_preview: true,
+          ...(options.replyMarkup ? { reply_markup: options.replyMarkup } : {}),
         }),
         signal: typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
           ? AbortSignal.timeout(4500)
@@ -286,5 +288,105 @@ export async function syncTelegramBotCommands(
     return { ok: true }
   } catch (err: any) {
     return { ok: false, reason: err?.message || 'setMyCommands failed' }
+  }
+}
+
+/**
+ * Alerts admin Telegram chat(s) when a first-time author requests a free Home boost,
+ * with inline Approve / Reject buttons handled by telegram-webhook-handler.ts.
+ */
+export async function notifyFreeBoostRequestTelegram(
+  params: {
+    orderId: string
+    workTitle: string
+    workSlug?: string | null
+    placement: 'trending' | 'bingeable' | 'featured'
+    authorName?: string | null
+    authorHandle?: string | null
+    authorEmail?: string | null
+  },
+  deps: TelegramDispatchDeps = {}
+): Promise<{ sent: boolean; reason?: string }> {
+  const placementLabel = params.placement === 'bingeable' ? 'Bingeable Reads' : 'Trending Serials'
+  const storyLink = params.workSlug ? `https://hatchpen.com/works/${encodeURIComponent(params.workSlug)}` : null
+  const lines = [
+    '<b>New Free First-Time Boost Request</b>',
+    '',
+    `<b>Story:</b> ${escapeTelegramHtml(params.workTitle)}`,
+    `<b>Author:</b> ${escapeTelegramHtml(params.authorName || 'Author')}${params.authorHandle ? ` (@${escapeTelegramHtml(params.authorHandle)})` : ''}`,
+    ...(params.authorEmail ? [`<b>Email:</b> ${escapeTelegramHtml(params.authorEmail)}`] : []),
+    `<b>Placement:</b> ${escapeTelegramHtml(placementLabel)} (₹0 • 30 days)`,
+    '<b>SLA:</b> Review within 24 hours',
+    ...(storyLink ? [`<b>Link:</b> ${storyLink}`] : []),
+  ]
+
+  const replyMarkup = {
+    inline_keyboard: [
+      [
+        {
+          text: 'Approve & Go Live (30d)',
+          callback_data: `approve_free_boost:${params.orderId}`,
+        },
+        {
+          text: 'Reject',
+          callback_data: `reject_free_boost:${params.orderId}`,
+        },
+      ],
+    ],
+  }
+
+  return await sendTelegramNotification(lines.join('\n'), deps, { replyMarkup })
+}
+
+export async function answerTelegramCallbackQuery(
+  params: { callbackQueryId: string; text: string; showAlert?: boolean },
+  deps: TelegramDispatchDeps = {}
+): Promise<{ ok: boolean }> {
+  const env = deps.env || (typeof process !== 'undefined' ? process.env : {})
+  const botToken = String(env.TELEGRAM_BOT_TOKEN || '').trim()
+  if (!botToken || !params.callbackQueryId) return { ok: false }
+
+  const fetchFn = deps.fetchImpl || fetch
+  try {
+    const res = await fetchFn(`https://api.telegram.org/bot${botToken}/answerCallbackQuery`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        callback_query_id: params.callbackQueryId,
+        text: params.text.slice(0, 190),
+        show_alert: Boolean(params.showAlert),
+      }),
+    })
+    return { ok: res.ok }
+  } catch {
+    return { ok: false }
+  }
+}
+
+export async function editTelegramMessageText(
+  params: { chatId: string; messageId: number; textHtml: string },
+  deps: TelegramDispatchDeps = {}
+): Promise<{ ok: boolean }> {
+  const env = deps.env || (typeof process !== 'undefined' ? process.env : {})
+  const botToken = String(env.TELEGRAM_BOT_TOKEN || '').trim()
+  if (!botToken || !params.chatId || !params.messageId) return { ok: false }
+
+  const fetchFn = deps.fetchImpl || fetch
+  try {
+    const res = await fetchFn(`https://api.telegram.org/bot${botToken}/editMessageText`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: params.chatId,
+        message_id: params.messageId,
+        text: params.textHtml,
+        parse_mode: 'HTML',
+        disable_web_page_preview: true,
+        reply_markup: { inline_keyboard: [] },
+      }),
+    })
+    return { ok: res.ok }
+  } catch {
+    return { ok: false }
   }
 }

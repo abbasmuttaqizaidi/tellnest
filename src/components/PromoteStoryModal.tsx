@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { CheckCircle2, Globe, Loader2, X } from 'lucide-react'
+import { CheckCircle2, Clock, Globe, Loader2, X } from 'lucide-react'
 import { useScrollLock } from '../lib/scrollLock'
 import {
   PROMOTION_PLACEMENTS,
@@ -16,9 +16,11 @@ import { updateWriterWorkPublicationServerFn } from '../server/writer'
 import {
   createPromotionOrderServerFn,
   getWorkPromotionStatusServerFn,
+  requestFreeFirstPromotionServerFn,
   trackPromotionEventServerFn,
   verifyPromotionPaymentServerFn,
   type ActiveWorkPromotion,
+  type PendingFreePromotion,
 } from '../server/razorpay'
 
 function createFunnelSessionUuid(): string {
@@ -36,6 +38,7 @@ interface PromoteStoryModalProps {
   isOpen: boolean
   onClose: () => void
   onStoryPublished?: (publishedChaptersCount: number) => void | Promise<void>
+  onFreeBoostRequested?: (req: PendingFreePromotion) => void
   work: {
     id: string
     slug?: string
@@ -90,11 +93,14 @@ export function PromoteStoryModal({
   isOpen,
   onClose,
   onStoryPublished,
+  onFreeBoostRequested,
   work,
 }: PromoteStoryModalProps) {
   const [mounted, setMounted] = useState(false)
   const [placement, setPlacement] = useState<PromotionPlacement>('trending')
   const [activePromo, setActivePromo] = useState<ActiveWorkPromotion | null>(null)
+  const [pendingFreePromo, setPendingFreePromo] = useState<PendingFreePromotion | null>(null)
+  const [isFreeFirstEligible, setIsFreeFirstEligible] = useState<boolean>(false)
   const [isLoadingStatus, setIsLoadingStatus] = useState(false)
   const [isPublishingStory, setIsPublishingStory] = useState(false)
   const [publishedStepState, setPublishedStepState] = useState<{
@@ -127,6 +133,8 @@ export function PromoteStoryModal({
       setIsSubmitting(false)
       setIsCheckoutActive(false)
       setActivePromo(null)
+      setPendingFreePromo(null)
+      setIsFreeFirstEligible(false)
       funnelSessionIdRef.current = null
       trackedOpenRef.current = false
       trackedClickRef.current = false
@@ -159,10 +167,13 @@ export function PromoteStoryModal({
       .then((res) => {
         if (cancelled) return
         const existingPromo = res?.activePromotion || null
+        const existingPending = res?.pendingFreeRequest || null
         setActivePromo(existingPromo)
+        setPendingFreePromo(existingPending)
+        setIsFreeFirstEligible(Boolean(res?.isFreeFirstBoostEligible))
 
-        // Level 1 tracking: only record if this story is NOT already boosted
-        if (!existingPromo && !trackedOpenRef.current) {
+        // Level 1 tracking: only record if this story is NOT already boosted or pending
+        if (!existingPromo && !existingPending && !trackedOpenRef.current) {
           trackedOpenRef.current = true
           trackGoogleAnalyticsEvent('boost_modal_opened', {
             work_id: work.id,
@@ -231,6 +242,32 @@ export function PromoteStoryModal({
       setErrorMessage(err?.message || 'Failed to publish story.')
     } finally {
       setIsPublishingStory(false)
+    }
+  }
+
+  const handleRequestFreeBoost = async () => {
+    if (!work?.id || !canPurchase || isSubmitting) return
+    setIsSubmitting(true)
+    setErrorMessage(null)
+
+    try {
+      const res = await requestFreeFirstPromotionServerFn({
+        data: { workId: work.id, placement },
+      })
+      if (res?.success && res.pendingRequest) {
+        setPendingFreePromo(res.pendingRequest)
+        setIsFreeFirstEligible(false)
+        onFreeBoostRequested?.(res.pendingRequest)
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('hatchpen:story-updated', { detail: { workId: work.id } }))
+        }
+      } else {
+        setErrorMessage(res?.message || 'Unable to submit free boost request.')
+      }
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Unable to submit free boost request.')
+    } finally {
+      setIsSubmitting(false)
     }
   }
 
@@ -523,8 +560,48 @@ export function PromoteStoryModal({
               </button>
             </div>
           </div>
+        ) : pendingFreePromo ? (
+          <div className="mt-4 space-y-3">
+            <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Clock className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <span className="font-serif text-sm font-bold text-[var(--ink-primary)]">
+                    Free Boost Pending Approval
+                  </span>
+                </div>
+                <span className="px-2 py-0.5 rounded-full bg-[var(--bg-surface)] border border-amber-500/30 font-mono text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+                  {pendingFreePromo.placement === 'bingeable' ? 'Home • Bingeable' : 'Home • Trending'}
+                </span>
+              </div>
+              <p className="text-xs text-[var(--ink-secondary)] leading-relaxed">
+                Your first-time free boost request is currently <strong>pending review</strong> and will be approved within <strong>24 hours</strong>. We&apos;ve sent a confirmation email, and you&apos;ll get another email as soon as it goes live.
+              </p>
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-1.5 rounded-lg bg-black hover:bg-stone-800 text-white dark:bg-stone-900 dark:hover:bg-stone-800 text-xs font-semibold cursor-pointer"
+              >
+                Got it
+              </button>
+            </div>
+          </div>
         ) : (
           <div className="mt-3.5 space-y-3">
+            {isFreeFirstEligible && (
+              <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+                  Your First Story Boost Is Free
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white font-mono text-[9px] font-bold uppercase shrink-0">
+                  ₹0 • 30 Days
+                </span>
+              </div>
+            )}
+
             {/* Home Section Selection */}
             <div className="space-y-1.5">
               {(Object.values(PROMOTION_PLACEMENTS) as Array<(typeof PROMOTION_PLACEMENTS)['trending']>).map(
@@ -576,9 +653,20 @@ export function PromoteStoryModal({
                       </div>
 
                       <div className="shrink-0 text-right">
-                        <span className="font-mono text-xs font-bold text-[var(--ink-primary)] whitespace-nowrap">
-                          ₹{opt.monthlyRateInr}/mo
-                        </span>
+                        {isFreeFirstEligible && !opt.comingSoon ? (
+                          <div className="flex flex-col items-end leading-tight">
+                            <span className="font-mono text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                              Free
+                            </span>
+                            <span className="font-mono text-[10px] text-[var(--ink-muted)] line-through">
+                              ₹{opt.monthlyRateInr}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="font-mono text-xs font-bold text-[var(--ink-primary)] whitespace-nowrap">
+                            ₹{opt.monthlyRateInr}/mo
+                          </span>
+                        )}
                       </div>
                     </button>
                   )
@@ -609,12 +697,28 @@ export function PromoteStoryModal({
             {/* Compact Footer */}
             <div className="flex items-center justify-between gap-3 pt-2.5 border-t border-[var(--border-subtle)]">
               <div>
-                <span className="font-mono text-sm font-extrabold text-[var(--ink-primary)]">
-                  ₹{estimate.totalBudgetInr.toLocaleString()}
-                </span>
-                <span className="text-[11px] font-mono text-[var(--ink-muted)] ml-1.5">
-                  / 1 Month
-                </span>
+                {isFreeFirstEligible ? (
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="font-mono text-sm font-extrabold text-emerald-700 dark:text-emerald-400">
+                      ₹0
+                    </span>
+                    <span className="font-mono text-[11px] text-[var(--ink-muted)] line-through">
+                      ₹{estimate.totalBudgetInr.toLocaleString()}
+                    </span>
+                    <span className="text-[10px] font-mono text-[var(--ink-muted)]">
+                      / 1 Month (Free)
+                    </span>
+                  </div>
+                ) : (
+                  <>
+                    <span className="font-mono text-sm font-extrabold text-[var(--ink-primary)]">
+                      ₹{estimate.totalBudgetInr.toLocaleString()}
+                    </span>
+                    <span className="text-[11px] font-mono text-[var(--ink-muted)] ml-1.5">
+                      / 1 Month
+                    </span>
+                  </>
+                )}
               </div>
 
               <div className="flex items-center gap-2">
@@ -629,14 +733,16 @@ export function PromoteStoryModal({
                 <button
                   type="button"
                   disabled={isSubmitting || isCheckoutActive || !canPurchase}
-                  onClick={() => void handleRequestPayment()}
+                  onClick={() => void (isFreeFirstEligible ? handleRequestFreeBoost() : handleRequestPayment())}
                   className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-black hover:bg-stone-800 text-white dark:bg-stone-900 dark:hover:bg-stone-800 border border-black dark:border-stone-700 text-xs font-semibold disabled:opacity-50 cursor-pointer shadow-xs"
                 >
                   {isSubmitting ? (
                     <>
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>Processing...</span>
+                      <span>{isFreeFirstEligible ? 'Submitting...' : 'Processing...'}</span>
                     </>
+                  ) : isFreeFirstEligible ? (
+                    <span>Request Free Boost</span>
                   ) : (
                     <span>Boost • ₹{estimate.totalBudgetInr.toLocaleString()}</span>
                   )}

@@ -22,6 +22,7 @@ import {
   Eye,
   Heart,
   CheckCircle2,
+  Clock,
 } from 'lucide-react'
 import { formatViewCount, formatHeartCount } from '../lib/utils'
 import { evaluateStoryHealth, getIncompleteHealthWorks } from '../lib/storyHealth'
@@ -33,6 +34,10 @@ import { getOrFetchWriterContestStatus, clearWriterContestStatusCache } from '..
 import { ContestEntryModal } from '../components/ContestEntryModal'
 import { PromoteStoryModal } from '../components/PromoteStoryModal'
 import { PdfStoryImportModal } from '../components/studio/PdfStoryImportModal'
+import {
+  getWriterPromotionStatesServerFn,
+  type WriterPromotionStates,
+} from '../server/razorpay'
 
 export const Route = createFileRoute('/write/')({
   head: () =>
@@ -75,6 +80,19 @@ function WriterStudioPage() {
   const [isPdfImportOpen, setIsPdfImportOpen] = useState(false)
   const [isGeminiConfigured, setIsGeminiConfigured] = useState<boolean>(false)
   const [promoteWorkTarget, setPromoteWorkTarget] = useState<any | null>(null)
+  const [promotionStates, setPromotionStates] = useState<WriterPromotionStates>({
+    isFreeFirstBoostEligible: false,
+    pendingByWorkId: {},
+    activeByWorkId: {},
+  })
+
+  const loadPromotionStates = async () => {
+    if (!isLoaded || !isSignedIn || !user?.id) return
+    try {
+      const states = await getWriterPromotionStatesServerFn()
+      if (states) setPromotionStates(states)
+    } catch {}
+  }
 
   const loadContestStatus = async (forceRefresh = false) => {
     if (!isLoaded || !isSignedIn || !user?.id) return
@@ -105,6 +123,7 @@ function WriterStudioPage() {
       void reloadWriterWorksFromDb()
       loadContestStatus()
       checkGeminiKeyStatus()
+      void loadPromotionStates()
     }
   }, [isLoaded, isSignedIn, user?.id, reloadWriterWorksFromDb])
 
@@ -504,6 +523,25 @@ function WriterStudioPage() {
                           <span>Contest Locked</span>
                         </span>
                       )}
+                      {promotionStates.pendingByWorkId[work.id] && (
+                        <span
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-amber-500/95 text-amber-950 backdrop-blur-md shadow-xs"
+                          title="Free boost request pending review (approved within 24 hours)"
+                        >
+                          <Clock className="h-2.5 w-2.5" />
+                          <span>Boost Pending</span>
+                        </span>
+                      )}
+                      {!promotionStates.pendingByWorkId[work.id] &&
+                        promotionStates.activeByWorkId[work.id] && (
+                          <span
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-emerald-600/95 text-white backdrop-blur-md shadow-xs"
+                            title="Story is actively boosted on Home"
+                          >
+                            <Megaphone className="h-2.5 w-2.5" />
+                            <span>Boosted</span>
+                          </span>
+                        )}
                     </div>
 
                     {/* Hover Overlay */}
@@ -627,11 +665,29 @@ function WriterStudioPage() {
                       <button
                         type="button"
                         onClick={() => setPromoteWorkTarget(work)}
-                        className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-amber-500/50 hover:bg-amber-500/5 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] text-[11px] font-mono font-semibold transition-colors cursor-pointer"
+                        className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg border text-[11px] font-mono font-semibold transition-colors cursor-pointer ${
+                          promotionStates.pendingByWorkId[work.id]
+                            ? 'border-amber-500/45 bg-amber-500/10 text-amber-900 dark:text-amber-300'
+                            : promotionStates.activeByWorkId[work.id]
+                              ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
+                              : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-amber-500/50 hover:bg-amber-500/5 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                        }`}
                       >
                         <span className="inline-flex items-center gap-1.5 truncate">
-                          <Megaphone className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" />
-                          <span className="truncate">Promote on Home</span>
+                          {promotionStates.pendingByWorkId[work.id] ? (
+                            <Clock className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" />
+                          ) : (
+                            <Megaphone className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" />
+                          )}
+                          <span className="truncate">
+                            {promotionStates.pendingByWorkId[work.id]
+                              ? 'Boost Pending (24h)'
+                              : promotionStates.activeByWorkId[work.id]
+                                ? 'Boost Active on Home'
+                                : promotionStates.isFreeFirstBoostEligible
+                                  ? 'Promote Free (1st Boost)'
+                                  : 'Promote on Home'}
+                          </span>
                         </span>
                         <ArrowRight className="h-3 w-3 shrink-0 opacity-60" />
                       </button>
@@ -733,6 +789,16 @@ function WriterStudioPage() {
         isOpen={Boolean(promoteWorkTarget)}
         onClose={() => setPromoteWorkTarget(null)}
         work={promoteWorkTarget}
+        onFreeBoostRequested={(req) => {
+          if (req.workId) {
+            setPromotionStates((prev) => ({
+              ...prev,
+              isFreeFirstBoostEligible: false,
+              pendingByWorkId: { ...prev.pendingByWorkId, [req.workId!]: req },
+            }))
+          }
+          showToast('Free boost requested! Pending approval within 24 hours.')
+        }}
         onStoryPublished={async () => {
           setPromoteWorkTarget((prev: any) =>
             prev

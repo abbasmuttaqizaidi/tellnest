@@ -41,6 +41,67 @@ export interface RazorpayDependencies {
   getConfig?: () => RazorpayConfig | null
   createRazorpayClient?: (config: RazorpayConfig) => RazorpayClientLike
   verifyAdminToken?: (token: string) => boolean
+  resolveUserEmail?: (clerkUserId: string) => Promise<string | null>
+  sendPendingEmail?: (params: {
+    to: string
+    authorName?: string | null
+    workTitle: string
+    placement: PromotionPlacement
+    workUrl?: string
+  }) => Promise<any>
+  sendApprovedEmail?: (params: {
+    to: string
+    authorName?: string | null
+    workTitle: string
+    placement: PromotionPlacement
+    endsAt?: string | null
+    workUrl?: string
+  }) => Promise<any>
+  sendTelegramAlert?: (params: {
+    orderId: string
+    workTitle: string
+    workSlug?: string | null
+    placement: PromotionPlacement
+    authorName?: string | null
+    authorHandle?: string | null
+    authorEmail?: string | null
+  }) => Promise<any>
+}
+
+export interface PendingFreePromotion {
+  id: string
+  workId: string | null
+  workTitle: string
+  placement: PromotionPlacement
+  createdAt: string
+}
+
+export interface AdminFreePromotionRequest {
+  id: string
+  workId: string | null
+  workTitle: string
+  workSlug: string | null
+  placement: PromotionPlacement
+  status: 'pending_approval' | 'paid' | 'rejected'
+  isTestMode: boolean
+  createdAt: string
+  reviewedAt: string | null
+  startsAt: string | null
+  endsAt: string | null
+  rejectionReason: string | null
+  author: {
+    id: string
+    name: string
+    handle: string
+    clerkUserId: string | null
+    avatar: string | null
+  }
+}
+
+export interface WriterPromotionStates {
+  isFreeFirstBoostEligible: boolean
+  pendingByWorkId: Record<string, PendingFreePromotion>
+  activeByWorkId: Record<string, ActiveWorkPromotion>
 }
 
 export interface LocalTestPromotionSummary {
@@ -708,18 +769,102 @@ export async function executeHandleRazorpayWebhook(
   return { status: 200, body: { ok: true, ignored: true, event: eventName } }
 }
 
+async function resolveClerkUserEmail(
+  clerkUserId?: string | null,
+  deps?: RazorpayDependencies
+): Promise<string | null> {
+  const cleanId = (clerkUserId || '').trim()
+  if (!cleanId) return null
+  if (deps?.resolveUserEmail) {
+    try {
+      return await deps.resolveUserEmail(cleanId)
+    } catch {
+      return null
+    }
+  }
+  const secretKey =
+    (typeof process !== 'undefined' && process.env?.CLERK_SECRET_KEY?.trim()) || ''
+  if (!secretKey) return null
+  try {
+    const res = await fetch(`https://api.clerk.com/v1/users/${encodeURIComponent(cleanId)}`, {
+      headers: {
+        Authorization: `Bearer ${secretKey}`,
+        'Content-Type': 'application/json',
+      },
+    })
+    if (!res.ok) return null
+    const data: any = await res.json()
+    const primaryId = data?.primary_email_address_id
+    const emails: any[] = Array.isArray(data?.email_addresses) ? data.email_addresses : []
+    const primary = emails.find((e) => e?.id === primaryId) || emails[0]
+    const addr = typeof primary?.email_address === 'string' ? primary.email_address.trim() : ''
+    return addr.includes('@') ? addr : null
+  } catch {
+    return null
+  }
+}
+
+function mapPendingFreeOrder(row: any): PendingFreePromotion | null {
+  if (!row || row.status !== 'pending_approval') return null
+  const placement: PromotionPlacement =
+    row.placement === 'bingeable'
+      ? 'bingeable'
+      : row.placement === 'featured'
+        ? 'featured'
+        : 'trending'
+  return {
+    id: row.id,
+    workId: row.work_id || null,
+    workTitle: row.work_title || 'Story',
+    placement,
+    createdAt: row.created_at || new Date().toISOString(),
+  }
+}
+
+async function hasAuthorEverPromoted(admin: any, authorId: string): Promise<boolean> {
+  if (!authorId) return false
+  try {
+    const { data: priorRows, error } = await admin
+      .from('work_promotion_orders')
+      .select('id')
+      .eq('author_id', authorId)
+      .in('status', ['pending_approval', 'paid'])
+      .limit(1)
+    if (error) return false
+    return Array.isArray(priorRows) && priorRows.length > 0
+  } catch {
+    return false
+  }
+}
+
 /**
- * Fetches current active paid boost for a specific work (filtered strictly to current test/live mode).
+ * Fetches current active paid boost, pending free boost request, and first-time free eligibility.
  */
 export async function executeGetWorkPromotionStatus(
   workId: string,
   deps: RazorpayDependencies = {}
-): Promise<{ activePromotion: ActiveWorkPromotion | null }> {
+): Promise<{
+  activePromotion: ActiveWorkPromotion | null
+  pendingFreeRequest: PendingFreePromotion | null
+  isFreeFirstBoostEligible: boolean
+}> {
   const cleanId = (workId || '').trim()
-  if (!cleanId) return { activePromotion: null }
+  if (!cleanId) {
+    return {
+      activePromotion: null,
+      pendingFreeRequest: null,
+      isFreeFirstBoostEligible: false,
+    }
+  }
 
   const clerkUserId = await resolveAuthClerkId(deps)
-  if (!clerkUserId) return { activePromotion: null }
+  if (!clerkUserId) {
+    return {
+      activePromotion: null,
+      pendingFreeRequest: null,
+      isFreeFirstBoostEligible: false,
+    }
+  }
 
   const config = deps.getConfig ? deps.getConfig() : resolveRazorpayConfigFromEnv()
   const isTestMode = config ? config.isTestMode : isServerRazorpayTestMode()
@@ -727,23 +872,505 @@ export async function executeGetWorkPromotionStatus(
   const admin = deps.createAdminClient ? deps.createAdminClient() : createAdminClient()
   const nowIso = new Date().toISOString()
 
+  const [{ data: activeRows }, { data: pendingRows }, { data: profile }] = await Promise.all([
+    admin
+      .from('work_promotion_orders')
+      .select('*')
+      .eq('work_id', cleanId)
+      .eq('status', 'paid')
+      .eq('is_test_mode', isTestMode)
+      .gt('ends_at', nowIso)
+      .order('ends_at', { ascending: false })
+      .limit(1),
+    admin
+      .from('work_promotion_orders')
+      .select('*')
+      .eq('work_id', cleanId)
+      .eq('status', 'pending_approval')
+      .order('created_at', { ascending: false })
+      .limit(1),
+    admin
+      .from('profiles')
+      .select('id')
+      .eq('clerk_user_id', clerkUserId)
+      .maybeSingle(),
+  ])
+
+  const activePromotion = Array.isArray(activeRows) && activeRows.length > 0 ? mapActiveOrder(activeRows[0]) : null
+  const pendingFreeRequest =
+    Array.isArray(pendingRows) && pendingRows.length > 0 ? mapPendingFreeOrder(pendingRows[0]) : null
+  const hasPrior = profile?.id ? await hasAuthorEverPromoted(admin, profile.id) : true
+
+  return {
+    activePromotion,
+    pendingFreeRequest,
+    isFreeFirstBoostEligible: !hasPrior && !pendingFreeRequest,
+  }
+}
+
+/**
+ * Fetches all promotion states (active + pending free requests + first-time eligibility)
+ * for the signed-in author in a single lean query so Studio story cards can display status pills.
+ */
+export async function executeGetWriterPromotionStates(
+  deps: RazorpayDependencies = {}
+): Promise<WriterPromotionStates> {
+  const empty: WriterPromotionStates = {
+    isFreeFirstBoostEligible: false,
+    pendingByWorkId: {},
+    activeByWorkId: {},
+  }
+  const clerkUserId = await resolveAuthClerkId(deps)
+  if (!clerkUserId) return empty
+
+  const config = deps.getConfig ? deps.getConfig() : resolveRazorpayConfigFromEnv()
+  const isTestMode = config ? config.isTestMode : isServerRazorpayTestMode()
+  const admin = deps.createAdminClient ? deps.createAdminClient() : createAdminClient()
+
+  const { data: profile } = await admin
+    .from('profiles')
+    .select('id')
+    .eq('clerk_user_id', clerkUserId)
+    .maybeSingle()
+
+  if (!profile?.id) return empty
+
   const { data: rows } = await admin
     .from('work_promotion_orders')
     .select('*')
-    .eq('work_id', cleanId)
-    .eq('status', 'paid')
-    .eq('is_test_mode', isTestMode)
-    .gt('ends_at', nowIso)
-    .order('ends_at', { ascending: false })
-    .limit(1)
+    .eq('author_id', profile.id)
+    .in('status', ['pending_approval', 'paid'])
+    .order('created_at', { ascending: false })
 
-  const activePromotion = Array.isArray(rows) && rows.length > 0 ? mapActiveOrder(rows[0]) : null
-  return { activePromotion }
+  const list = Array.isArray(rows) ? rows : []
+  const nowMs = Date.now()
+  const pendingByWorkId: Record<string, PendingFreePromotion> = {}
+  const activeByWorkId: Record<string, ActiveWorkPromotion> = {}
+
+  for (const row of list) {
+    if (!row?.work_id) continue
+    if (row.status === 'pending_approval' && !pendingByWorkId[row.work_id]) {
+      const mapped = mapPendingFreeOrder(row)
+      if (mapped) pendingByWorkId[row.work_id] = mapped
+    } else if (
+      row.status === 'paid' &&
+      Boolean(row.is_test_mode) === isTestMode &&
+      row.ends_at &&
+      new Date(row.ends_at).getTime() > nowMs &&
+      !activeByWorkId[row.work_id]
+    ) {
+      const mapped = mapActiveOrder(row)
+      if (mapped) activeByWorkId[row.work_id] = mapped
+    }
+  }
+
+  return {
+    isFreeFirstBoostEligible: list.length === 0,
+    pendingByWorkId,
+    activeByWorkId,
+  }
+}
+
+/**
+ * First-time free boost request: creates a `pending_approval` row (amount_paise = 0)
+ * and emails the author confirmation (24-hour review SLA).
+ */
+export async function executeRequestFreeFirstPromotion(
+  payload: { workId: string; placement: PromotionPlacement },
+  deps: RazorpayDependencies = {}
+): Promise<{
+  success: boolean
+  message: string
+  pendingRequest?: PendingFreePromotion
+  emailSent?: boolean
+}> {
+  const clerkUserId = await resolveAuthClerkId(deps)
+  if (!clerkUserId) {
+    return { success: false, message: 'Please sign in to request your free boost.' }
+  }
+
+  const rawWorkId = typeof payload?.workId === 'string' ? payload.workId.trim() : ''
+  if (!rawWorkId) {
+    return { success: false, message: 'Story ID is required.' }
+  }
+
+  const placement: PromotionPlacement =
+    payload.placement === 'bingeable'
+      ? 'bingeable'
+      : payload.placement === 'featured'
+        ? 'featured'
+        : 'trending'
+
+  if (placement === 'featured') {
+    return { success: false, message: 'Featured Hero placement is coming soon. Please choose Trending or Bingeable.' }
+  }
+
+  const config = deps.getConfig ? deps.getConfig() : resolveRazorpayConfigFromEnv()
+  const isTestMode = config ? config.isTestMode : isServerRazorpayTestMode()
+  const admin = deps.createAdminClient ? deps.createAdminClient() : createAdminClient()
+
+  const { data: profile, error: profErr } = await admin
+    .from('profiles')
+    .select('id, username, display_name, clerk_user_id')
+    .eq('clerk_user_id', clerkUserId)
+    .maybeSingle()
+
+  if (profErr || !profile?.id) {
+    return { success: false, message: 'Author profile could not be resolved.' }
+  }
+
+  const workSelect =
+    'id, title, slug, author_id, publication_status, visibility, chapter_count, categories:category_id(id, name, slug), work_genres(genres(id, name, slug))'
+  const isUuid = UUID_REGEX.test(rawWorkId)
+  const { data: work, error: workErr } = isUuid
+    ? await admin.from('works').select(workSelect).eq('id', rawWorkId).maybeSingle()
+    : await admin.from('works').select(workSelect).eq('slug', rawWorkId.toLowerCase()).maybeSingle()
+
+  if (workErr || !work?.id) {
+    return { success: false, message: 'Selected story could not be found.' }
+  }
+  if (work.author_id !== profile.id) {
+    return { success: false, message: 'You can only request a boost for your own stories.' }
+  }
+
+  if (String(work.publication_status || '').toLowerCase() !== 'published') {
+    return { success: false, message: 'Publish your story first before requesting a boost.' }
+  }
+  if (String(work.visibility || '').toLowerCase() !== 'public') {
+    return { success: false, message: 'Set story visibility to Public before requesting a boost.' }
+  }
+  if (isReligiousWork(mapWorkReligiousShape(work))) {
+    return {
+      success: false,
+      message: 'Religion & Spirituality works are excluded from Trending and Bingeable Home carousels.',
+    }
+  }
+
+  const publishedChaptersCount = await getPublishedChaptersCount(
+    admin,
+    work.id,
+    Number(work.chapter_count || 0)
+  )
+  const eligibility = checkPromotionPlacementEligibility(placement, publishedChaptersCount)
+  if (!eligibility.eligible) {
+    return {
+      success: false,
+      message: eligibility.reason || 'Story does not meet placement requirements.',
+    }
+  }
+
+  const alreadyPromoted = await hasAuthorEverPromoted(admin, profile.id)
+  if (alreadyPromoted) {
+    return {
+      success: false,
+      message: 'Your first-time free boost has already been used or is pending approval.',
+    }
+  }
+
+  const crypto = await import('node:crypto')
+  const syntheticOrderId = `free_req_${crypto.randomUUID()}`
+
+  const { data: inserted, error: insertErr } = await admin
+    .from('work_promotion_orders')
+    .insert({
+      work_id: work.id,
+      work_title: work.title || 'Untitled Story',
+      author_id: profile.id,
+      placement,
+      amount_paise: 0,
+      currency: 'INR',
+      duration_days: DAYS_PER_MONTH,
+      razorpay_order_id: syntheticOrderId,
+      is_test_mode: isTestMode,
+      status: 'pending_approval',
+    })
+    .select('*')
+    .single()
+
+  if (insertErr || !inserted) {
+    return {
+      success: false,
+      message: insertErr?.message || 'Unable to submit free boost request.',
+    }
+  }
+
+  // Send Email #1 (Pending review — 24h approval) + Admin Telegram Alert (with inline Approve/Reject buttons)
+  let emailSent = false
+  let recipientEmail: string | null = null
+  try {
+    recipientEmail = await resolveClerkUserEmail(clerkUserId, deps)
+    if (recipientEmail) {
+      const sendFn =
+        deps.sendPendingEmail ||
+        (await import('../lib/email/resend.ts')).sendFreeBoostPendingEmail
+      const emailRes = await sendFn({
+        to: recipientEmail,
+        authorName: profile.display_name || profile.username || 'Writer',
+        workTitle: work.title || 'Your Story',
+        placement,
+        workUrl: 'https://hatchpen.com/write',
+      })
+      emailSent = Boolean(emailRes?.success)
+    }
+  } catch (err) {
+    console.warn('[executeRequestFreeFirstPromotion] Email notice:', err)
+  }
+
+  try {
+    const alertFn =
+      deps.sendTelegramAlert ||
+      (await import('../lib/telegram.ts')).notifyFreeBoostRequestTelegram
+    await alertFn({
+      orderId: inserted.id,
+      workTitle: work.title || 'Untitled Story',
+      workSlug: work.slug || null,
+      placement,
+      authorName: profile.display_name || profile.username || 'Writer',
+      authorHandle: profile.username || null,
+      authorEmail: recipientEmail,
+    })
+  } catch (err) {
+    console.warn('[executeRequestFreeFirstPromotion] Telegram alert notice:', err)
+  }
+
+  return {
+    success: true,
+    message: 'Free boost requested! It is pending review and will be approved within 24 hours.',
+    pendingRequest: mapPendingFreeOrder(inserted) || undefined,
+    emailSent,
+  }
+}
+
+/**
+ * Admin: Lists free first-time boost requests (pending, approved, rejected).
+ */
+export async function executeGetAdminFreePromotionRequests(
+  adminToken: string,
+  deps: RazorpayDependencies = {}
+): Promise<AdminFreePromotionRequest[]> {
+  const verifyFn = deps.verifyAdminToken || isValidAdminToken
+  if (!verifyFn(adminToken)) {
+    throw new Error('Unauthorized admin access.')
+  }
+
+  const admin = deps.createAdminClient ? deps.createAdminClient() : createAdminClient()
+  const { data: rows, error } = await admin
+    .from('work_promotion_orders')
+    .select(
+      'id, work_id, work_title, author_id, placement, amount_paise, status, is_test_mode, created_at, reviewed_at, starts_at, ends_at, rejection_reason, author:profiles(id, username, display_name, clerk_user_id, avatar_path), work:works(id, slug)'
+    )
+    .eq('amount_paise', 0)
+    .in('status', ['pending_approval', 'paid', 'rejected'])
+    .order('created_at', { ascending: false })
+    .limit(50)
+
+  if (error || !Array.isArray(rows)) return []
+
+  return rows.map((row: any) => {
+    const author = Array.isArray(row.author) ? row.author[0] : row.author
+    const work = Array.isArray(row.work) ? row.work[0] : row.work
+    const placement: PromotionPlacement =
+      row.placement === 'bingeable'
+        ? 'bingeable'
+        : row.placement === 'featured'
+          ? 'featured'
+          : 'trending'
+    return {
+      id: row.id,
+      workId: row.work_id || null,
+      workTitle: row.work_title || 'Untitled Story',
+      workSlug: work?.slug || null,
+      placement,
+      status: row.status,
+      isTestMode: Boolean(row.is_test_mode),
+      createdAt: row.created_at,
+      reviewedAt: row.reviewed_at || null,
+      startsAt: row.starts_at || null,
+      endsAt: row.ends_at || null,
+      rejectionReason: row.rejection_reason || null,
+      author: {
+        id: author?.id || row.author_id || '',
+        name: author?.display_name || author?.username || 'Author',
+        handle: author?.username || 'author',
+        clerkUserId: author?.clerk_user_id || null,
+        avatar: author?.avatar_path || null,
+      },
+    }
+  })
+}
+
+/**
+ * Admin: Approves a pending free first-time boost request, activates it for 30 days,
+ * clears Home caches, and sends Email #2 (Congratulations — Boost is Live!).
+ */
+export async function executeApproveFreePromotionRequest(
+  adminToken: string,
+  orderId: string,
+  deps: RazorpayDependencies = {}
+): Promise<{
+  success: boolean
+  message: string
+  emailSent?: boolean
+  endsAt?: string
+}> {
+  const verifyFn = deps.verifyAdminToken || isValidAdminToken
+  if (!verifyFn(adminToken)) {
+    throw new Error('Unauthorized admin access.')
+  }
+
+  const cleanOrderId = (orderId || '').trim()
+  if (!cleanOrderId) {
+    return { success: false, message: 'Order ID is required.' }
+  }
+
+  const admin = deps.createAdminClient ? deps.createAdminClient() : createAdminClient()
+  const now = new Date()
+  const startsAt = now.toISOString()
+  const endsAt = new Date(now.getTime() + DAYS_PER_MONTH * 24 * 60 * 60 * 1000).toISOString()
+
+  const { data: updated, error } = await admin
+    .from('work_promotion_orders')
+    .update({
+      status: 'paid',
+      starts_at: startsAt,
+      ends_at: endsAt,
+      activated_via: 'admin_free_approval',
+      reviewed_at: startsAt,
+      updated_at: startsAt,
+    })
+    .eq('id', cleanOrderId)
+    .eq('amount_paise', 0)
+    .eq('status', 'pending_approval')
+    .select(
+      'id, work_id, work_title, placement, author_id, starts_at, ends_at, author:profiles(username, display_name, clerk_user_id), work:works(slug)'
+    )
+    .maybeSingle()
+
+  if (error || !updated) {
+    return {
+      success: false,
+      message: error?.message || 'Pending free boost request not found or already reviewed.',
+    }
+  }
+
+  await triggerCacheInvalidation(updated.work_id)
+
+  // Send Email #2 (Congratulations — Boost is Live!) non-blockingly
+  let emailSent = false
+  try {
+    const authorObj = Array.isArray(updated.author) ? updated.author[0] : updated.author
+    const workObj = Array.isArray(updated.work) ? updated.work[0] : updated.work
+    const recipientEmail = await resolveClerkUserEmail(authorObj?.clerk_user_id, deps)
+    if (recipientEmail) {
+      const sendFn =
+        deps.sendApprovedEmail ||
+        (await import('../lib/email/resend.ts')).sendFreeBoostApprovedEmail
+      const workUrl = workObj?.slug
+        ? `https://hatchpen.com/works/${workObj.slug}`
+        : 'https://hatchpen.com/'
+      const emailRes = await sendFn({
+        to: recipientEmail,
+        authorName: authorObj?.display_name || authorObj?.username || 'Writer',
+        workTitle: updated.work_title || 'Your Story',
+        placement: updated.placement === 'bingeable' ? 'bingeable' : 'trending',
+        endsAt: updated.ends_at,
+        workUrl,
+      })
+      emailSent = Boolean(emailRes?.success)
+    }
+  } catch (err) {
+    console.warn('[executeApproveFreePromotionRequest] Email notice:', err)
+  }
+
+  return {
+    success: true,
+    message: `"${updated.work_title}" is now boosted live for 30 days!${emailSent ? ' Congrats email sent.' : ''}`,
+    emailSent,
+    endsAt: updated.ends_at,
+  }
+}
+
+/**
+ * Admin: Rejects a pending free boost request cleanly.
+ */
+export async function executeRejectFreePromotionRequest(
+  adminToken: string,
+  orderId: string,
+  reason?: string,
+  deps: RazorpayDependencies = {}
+): Promise<{ success: boolean; message: string }> {
+  const verifyFn = deps.verifyAdminToken || isValidAdminToken
+  if (!verifyFn(adminToken)) {
+    throw new Error('Unauthorized admin access.')
+  }
+
+  const cleanOrderId = (orderId || '').trim()
+  if (!cleanOrderId) {
+    return { success: false, message: 'Order ID is required.' }
+  }
+
+  const admin = deps.createAdminClient ? deps.createAdminClient() : createAdminClient()
+  const nowIso = new Date().toISOString()
+
+  const { data: updated, error } = await admin
+    .from('work_promotion_orders')
+    .update({
+      status: 'rejected',
+      rejection_reason: (reason || '').trim() || 'Not eligible for free promotion at this time.',
+      reviewed_at: nowIso,
+      updated_at: nowIso,
+    })
+    .eq('id', cleanOrderId)
+    .eq('amount_paise', 0)
+    .eq('status', 'pending_approval')
+    .select('id, work_title')
+    .maybeSingle()
+
+  if (error || !updated) {
+    return {
+      success: false,
+      message: error?.message || 'Pending free boost request not found or already reviewed.',
+    }
+  }
+
+  return {
+    success: true,
+    message: `Free boost request for "${updated.work_title}" rejected.`,
+  }
 }
 
 // ==============================================================================
 // TanStack Start RPC Server Functions
 // ==============================================================================
+
+export const requestFreeFirstPromotionServerFn = createServerFn({ method: 'POST' })
+  .validator((data: { workId: string; placement: PromotionPlacement }) => data)
+  .handler(async ({ data }) => {
+    return executeRequestFreeFirstPromotion(data)
+  })
+
+export const getWriterPromotionStatesServerFn = createServerFn({ method: 'GET' })
+  .handler(async () => {
+    return executeGetWriterPromotionStates()
+  })
+
+export const adminGetFreePromotionRequestsServerFn = createServerFn({ method: 'POST' })
+  .validator((data: { adminToken: string }) => data)
+  .handler(async ({ data }) => {
+    return executeGetAdminFreePromotionRequests(data.adminToken)
+  })
+
+export const adminApproveFreePromotionRequestServerFn = createServerFn({ method: 'POST' })
+  .validator((data: { adminToken: string; orderId: string }) => data)
+  .handler(async ({ data }) => {
+    return executeApproveFreePromotionRequest(data.adminToken, data.orderId)
+  })
+
+export const adminRejectFreePromotionRequestServerFn = createServerFn({ method: 'POST' })
+  .validator((data: { adminToken: string; orderId: string; reason?: string }) => data)
+  .handler(async ({ data }) => {
+    return executeRejectFreePromotionRequest(data.adminToken, data.orderId, data.reason)
+  })
 
 export const createPromotionOrderServerFn = createServerFn({ method: 'POST' })
   .validator((data: CreatePromotionOrderPayload) => data)

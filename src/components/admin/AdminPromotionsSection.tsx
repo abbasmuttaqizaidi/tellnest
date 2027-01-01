@@ -1,17 +1,94 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect, useCallback } from 'react'
 import { Link } from '@tanstack/react-router'
-import { Eye, MousePointerClick, Percent, RefreshCw, Search, X, Zap } from 'lucide-react'
+import { CheckCircle2, Clock, Eye, MousePointerClick, Percent, RefreshCw, Search, X, XCircle, Zap } from 'lucide-react'
 import { UnisexAvatar } from '../UnisexAvatar'
 import { formatAdminDateTime, formatRelativeTimeShort } from '../../lib/adminWorkHelpers'
 import { useAdminPanel } from './AdminPanelContext'
 import type { AdminPromotionFunnelSession } from '../../server/admin'
+import {
+  adminApproveFreePromotionRequestServerFn,
+  adminGetFreePromotionRequestsServerFn,
+  adminRejectFreePromotionRequestServerFn,
+  type AdminFreePromotionRequest,
+} from '../../server/razorpay'
 
 export function AdminPromotionsSection() {
   const {
+    adminToken,
     promotionFunnelSessions,
     loadingPromotionFunnel,
     loadPromotionFunnel,
   } = useAdminPanel()
+
+  const [freeRequests, setFreeRequests] = useState<AdminFreePromotionRequest[]>([])
+  const [loadingFreeRequests, setLoadingFreeRequests] = useState(false)
+  const [actionOrderId, setActionOrderId] = useState<string | null>(null)
+  const [freeReqNotice, setFreeReqNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null)
+
+  const loadFreeRequests = useCallback(async () => {
+    if (!adminToken) return
+    setLoadingFreeRequests(true)
+    try {
+      const list = await adminGetFreePromotionRequestsServerFn({ data: { adminToken } })
+      setFreeRequests(Array.isArray(list) ? list : [])
+    } catch {
+      // Non-fatal
+    } finally {
+      setLoadingFreeRequests(false)
+    }
+  }, [adminToken])
+
+  useEffect(() => {
+    void loadFreeRequests()
+  }, [loadFreeRequests])
+
+  const handleApproveFreeRequest = async (orderId: string) => {
+    if (!adminToken || actionOrderId) return
+    setActionOrderId(orderId)
+    setFreeReqNotice(null)
+    try {
+      const res = await adminApproveFreePromotionRequestServerFn({
+        data: { adminToken, orderId },
+      })
+      if (res?.success) {
+        setFreeReqNotice({ type: 'success', message: res.message })
+        await loadFreeRequests()
+      } else {
+        setFreeReqNotice({ type: 'error', message: res?.message || 'Could not approve request.' })
+      }
+    } catch (err: any) {
+      setFreeReqNotice({ type: 'error', message: err?.message || 'Failed to approve request.' })
+    } finally {
+      setActionOrderId(null)
+    }
+  }
+
+  const handleRejectFreeRequest = async (orderId: string) => {
+    if (!adminToken || actionOrderId) return
+    const reason = window.prompt('Optional rejection reason (shown in audit record):') || undefined
+    setActionOrderId(orderId)
+    setFreeReqNotice(null)
+    try {
+      const res = await adminRejectFreePromotionRequestServerFn({
+        data: { adminToken, orderId, reason },
+      })
+      if (res?.success) {
+        setFreeReqNotice({ type: 'success', message: res.message })
+        await loadFreeRequests()
+      } else {
+        setFreeReqNotice({ type: 'error', message: res?.message || 'Could not reject request.' })
+      }
+    } catch (err: any) {
+      setFreeReqNotice({ type: 'error', message: err?.message || 'Failed to reject request.' })
+    } finally {
+      setActionOrderId(null)
+    }
+  }
+
+  const pendingFreeRequestsCount = useMemo(
+    () => freeRequests.filter((r) => r.status === 'pending_approval').length,
+    [freeRequests]
+  )
 
   const [stageFilter, setStageFilter] = useState<'all' | 'opened_only' | 'clicked_boost'>('all')
   const [searchQuery, setSearchQuery] = useState('')
@@ -51,6 +128,127 @@ export function AdminPromotionsSection() {
 
   return (
     <section className="space-y-4">
+      {/* FREE FIRST-TIME BOOST REQUESTS */}
+      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 sm:p-5 space-y-3 shadow-2xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Clock className="h-4 w-4 text-amber-500" />
+            <h3 className="font-serif text-base font-bold text-[var(--ink-primary)]">
+              Free First-Time Boost Requests
+            </h3>
+            {pendingFreeRequestsCount > 0 && (
+              <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/35 text-amber-800 dark:text-amber-300 font-mono text-[10px] font-bold">
+                {pendingFreeRequestsCount} Pending
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadFreeRequests()}
+            disabled={loadingFreeRequests}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[11px] font-mono hover:bg-[var(--bg-subtle)] cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3 w-3 ${loadingFreeRequests ? 'animate-spin' : ''}`} />
+            <span>Refresh Requests</span>
+          </button>
+        </div>
+
+        {freeReqNotice && (
+          <p
+            className={`text-xs font-mono font-medium ${
+              freeReqNotice.type === 'error'
+                ? 'text-rose-600 dark:text-rose-400'
+                : 'text-emerald-600 dark:text-emerald-400'
+            }`}
+          >
+            {freeReqNotice.message}
+          </p>
+        )}
+
+        {freeRequests.length === 0 ? (
+          <p className="text-xs font-mono text-[var(--ink-muted)] py-3">
+            No free first-time boost requests yet.
+          </p>
+        ) : (
+          <div className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-subtle)] overflow-hidden">
+            {freeRequests.map((req) => {
+              const isBusy = actionOrderId === req.id
+              return (
+                <div
+                  key={req.id}
+                  className="p-3 bg-[var(--bg-canvas)] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                >
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <UnisexAvatar
+                      src={req.author.avatar || undefined}
+                      name={req.author.name}
+                      size="sm"
+                    />
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-serif font-semibold text-[var(--ink-primary)] truncate">
+                          {req.workSlug ? (
+                            <Link to="/works/$workId" params={{ workId: req.workSlug }} className="hover:underline">
+                              {req.workTitle}
+                            </Link>
+                          ) : (
+                            req.workTitle
+                          )}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] border border-[var(--border-subtle)] font-mono text-[9px] uppercase font-semibold text-[var(--ink-secondary)]">
+                          {req.placement === 'bingeable' ? 'Bingeable' : 'Trending'}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded border font-mono text-[9px] uppercase font-semibold ${
+                            req.status === 'pending_approval'
+                              ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30'
+                              : req.status === 'paid'
+                                ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                                : 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/30'
+                          }`}
+                        >
+                          {req.status === 'pending_approval'
+                            ? 'Pending'
+                            : req.status === 'paid'
+                              ? 'Approved Live'
+                              : 'Rejected'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] font-mono text-[var(--ink-muted)]">
+                        {req.author.name} (@{req.author.handle}) • {formatRelativeTimeShort(req.createdAt)} · {formatAdminDateTime(req.createdAt)}
+                      </p>
+                    </div>
+                  </div>
+
+                  {req.status === 'pending_approval' && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleRejectFreeRequest(req.id)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] hover:border-rose-500/50 hover:text-rose-600 text-[11px] font-mono font-medium cursor-pointer disabled:opacity-50"
+                      >
+                        <XCircle className="h-3.5 w-3.5" />
+                        <span>Reject</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleApproveFreeRequest(req.id)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--ink-primary)] text-[var(--accent-contrast)] hover:opacity-90 text-[11px] font-mono font-semibold cursor-pointer disabled:opacity-50"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        <span>{isBusy ? 'Approving...' : 'Approve & Go Live'}</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+
       {/* 2-LEVEL BOOST FUNNEL KPI STRIP */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 shadow-2xs">

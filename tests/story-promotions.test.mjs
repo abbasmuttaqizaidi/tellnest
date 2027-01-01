@@ -22,6 +22,11 @@ import {
   executeGetAdminLocalhostPromotions,
   executeUndoLocalhostWorkPromotion,
   executeTrackPromotionEvent,
+  executeRequestFreeFirstPromotion,
+  executeApproveFreePromotionRequest,
+  executeRejectFreePromotionRequest,
+  executeGetWorkPromotionStatus,
+  executeGetWriterPromotionStates,
 } from '../src/server/razorpay.ts'
 import {
   groupPromotionEventsIntoFunnelSessions,
@@ -712,7 +717,7 @@ test('2-Level Boost Funnel Tracking: records modal_opened & boost_clicked idempo
   assert.equal(grouped[1].stage, 'opened_only')
 
   const modalSrc = fs.readFileSync(path.resolve('src/components/PromoteStoryModal.tsx'), 'utf8')
-  assert.ok(modalSrc.includes('if (!existingPromo && !trackedOpenRef.current)'), 'PromoteStoryModal must skip Level 1 when story is already promoted')
+  assert.ok(modalSrc.includes('if (!existingPromo && !existingPending && !trackedOpenRef.current)'), 'PromoteStoryModal must skip Level 1 when story is already promoted or pending')
   assert.ok(modalSrc.includes("eventType: 'boost_clicked'"), 'PromoteStoryModal must track Level 2 click inside handleRequestPayment')
 })
 
@@ -735,4 +740,204 @@ test('Promote Two-Step Publish Gate: Promote buttons always visible and unpublis
       modalSrc.includes('will publish this story and all'),
     'PromoteStoryModal must show Step 1 Publish prompt with minimal all-chapters info and pass publishAllChapters: true before Step 2 packages'
   )
+})
+
+test('Free First-Time Boost: request creates pending_approval + email #1, blocks duplicates, admin approve activates 30d + email #2, reject preserves cleanly', async () => {
+  const workId = '22222222-2222-2222-2222-222222222222'
+  const authorId = '33333333-3333-3333-3333-333333333333'
+  const clerkId = 'user_first_boost_1'
+  const orders = []
+  const sentPendingEmails = []
+  const sentApprovedEmails = []
+
+  const makeChain = (rowsRef) => {
+    let filters = []
+    let updatePatch = null
+    let limitN = null
+    let mode = 'select'
+    const applyFilters = (arr) =>
+      arr.filter((r) =>
+        filters.every((f) => {
+          if (f.type === 'eq') return r[f.col] === f.val
+          if (f.type === 'in') return f.vals.includes(r[f.col])
+          if (f.type === 'gt') return r[f.col] && new Date(r[f.col]).getTime() > new Date(f.val).getTime()
+          return true
+        })
+      )
+    const chain = {
+      select() { return chain },
+      eq(col, val) { filters.push({ type: 'eq', col, val }); return chain },
+      in(col, vals) { filters.push({ type: 'in', col, vals }); return chain },
+      gt(col, val) { filters.push({ type: 'gt', col, val }); return chain },
+      order() { return chain },
+      limit(n) { limitN = n; return chain },
+      insert(payload) {
+        mode = 'insert'
+        const row = {
+          id: `order-${rowsRef.length + 1}`,
+          created_at: new Date().toISOString(),
+          ...payload,
+        }
+        rowsRef.push(row)
+        this._last = row
+        return chain
+      },
+      update(patch) {
+        mode = 'update'
+        updatePatch = patch
+        return chain
+      },
+      async single() {
+        if (mode === 'insert') return { data: this._last, error: null }
+        const matched = applyFilters(rowsRef)
+        return { data: matched[0] || null, error: null }
+      },
+      async maybeSingle() {
+        if (mode === 'update') {
+          const matched = applyFilters(rowsRef)
+          if (matched.length === 0) return { data: null, error: null }
+          Object.assign(matched[0], updatePatch)
+          return {
+            data: {
+              ...matched[0],
+              author: { username: 'newauthor', display_name: 'New Author', clerk_user_id: clerkId },
+              work: { slug: 'debut-story' },
+            },
+            error: null,
+          }
+        }
+        const matched = applyFilters(rowsRef)
+        return { data: matched[0] || null, error: null }
+      },
+      then(resolve) {
+        const matched = applyFilters(rowsRef)
+        return resolve({ data: limitN != null ? matched.slice(0, limitN) : matched, error: null })
+      },
+    }
+    return chain
+  }
+
+  const mockAdmin = {
+    from(table) {
+      if (table === 'profiles') {
+        return {
+          select() { return this },
+          eq() { return this },
+          maybeSingle: async () => ({
+            data: { id: authorId, username: 'newauthor', display_name: 'New Author', clerk_user_id: clerkId },
+            error: null,
+          }),
+        }
+      }
+      if (table === 'works') {
+        return {
+          select() { return this },
+          eq() { return this },
+          maybeSingle: async () => ({
+            data: {
+              id: workId,
+              title: 'Debut Story',
+              slug: 'debut-story',
+              author_id: authorId,
+              publication_status: 'published',
+              visibility: 'public',
+              chapter_count: 2,
+              categories: { id: 'c1', name: 'Novels', slug: 'novels' },
+              work_genres: [{ genres: { id: 'g1', name: 'Drama', slug: 'drama' } }],
+            },
+            error: null,
+          }),
+        }
+      }
+      if (table === 'chapters') {
+        return {
+          select() { return this },
+          eq() { return this },
+          then(resolve) { return resolve({ count: 2, error: null }) },
+        }
+      }
+      if (table === 'work_promotion_orders') {
+        return makeChain(orders)
+      }
+      throw new Error(`Unexpected table: ${table}`)
+    },
+  }
+
+  const deps = {
+    getAuthState: async () => ({ userId: clerkId }),
+    createAdminClient: () => mockAdmin,
+    getConfig: () => ({ keyId: 'rzp_live_1', keySecret: 's', webhookSecret: 'w', isTestMode: false }),
+    verifyAdminToken: (t) => t === 'valid-admin',
+    resolveUserEmail: async () => 'author@example.com',
+    sendPendingEmail: async (p) => { sentPendingEmails.push(p); return { success: true } },
+    sendApprovedEmail: async (p) => { sentApprovedEmails.push(p); return { success: true } },
+  }
+
+  // 1. Before requesting: eligible for free first boost
+  const before = await executeGetWorkPromotionStatus(workId, deps)
+  assert.equal(before.isFreeFirstBoostEligible, true)
+  assert.equal(before.pendingFreeRequest, null)
+  assert.equal(before.activePromotion, null)
+
+  // 2. Request free first-time boost -> pending_approval + Email #1
+  const reqRes = await executeRequestFreeFirstPromotion({ workId, placement: 'bingeable' }, deps)
+  assert.equal(reqRes.success, true)
+  assert.equal(reqRes.emailSent, true)
+  assert.equal(orders.length, 1)
+  assert.equal(orders[0].amount_paise, 0)
+  assert.equal(orders[0].status, 'pending_approval')
+  assert.equal(sentPendingEmails.length, 1)
+  assert.equal(sentPendingEmails[0].to, 'author@example.com')
+
+  // 3. Duplicate request blocked
+  const dupRes = await executeRequestFreeFirstPromotion({ workId, placement: 'trending' }, deps)
+  assert.equal(dupRes.success, false)
+
+  // 4. Writer Studio state reports pending pill & no longer eligible for another free boost
+  const states = await executeGetWriterPromotionStates(deps)
+  assert.equal(states.isFreeFirstBoostEligible, false)
+  assert.equal(states.pendingByWorkId[workId]?.placement, 'bingeable')
+
+  // 5. Unauthorized admin approve rejected
+  await assert.rejects(() => executeApproveFreePromotionRequest('bad-token', orders[0].id, deps))
+
+  // 6. Admin approves -> activates paid 30d window + Email #2 congrats
+  const appRes = await executeApproveFreePromotionRequest('valid-admin', orders[0].id, deps)
+  assert.equal(appRes.success, true)
+  assert.equal(appRes.emailSent, true)
+  assert.equal(orders[0].status, 'paid')
+  assert.equal(orders[0].activated_via, 'admin_free_approval')
+  assert.ok(orders[0].starts_at && orders[0].ends_at)
+  assert.equal(sentApprovedEmails.length, 1)
+  assert.equal(sentApprovedEmails[0].to, 'author@example.com')
+
+  // 7. Reject path on a fresh pending row
+  orders.push({
+    id: 'order-reject-test',
+    work_id: workId,
+    work_title: 'Debut Story',
+    author_id: authorId,
+    placement: 'trending',
+    amount_paise: 0,
+    status: 'pending_approval',
+    is_test_mode: false,
+    created_at: new Date().toISOString(),
+  })
+  const rejRes = await executeRejectFreePromotionRequest('valid-admin', 'order-reject-test', 'Needs cover', deps)
+  assert.equal(rejRes.success, true)
+  assert.equal(orders.find((o) => o.id === 'order-reject-test')?.status, 'rejected')
+  assert.equal(orders.find((o) => o.id === 'order-reject-test')?.rejection_reason, 'Needs cover')
+
+  // 8. UI wiring checks (Studio pill, modal states, admin approval card, zero Sparkles)
+  const writeIndexSrc = fs.readFileSync(path.resolve('src/routes/write.index.tsx'), 'utf8')
+  const modalSrc = fs.readFileSync(path.resolve('src/components/PromoteStoryModal.tsx'), 'utf8')
+  const adminPromoSrc = fs.readFileSync(path.resolve('src/components/admin/AdminPromotionsSection.tsx'), 'utf8')
+  assert.ok(writeIndexSrc.includes('Boost Pending'))
+  assert.ok(writeIndexSrc.includes('getWriterPromotionStatesServerFn'))
+  assert.ok(modalSrc.includes('Request Free Boost'))
+  assert.ok(modalSrc.includes('Free Boost Pending Approval'))
+  assert.ok(adminPromoSrc.includes('Free First-Time Boost Requests'))
+  assert.ok(adminPromoSrc.includes('Approve & Go Live'))
+  assert.equal(modalSrc.includes('Sparkles'), false)
+  assert.equal(adminPromoSrc.includes('Sparkles'), false)
 })

@@ -839,12 +839,32 @@ export const purgeUserServerFn = createServerFn({ method: 'POST' })
       }
 
       if (targetProfileId) {
+        // Collect user's work IDs so caches and promotion rows referencing their works are flushed cleanly
+        const { data: userWorksRows } = await admin
+          .from('works')
+          .select('id, slug')
+          .eq('author_id', targetProfileId)
+        const userWorkIds: string[] = Array.isArray(userWorksRows)
+          ? userWorksRows.map((w: any) => w?.id).filter(Boolean)
+          : []
+        const userWorkSlugs: string[] = Array.isArray(userWorksRows)
+          ? userWorksRows.map((w: any) => w?.slug).filter(Boolean)
+          : []
+
+        // Explicitly flush all promotion orders & funnel events (both by author_id and work_id)
+        await admin.from('work_promotion_orders').delete().eq('author_id', targetProfileId)
+        await admin.from('work_promotion_events').delete().eq('author_id', targetProfileId)
+        if (userWorkIds.length > 0) {
+          await admin.from('work_promotion_orders').delete().in('work_id', userWorkIds)
+          await admin.from('work_promotion_events').delete().in('work_id', userWorkIds)
+        }
+
         // Clean auxiliary social and notification items
         await admin.from('comments').delete().eq('user_id', targetProfileId)
         await admin.from('notifications').delete().or(`user_id.eq.${targetProfileId},actor_id.eq.${targetProfileId}`)
         await admin.from('moderation_reports').delete().eq('reporter_id', targetProfileId)
 
-        // Delete profile (cascades to works, chapters, library_items, reading_progress, reading_history, follows, preferences)
+        // Delete profile (cascades to works, chapters, library_items, reading_progress, reading_history, follows, preferences, contest_entries)
         const { error: delErr } = await admin.from('profiles').delete().eq('id', targetProfileId)
         if (delErr) {
           report.supabaseMessage = `Supabase error: ${delErr.message}`
@@ -858,8 +878,21 @@ export const purgeUserServerFn = createServerFn({ method: 'POST' })
               console.warn('[purgeUserServerFn] Could not release username from usernames table:', unameErr.message)
             }
           }
+
+          // Immediately flush Home/Trending/Bingeable/Public work/Contest caches for purged user's works
+          for (const wid of userWorkIds) {
+            invalidateAllWorkCaches(wid)
+          }
+          for (const wSlug of userWorkSlugs) {
+            clearPublicWorkCache(wSlug)
+          }
+          if (userWorkIds.length === 0) {
+            invalidateAllWorkCaches()
+          }
+          void import('./contests.ts').then((m) => m.clearContestCaches?.()).catch(() => {})
+
           report.supabaseDeleted = true
-          report.supabaseMessage = 'All database records, manuscripts, and activity flushed successfully.'
+          report.supabaseMessage = 'All database records, manuscripts, promotions, and caches flushed successfully.'
         }
       } else {
         report.supabaseDeleted = true

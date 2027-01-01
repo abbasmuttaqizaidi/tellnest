@@ -5,6 +5,8 @@ import {
   handleTelegramBotCommand,
   TELEGRAM_BOT_MENU_COMMANDS,
 } from '../src/server/telegramBot.ts'
+import { notifyFreeBoostRequestTelegram } from '../src/lib/telegram.ts'
+import { handleTelegramWebhookRequest } from '../src/server/telegram-webhook-handler.ts'
 
 function createContestAdminMock({ contest, entries = [], onUpdate = null }) {
   const createChainable = (resolvedValue) => {
@@ -318,4 +320,98 @@ test('Telegram Bot: update_metrics adjusts DB counts, clamps at 0, avoids last_e
   assert.ok(res.replyHtml?.includes('Impressions:</b> 500 → <b>400</b> (-100)'))
   assert.ok(res.replyHtml?.includes('Saves:</b> 2 → <b>0</b> (-2)'))
   assert.ok(res.replyHtml?.includes('Likes:</b> 10 → <b>25</b> (+15)'))
+})
+
+test('Telegram Free Boost Alert: sends inline Approve/Reject buttons and webhook handles admin callback securely', async () => {
+  let sentBody = null
+  const alertRes = await notifyFreeBoostRequestTelegram(
+    {
+      orderId: 'order-free-123',
+      workTitle: 'Midnight Postcards',
+      workSlug: 'midnight-postcards',
+      placement: 'bingeable',
+      authorName: 'Aarav',
+      authorHandle: 'aarav',
+      authorEmail: 'aarav@example.com',
+    },
+    {
+      env: {
+        TELEGRAM_ALLOW_NON_PROD: 'true',
+        TELEGRAM_BOT_TOKEN: 'bot-token-test',
+        TELEGRAM_CHAT_ID: '999000',
+      },
+      fetchImpl: async (_url, init) => {
+        sentBody = JSON.parse(String(init?.body || '{}'))
+        return new Response(JSON.stringify({ ok: true }), { status: 200 })
+      },
+    }
+  )
+
+  assert.equal(alertRes.sent, true)
+  const buttons = sentBody?.reply_markup?.inline_keyboard?.[0] || []
+  assert.equal(buttons[0]?.callback_data, 'approve_free_boost:order-free-123')
+  assert.equal(buttons[1]?.callback_data, 'reject_free_boost:order-free-123')
+
+  // Unauthorized chat blocked
+  const answers = []
+  const edits = []
+  const unauthRes = await handleTelegramWebhookRequest(
+    new Request('https://hatchpen.com/api/telegram/webhook', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-telegram-bot-api-secret-token': 'secret-1',
+      },
+      body: JSON.stringify({
+        callback_query: {
+          id: 'cb-unauth',
+          data: 'approve_free_boost:order-free-123',
+          from: { id: 12345 },
+          message: { message_id: 50, chat: { id: 12345 }, text: 'Free boost alert' },
+        },
+      }),
+    }),
+    {
+      env: { TELEGRAM_WEBHOOK_SECRET: 'secret-1', TELEGRAM_CHAT_ID: '999000' },
+      answerCallback: async (p) => { answers.push(p); return { ok: true } },
+      editMessage: async (p) => { edits.push(p); return { ok: true } },
+      approveFreeBoost: async () => { throw new Error('Must NOT approve from unauthorized chat') },
+    }
+  )
+  assert.equal(unauthRes.status, 200)
+  assert.equal(answers[0]?.showAlert, true)
+  assert.equal(edits.length, 0)
+
+  // Authorized admin chat approves directly from Telegram
+  let approvedOrderId = null
+  const authRes = await handleTelegramWebhookRequest(
+    new Request('https://hatchpen.com/api/telegram/webhook', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-telegram-bot-api-secret-token': 'secret-1',
+      },
+      body: JSON.stringify({
+        callback_query: {
+          id: 'cb-ok',
+          data: 'approve_free_boost:order-free-123',
+          from: { id: 999000 },
+          message: { message_id: 51, chat: { id: 999000 }, text: 'Free boost alert' },
+        },
+      }),
+    }),
+    {
+      env: { TELEGRAM_WEBHOOK_SECRET: 'secret-1', TELEGRAM_CHAT_ID: '999000' },
+      answerCallback: async (p) => { answers.push(p); return { ok: true } },
+      editMessage: async (p) => { edits.push(p); return { ok: true } },
+      approveFreeBoost: async (_tok, id) => {
+        approvedOrderId = id
+        return { success: true, message: 'Approved', emailSent: true }
+      },
+    }
+  )
+  assert.equal(authRes.status, 200)
+  assert.equal(approvedOrderId, 'order-free-123')
+  assert.ok(edits[0]?.textHtml?.includes('APPROVED LIVE (via Telegram)'))
+  assert.ok(edits[0]?.textHtml?.includes('Congrats email sent'))
 })
