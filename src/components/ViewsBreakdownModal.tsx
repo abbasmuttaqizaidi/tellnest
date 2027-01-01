@@ -4,6 +4,7 @@ import { Eye, X, ChevronDown, ChevronRight, Plus, Minus, Save, Check, RefreshCw 
 import { type Work, type Act, type Chapter } from '../data/mockData'
 import { adminBatchSaveViewsServerFn, getAdminWorkActsAnalyticsServerFn } from '../server/admin'
 import { parseTotalReads } from '../lib/utils'
+import { AdminMetricDistributePanel } from './admin/AdminMetricDistributePanel'
 
 interface ViewsBreakdownModalProps {
   isOpen: boolean
@@ -98,6 +99,34 @@ export const ViewsBreakdownModal: React.FC<ViewsBreakdownModalProps> = ({
 
   const toggleAct = (actId: string) => {
     setExpandedActs((prev) => ({ ...prev, [actId]: !prev[actId] }))
+  }
+
+  const canAdminAdjust = Boolean(allowAdminAdjust && adminToken)
+
+  // Apply distributed chapter views to local state only (nothing saves until admin clicks Save)
+  const handleDistributeViews = (values: number[], meta: { total: number }) => {
+    if (!canAdminAdjust) return
+    setHasChanges(true)
+    setSaveSuccess(false)
+
+    setLocalWork((prev) => {
+      const chapters = prev.chapters || []
+      const updatedChapters = chapters.map((ch, idx) => ({
+        ...ch,
+        viewCount: values[idx] ?? ch.viewCount ?? 0,
+      }))
+      const updatedActs = (prev.acts || []).map((act) => {
+        const actChs = updatedChapters.filter((c) => c.actId === act.id)
+        const sum = actChs.reduce((s, c) => s + (c.viewCount || 0), 0)
+        return { ...act, viewCount: sum }
+      })
+      return {
+        ...prev,
+        totalReads: String(meta.total),
+        chapters: updatedChapters,
+        acts: updatedActs,
+      }
+    })
   }
 
   // Adjust in memory instantly (+1 / -1)
@@ -274,7 +303,7 @@ export const ViewsBreakdownModal: React.FC<ViewsBreakdownModalProps> = ({
             </div>
 
             <div className="flex items-center gap-2">
-              {allowAdminAdjust && adminToken ? (
+              {canAdminAdjust ? (
                 <div className="flex items-center gap-1.5">
                   <input
                     type="number"
@@ -311,6 +340,18 @@ export const ViewsBreakdownModal: React.FC<ViewsBreakdownModalProps> = ({
               )}
             </div>
           </div>
+
+          {/* Admin-only Auto-Distribute by Total & Range */}
+          {canAdminAdjust && (localWork.chapters || []).length > 0 && (
+            <div className="px-3 pt-3">
+              <AdminMetricDistributePanel
+                metricLabel="Views"
+                chapterCount={(localWork.chapters || []).length}
+                currentTotal={bookViews}
+                onDistribute={handleDistributeViews}
+              />
+            </div>
+          )}
 
           {/* Acts and Chapters List */}
           <div className="p-3 max-h-[55vh] overflow-y-auto space-y-2 text-xs">
@@ -353,7 +394,7 @@ export const ViewsBreakdownModal: React.FC<ViewsBreakdownModalProps> = ({
                           </span>
 
                           <div className="flex items-center gap-2 shrink-0">
-                            {allowAdminAdjust && adminToken ? (
+                            {canAdminAdjust ? (
                               <div className="flex items-center gap-1">
                                 <input
                                   type="number"
@@ -421,7 +462,7 @@ export const ViewsBreakdownModal: React.FC<ViewsBreakdownModalProps> = ({
                 {hasChanges ? 'Cancel' : 'Close'}
               </button>
 
-              {allowAdminAdjust && adminToken && (
+              {canAdminAdjust && (
                 <button
                   onClick={handleSaveAll}
                   disabled={isSaving || !hasChanges}

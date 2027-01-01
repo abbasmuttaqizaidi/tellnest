@@ -44,6 +44,25 @@ export function maskUpiId(upi: string | null | undefined): string | null {
 }
 
 /**
+ * Returns true when an edit summary/activity payload was authored by an administrator
+ * rather than the story's writer. Admin changes must never appear in "Last Edit".
+ */
+export function isAdminAuthoredEdit(
+  activityDetail?: Record<string, any> | null,
+  explicitSummary?: string | null
+): boolean {
+  const detail = activityDetail && typeof activityDetail === 'object' ? activityDetail : null
+  if (detail?.action === 'work_reassigned') return true
+  if (detail?.updatedBy === 'admin' || detail?.actor === 'admin' || detail?.isAdminEdit === true) {
+    return true
+  }
+
+  const candidates = [explicitSummary, detail?.summaryText, detail?.summary]
+  const adminPattern = /\b(?:by|from)\s+admin(?:istrator)?\b|\badmin(?:istrator)?\s+(?:updated|edited|changed|removed|deleted|added|reassigned)\b/i
+  return candidates.some((c) => typeof c === 'string' && adminPattern.test(c))
+}
+
+/**
  * Produces a concise human-readable summary of the last editorial edit from
  * explicit `last_edit_summary` or fallback `last_activity_type` / `last_activity_detail`.
  */
@@ -52,6 +71,9 @@ export function deriveEditSummary(
   activityDetail?: Record<string, any> | null,
   explicitSummary?: string | null
 ): string | null {
+  if (isAdminAuthoredEdit(activityDetail, explicitSummary)) {
+    return null
+  }
   if (typeof explicitSummary === 'string' && explicitSummary.trim()) {
     return explicitSummary.trim()
   }
@@ -107,15 +129,6 @@ export function resolvePublishAndEditDates(raw: Record<string, any>): PublishEdi
     visStatus === 'public' ||
     visStatus === 'unlisted'
 
-  const lastEditedAt =
-    raw.last_edited_at ??
-    raw.lastEditedAt ??
-    raw.last_activity_at ??
-    raw.lastActivityAt ??
-    raw.updated_at ??
-    raw.updatedAt ??
-    createdAt
-
   const detail =
     typeof raw.last_activity_detail === 'object'
       ? raw.last_activity_detail
@@ -123,11 +136,26 @@ export function resolvePublishAndEditDates(raw: Record<string, any>): PublishEdi
         ? raw.lastActivityDetail
         : null
 
-  const lastEditSummary = deriveEditSummary(
-    raw.last_activity_type ?? raw.lastActivityType ?? null,
-    detail,
-    raw.last_edit_summary ?? raw.lastEditSummary ?? null
-  )
+  const explicitSummary = raw.last_edit_summary ?? raw.lastEditSummary ?? null
+  const hideAdminEdit = isAdminAuthoredEdit(detail, explicitSummary)
+
+  const lastEditedAt = hideAdminEdit
+    ? null
+    : (raw.last_edited_at ??
+      raw.lastEditedAt ??
+      raw.last_activity_at ??
+      raw.lastActivityAt ??
+      raw.updated_at ??
+      raw.updatedAt ??
+      createdAt)
+
+  const lastEditSummary = hideAdminEdit
+    ? null
+    : deriveEditSummary(
+        raw.last_activity_type ?? raw.lastActivityType ?? null,
+        detail,
+        explicitSummary
+      )
 
   return {
     createdAt: new Date(createdAt).toISOString(),

@@ -1212,7 +1212,9 @@ function AdminWorkEditorPage() {
                   <strong className="text-[var(--ink-primary)]">
                     {systemFullDetails?.lifecycle.lastEditedAt
                       ? `${formatAdminDateTime(systemFullDetails.lifecycle.lastEditedAt)} (${formatRelativeTimeShort(systemFullDetails.lifecycle.lastEditedAt)})`
-                      : formatAdminDateTime((work as any).updatedAt)}
+                      : systemFullDetails
+                        ? '—'
+                        : 'Loading...'}
                   </strong>
                 </span>
                 {systemFullDetails && (
@@ -1857,7 +1859,7 @@ function AdminWorkEditorPage() {
                   const chViews = fullCh?.viewCount ?? Number((ch as any).viewCount ?? (ch as any).view_count ?? 0)
                   const chHearts = fullCh?.likeCount ?? Number((ch as any).likeCount ?? (ch as any).like_count ?? 0)
                   const chPub = fullCh?.publishedAt ?? (ch as any).publishedAt ?? null
-                  const chEdit = fullCh?.lastEditedAt ?? (ch as any).updatedAt ?? null
+                  const chEdit = fullCh ? fullCh.lastEditedAt : null
                   return (
                   <tr key={ch.id} className="hover:bg-[var(--bg-subtle)]/60 transition-colors">
                     <td className="py-3 px-4 font-bold text-[var(--ink-faint)]">

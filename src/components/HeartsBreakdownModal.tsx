@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useMemo } from 'react'
 import { motion, AnimatePresence } from 'motion/react'
-import { Heart, X, ChevronDown, ChevronRight, Plus, Minus, Save, Check, RotateCcw, Sparkles, Equal, Calculator } from 'lucide-react'
+import { Heart, X, ChevronDown, ChevronRight, Plus, Minus, Save, Check, RotateCcw } from 'lucide-react'
 import { type Work, type Act, type Chapter } from '../data/mockData'
 import { adminBatchSaveHeartsServerFn, getAdminWorkActsAnalyticsServerFn } from '../server/admin'
+import { AdminMetricDistributePanel } from './admin/AdminMetricDistributePanel'
 
 interface HeartsBreakdownModalProps {
   isOpen: boolean
@@ -18,14 +19,17 @@ export const HeartsBreakdownModal: React.FC<HeartsBreakdownModalProps> = ({
   onClose,
   work,
   adminToken,
-  allowAdminAdjust = true,
+  allowAdminAdjust = false,
   onHeartsUpdated,
 }) => {
+  const canAdminAdjust = Boolean(allowAdminAdjust && adminToken)
   const [expandedActs, setExpandedActs] = useState<Record<string, boolean>>({})
   const [isSaving, setIsSaving] = useState(false)
   const [hasChanges, setHasChanges] = useState(false)
   const [saveSuccess, setSaveSuccess] = useState(false)
   const [isLoadingDb, setIsLoadingDb] = useState(false)
+  const [loadedActs, setLoadedActs] = useState<Act[]>([])
+  const [loadedChapters, setLoadedChapters] = useState<Chapter[]>([])
 
   // Local state: Chapter hearts map and Story-level hearts
   const [chapterHeartsMap, setChapterHeartsMap] = useState<Record<string, number>>({})
@@ -61,6 +65,8 @@ export const HeartsBreakdownModal: React.FC<HeartsBreakdownModalProps> = ({
 
     setChapterHeartsMap(initialChMap)
     setStoryHearts(initialStory)
+    setLoadedActs(work.acts || [])
+    setLoadedChapters(work.chapters || [])
     setInitialState({
       storyHearts: initialStory,
       chapterHearts: { ...initialChMap },
@@ -85,11 +91,31 @@ export const HeartsBreakdownModal: React.FC<HeartsBreakdownModalProps> = ({
           if (res) {
             const dbWorkHearts = Math.max(0, Number(res.totalHearts ?? initialWorkHearts))
             const dbChMap: Record<string, number> = {}
+            const dbActsMapped: Act[] = []
+            const dbChaptersMapped: Chapter[] = []
 
             res.acts.forEach((a) => {
               actExpandMap[a.id] = true
+              dbActsMapped.push({
+                id: a.id,
+                workId: work.id,
+                number: a.actNumber,
+                title: a.title,
+                slug: `act-${a.actNumber}`,
+                description: a.description || '',
+                status: 'published' as const,
+              } as any)
               a.chapters.forEach((c) => {
                 dbChMap[c.id] = Math.max(0, Number(c.heartCount ?? 0))
+                dbChaptersMapped.push({
+                  id: c.id,
+                  number: c.chapterNumber,
+                  title: c.title,
+                  actId: a.id,
+                  actNumber: a.actNumber,
+                  likeCount: Math.max(0, Number(c.heartCount ?? 0)),
+                  status: 'published',
+                } as any)
               })
             })
 
@@ -98,6 +124,8 @@ export const HeartsBreakdownModal: React.FC<HeartsBreakdownModalProps> = ({
 
             setChapterHeartsMap(dbChMap)
             setStoryHearts(dbStory)
+            if (dbActsMapped.length > 0) setLoadedActs(dbActsMapped)
+            if (dbChaptersMapped.length > 0) setLoadedChapters(dbChaptersMapped)
             setInitialState({
               storyHearts: dbStory,
               chapterHearts: { ...dbChMap },
@@ -114,19 +142,6 @@ export const HeartsBreakdownModal: React.FC<HeartsBreakdownModalProps> = ({
 
   const toggleAct = (actId: string) => {
     setExpandedActs((prev) => ({ ...prev, [actId]: !prev[actId] }))
-  }
-
-  // Story-level hearts adjustments
-  const handleAdjustStoryHearts = (delta: number) => {
-    setHasChanges(true)
-    setSaveSuccess(false)
-    setStoryHearts((prev) => Math.max(0, prev + delta))
-  }
-
-  const handleSetDirectStoryHearts = (value: number) => {
-    setHasChanges(true)
-    setSaveSuccess(false)
-    setStoryHearts(Math.max(0, isNaN(value) ? 0 : value))
   }
 
   // Adjust total directly (automatically rebalances story hearts)
@@ -165,22 +180,22 @@ export const HeartsBreakdownModal: React.FC<HeartsBreakdownModalProps> = ({
     setChapterHeartsMap((prev) => ({ ...prev, [chapterId]: next }))
   }
 
-  // Batch helper: Add delta to every chapter
-  const handleAddDeltaToAllChapters = (delta: number) => {
+  // Apply distributed chapter likes to local state only (nothing saves until admin clicks Save Hearts)
+  const handleDistributeHearts = (values: number[]) => {
+    if (!canAdminAdjust) return
+    const chaptersToUpdate = loadedChapters.length > 0 ? loadedChapters : (work.chapters || [])
+    if (chaptersToUpdate.length === 0) return
+
     setHasChanges(true)
     setSaveSuccess(false)
 
-    setChapterHeartsMap((prev) => {
-      const updated: Record<string, number> = {}
-      const chaptersList = work.chapters || []
-
-      chaptersList.forEach((ch) => {
-        const cur = prev[ch.id] || 0
-        updated[ch.id] = Math.max(0, cur + delta)
-      })
-
-      return { ...prev, ...updated }
+    const updated: Record<string, number> = {}
+    chaptersToUpdate.forEach((ch, idx) => {
+      updated[ch.id] = Math.max(0, Math.round(values[idx] ?? 0))
     })
+    setChapterHeartsMap(updated)
+    // Ensure Total Work Hearts === exact distributed sum across chapters
+    setStoryHearts(0)
   }
 
   const handleReset = () => {
@@ -236,9 +251,9 @@ export const HeartsBreakdownModal: React.FC<HeartsBreakdownModalProps> = ({
     }
   }
 
-  // Map acts with chapters
-  const rawActs = work.acts || []
-  const chaptersList = work.chapters || []
+  // Map acts with chapters (prefers live DB-loaded acts/chapters when opened from admin tables)
+  const rawActs = loadedActs.length > 0 ? loadedActs : (work.acts || [])
+  const chaptersList = loadedChapters.length > 0 ? loadedChapters : (work.chapters || [])
 
   const actsList: Array<{
     id: string
@@ -307,114 +322,29 @@ export const HeartsBreakdownModal: React.FC<HeartsBreakdownModalProps> = ({
             </button>
           </div>
 
-          {/* Body */}
-          <div className="p-4 sm:p-5 max-h-[65vh] overflow-y-auto space-y-4">
-            {/* Calculation Formula Banner */}
-            <div className="p-3.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-subtle)] space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5 text-xs font-mono font-medium text-[var(--ink-secondary)]">
-                  <Calculator className="h-3.5 w-3.5 text-[var(--ink-muted)]" />
-                  <span>Calculation Formula: Total = Story Hearts + Chapter Hearts</span>
-                </div>
-                <span className="font-mono text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
-                  Verified Math
-                </span>
+          {/* Compact Total Work Hearts Row */}
+          <div className="px-5 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3 bg-[var(--bg-subtle)]/40">
+            <div className="min-w-0">
+              <div className="font-mono text-xs font-semibold text-[var(--ink-primary)]">
+                Total Work Hearts
               </div>
-
-              {/* Three-Box Calculation Flow */}
-              <div className="grid grid-cols-1 sm:grid-cols-7 gap-2 items-center">
-                {/* 1. Story-Level Hearts (Direct Book Appreciation) */}
-                <div className="sm:col-span-3 p-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-col justify-between">
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="font-mono text-[11px] font-semibold text-[var(--ink-primary)]">
-                      Story Hearts
-                    </span>
-                    <span className="text-[10px] font-mono text-[var(--ink-muted)]">
-                      Direct Book
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-1 mt-1">
-                    <input
-                      type="number"
-                      min={0}
-                      value={storyHearts}
-                      onChange={(e) => handleSetDirectStoryHearts(parseInt(e.target.value) || 0)}
-                      className="w-18 px-1.5 py-0.5 rounded border border-[var(--border-strong)] bg-[var(--bg-canvas)] text-right font-mono text-xs font-bold text-[var(--ink-primary)] focus:outline-none focus:border-[var(--ink-primary)]"
-                      title="Direct story appreciation hearts"
-                    />
-                    <div className="flex items-center gap-0.5">
-                      <button
-                        type="button"
-                        onClick={() => handleAdjustStoryHearts(1)}
-                        className="p-1 rounded hover:bg-[var(--ink-primary)] hover:text-[var(--accent-contrast)] text-[var(--ink-secondary)] border border-[var(--border-subtle)] transition cursor-pointer"
-                        title="+1 Story Heart"
-                      >
-                        <Plus className="h-2.5 w-2.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleAdjustStoryHearts(-1)}
-                        disabled={storyHearts <= 0}
-                        className="p-1 rounded hover:bg-[var(--ink-primary)] hover:text-[var(--accent-contrast)] text-[var(--ink-secondary)] border border-[var(--border-subtle)] transition cursor-pointer disabled:opacity-40"
-                        title="-1 Story Heart"
-                      >
-                        <Minus className="h-2.5 w-2.5" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Operator Plus */}
-                <div className="hidden sm:flex justify-center text-[var(--ink-muted)] font-mono text-sm">
-                  +
-                </div>
-
-                {/* 2. Sum of Chapter Hearts */}
-                <div className="sm:col-span-3 p-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-col justify-between">
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="font-mono text-[11px] font-semibold text-[var(--ink-primary)]">
-                      Chapters Sum
-                    </span>
-                    <span className="text-[10px] font-mono text-[var(--ink-muted)]">
-                      {chaptersList.length} chs
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between mt-1">
-                    <span className="font-mono text-xs font-bold text-[var(--ink-primary)] pl-1">
-                      {sumOfChapterHearts.toLocaleString()}
-                    </span>
-                    <span className="text-[10px] font-mono text-[var(--ink-muted)] italic">
-                      (auto-summed)
-                    </span>
-                  </div>
-                </div>
+              <div className="text-[10px] font-mono text-[var(--ink-muted)] truncate">
+                {storyHearts > 0
+                  ? `${sumOfChapterHearts.toLocaleString()} chapters + ${storyHearts.toLocaleString()} direct story likes`
+                  : `${chaptersList.length} ${chaptersList.length === 1 ? 'chapter' : 'chapters'} synced`}
               </div>
+            </div>
 
-              {/* Equals Total Work Hearts */}
-              <div className="p-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <div className="flex h-6 w-6 items-center justify-center rounded bg-[var(--ink-primary)] text-[var(--accent-contrast)]">
-                    <Equal className="h-3.5 w-3.5" />
-                  </div>
-                  <div>
-                    <h4 className="font-mono text-xs font-bold text-[var(--ink-primary)] flex items-center gap-1.5">
-                      <span>Total Work Hearts (Catalog / /works)</span>
-                    </h4>
-                    <p className="text-[10px] font-mono text-[var(--ink-muted)]">
-                      {storyHearts} (Story) + {sumOfChapterHearts} (Chapters) = {totalWorkHearts} Total
-                    </p>
-                  </div>
-                </div>
-
-                {/* Direct Total Input */}
-                <div className="flex items-center gap-1.5 self-end sm:self-center">
+            <div className="flex items-center gap-1.5 shrink-0">
+              {canAdminAdjust ? (
+                <>
                   <input
                     type="number"
                     min={sumOfChapterHearts}
                     value={totalWorkHearts}
                     onChange={(e) => handleSetDirectTotalHearts(parseInt(e.target.value) || 0)}
-                    className="w-20 px-2 py-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] text-right font-mono text-xs font-bold text-[var(--ink-primary)] focus:outline-none focus:border-[var(--ink-primary)]"
-                    title="Type total work hearts directly (rebalances Story Hearts)"
+                    className="w-20 px-2 py-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] text-right font-mono text-xs font-bold text-[var(--ink-primary)] focus:outline-none focus:border-[var(--ink-primary)]"
+                    title="Type total work hearts directly"
                   />
                   <div className="flex items-center gap-0.5">
                     <button
@@ -435,54 +365,49 @@ export const HeartsBreakdownModal: React.FC<HeartsBreakdownModalProps> = ({
                       <Minus className="h-3 w-3" />
                     </button>
                   </div>
-                </div>
-              </div>
-
-              {/* Quick Actions Bar */}
-              <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-[var(--border-subtle)]">
-                <span className="font-mono text-[10px] text-[var(--ink-muted)] mr-1">Quick Add:</span>
-                {[5, 10, 50, 100].map((amt) => (
-                  <button
-                    key={amt}
-                    type="button"
-                    onClick={() => handleAdjustStoryHearts(amt)}
-                    className="px-2 py-0.5 rounded text-[10px] font-mono font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:bg-[var(--bg-canvas)] hover:border-[var(--ink-primary)] transition cursor-pointer"
-                    title={`Add +${amt} to Story Hearts`}
-                  >
-                    +{amt} Story
-                  </button>
-                ))}
-                <span className="font-mono text-[10px] text-[var(--ink-muted)] mx-0.5">|</span>
-                <button
-                  type="button"
-                  onClick={() => handleAddDeltaToAllChapters(5)}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:border-[var(--ink-primary)] transition cursor-pointer"
-                  title="Adds 5 hearts to every chapter"
-                >
-                  <Sparkles className="h-2.5 w-2.5" />
-                  <span>+5 All Chs</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleReset}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] transition cursor-pointer ml-auto"
-                  title="Reset to original counts"
-                >
-                  <RotateCcw className="h-2.5 w-2.5" />
-                  <span>Reset</span>
-                </button>
-              </div>
+                </>
+              ) : (
+                <span className="font-mono text-base font-bold text-[var(--ink-primary)]">
+                  {totalWorkHearts.toLocaleString()}
+                </span>
+              )}
             </div>
+          </div>
+
+          {/* Body */}
+          <div className="p-4 sm:p-5 max-h-[60vh] overflow-y-auto space-y-4">
+            {/* Admin-only Auto-Distribute by Total & Range */}
+            {canAdminAdjust && chaptersList.length > 0 && (
+              <AdminMetricDistributePanel
+                metricLabel="Likes"
+                chapterCount={chaptersList.length}
+                currentTotal={totalWorkHearts}
+                onDistribute={(values) => handleDistributeHearts(values)}
+              />
+            )}
 
             {/* Acts & Chapters List */}
             <div className="space-y-2">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <h5 className="font-mono text-[11px] uppercase tracking-wider text-[var(--ink-muted)] font-semibold">
-                  Chapter Hearts Breakdown ({chaptersList.length} Chapters)
+                  Chapter Hearts Breakdown ({chaptersList.length})
                 </h5>
-                <span className="font-mono text-[11px] text-[var(--ink-muted)]">
-                  Total Chapters: <strong className="text-[var(--ink-primary)]">{sumOfChapterHearts.toLocaleString()}</strong>
-                </span>
+                <div className="flex items-center gap-2.5">
+                  <span className="font-mono text-[11px] text-[var(--ink-muted)]">
+                    Sum: <strong className="text-[var(--ink-primary)]">{sumOfChapterHearts.toLocaleString()}</strong>
+                  </span>
+                  {canAdminAdjust && hasChanges && (
+                    <button
+                      type="button"
+                      onClick={handleReset}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-medium border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] transition cursor-pointer"
+                      title="Reset to original counts"
+                    >
+                      <RotateCcw className="h-2.5 w-2.5" />
+                      <span>Reset</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               {actsList.map((act) => {
@@ -534,35 +459,43 @@ export const HeartsBreakdownModal: React.FC<HeartsBreakdownModalProps> = ({
                               </span>
 
                               <div className="flex items-center gap-1.5 shrink-0">
-                                <input
-                                  type="number"
-                                  min={0}
-                                  value={chHeartCount}
-                                  onChange={(e) =>
-                                    handleSetDirectChapterHearts(ch.id, parseInt(e.target.value) || 0)
-                                  }
-                                  className="w-16 px-1.5 py-0.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-right font-mono text-[11px] font-medium text-[var(--ink-primary)] focus:outline-none focus:border-[var(--ink-primary)]"
-                                  title="Type chapter hearts directly"
-                                />
-                                <div className="flex items-center gap-0.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleAdjustChapterHearts(ch.id, 1)}
-                                    className="p-1 rounded hover:bg-[var(--ink-primary)] hover:text-[var(--accent-contrast)] text-[var(--ink-secondary)] border border-[var(--border-subtle)] transition cursor-pointer"
-                                    title="+1 Heart"
-                                  >
-                                    <Plus className="h-2.5 w-2.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleAdjustChapterHearts(ch.id, -1)}
-                                    disabled={chHeartCount <= 0}
-                                    className="p-1 rounded hover:bg-[var(--ink-primary)] hover:text-[var(--accent-contrast)] text-[var(--ink-secondary)] border border-[var(--border-subtle)] transition cursor-pointer disabled:opacity-40"
-                                    title="-1 Heart"
-                                  >
-                                    <Minus className="h-2.5 w-2.5" />
-                                  </button>
-                                </div>
+                                {canAdminAdjust ? (
+                                  <>
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      value={chHeartCount}
+                                      onChange={(e) =>
+                                        handleSetDirectChapterHearts(ch.id, parseInt(e.target.value) || 0)
+                                      }
+                                      className="w-16 px-1.5 py-0.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-right font-mono text-[11px] font-medium text-[var(--ink-primary)] focus:outline-none focus:border-[var(--ink-primary)]"
+                                      title="Type chapter hearts directly"
+                                    />
+                                    <div className="flex items-center gap-0.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleAdjustChapterHearts(ch.id, 1)}
+                                        className="p-1 rounded hover:bg-[var(--ink-primary)] hover:text-[var(--accent-contrast)] text-[var(--ink-secondary)] border border-[var(--border-subtle)] transition cursor-pointer"
+                                        title="+1 Heart"
+                                      >
+                                        <Plus className="h-2.5 w-2.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleAdjustChapterHearts(ch.id, -1)}
+                                        disabled={chHeartCount <= 0}
+                                        className="p-1 rounded hover:bg-[var(--ink-primary)] hover:text-[var(--accent-contrast)] text-[var(--ink-secondary)] border border-[var(--border-subtle)] transition cursor-pointer disabled:opacity-40"
+                                        title="-1 Heart"
+                                      >
+                                        <Minus className="h-2.5 w-2.5" />
+                                      </button>
+                                    </div>
+                                  </>
+                                ) : (
+                                  <span className="font-mono text-[11px] text-[var(--ink-primary)] font-medium">
+                                    {chHeartCount.toLocaleString()}
+                                  </span>
+                                )}
                               </div>
                             </div>
                           )
@@ -599,19 +532,21 @@ export const HeartsBreakdownModal: React.FC<HeartsBreakdownModalProps> = ({
                 {hasChanges ? 'Cancel' : 'Close'}
               </button>
 
-              <button
-                type="button"
-                onClick={handleSaveAll}
-                disabled={isSaving || !hasChanges}
-                className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-mono font-semibold transition cursor-pointer shadow-xs ${
-                  hasChanges
-                    ? 'bg-[var(--ink-primary)] text-[var(--accent-contrast)] hover:opacity-90'
-                    : 'bg-[var(--bg-subtle)] text-[var(--ink-muted)] border border-[var(--border-subtle)] cursor-not-allowed'
-                }`}
-              >
-                <Save className="h-3.5 w-3.5" />
-                <span>{isSaving ? 'Saving...' : 'Save Hearts'}</span>
-              </button>
+              {canAdminAdjust && (
+                <button
+                  type="button"
+                  onClick={handleSaveAll}
+                  disabled={isSaving || !hasChanges}
+                  className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-mono font-semibold transition cursor-pointer shadow-xs ${
+                    hasChanges
+                      ? 'bg-[var(--ink-primary)] text-[var(--accent-contrast)] hover:opacity-90'
+                      : 'bg-[var(--bg-subtle)] text-[var(--ink-muted)] border border-[var(--border-subtle)] cursor-not-allowed'
+                  }`}
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  <span>{isSaving ? 'Saving...' : 'Save Hearts'}</span>
+                </button>
+              )}
             </div>
           </div>
         </motion.div>

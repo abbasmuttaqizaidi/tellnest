@@ -281,10 +281,8 @@ test('Admin Reassign Work: Reassigns manuscript ownership, acts, and chapters at
   // 8. Verify work record in DB is now owned by Author B
   const updatedWork = await db.query(`SELECT * FROM works WHERE id = $1`, [workId])
   assert.equal(updatedWork.rows[0].author_id, authorBId)
-  assert.equal(updatedWork.rows[0].last_activity_type, 'work_metadata_updated')
-  assert.equal(updatedWork.rows[0].last_activity_detail.action, 'work_reassigned')
-  assert.equal(updatedWork.rows[0].last_activity_detail.previousAuthorId, authorAId)
-  assert.equal(updatedWork.rows[0].last_activity_detail.newAuthorId, authorBId)
+  assert.equal(updatedWork.rows[0].last_activity_type, null, 'Admin reassignment must not show up in Last Edit / last_activity_type')
+  assert.equal(updatedWork.rows[0].last_activity_detail, null, 'Admin reassignment must not pollute last_activity_detail')
 
   // 9. Verify acts and chapters belong to the work that is now owned by Author B
   const actsAndChapters = await db.query(`

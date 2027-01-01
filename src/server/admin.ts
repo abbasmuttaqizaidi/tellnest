@@ -15,6 +15,7 @@ import { parseLoreCsv } from '../lib/lore/csvLoreParser.ts'
 import { evaluateStoryHealth, type StoryHealthResult } from '../lib/storyHealth.ts'
 import {
   maskUpiId,
+  isAdminAuthoredEdit,
   resolvePublishAndEditDates,
   computeWorkReconciliations,
   type CounterReconciliationItem,
@@ -1492,6 +1493,148 @@ export interface AdminPostChapterResult {
   supabaseChapterId?: string
 }
 
+interface WorkActivitySnapshot {
+  last_activity_at?: string | null
+  last_activity_type?: string | null
+  last_activity_detail?: any
+  last_edited_at?: string | null
+  last_edit_summary?: string | null
+  hasEditorialColumns: boolean
+}
+
+/**
+ * Captures a work's editorial "Last Edit" fields before an admin mutation so
+ * Postgres triggers (bubble_up_chapter_activity / bubble_up_act_activity /
+ * track_work_editorial_edit) can be rolled back to the author's real last edit.
+ */
+async function captureWorkActivitySnapshot(
+  admin: any,
+  workId: string
+): Promise<WorkActivitySnapshot | null> {
+  if (!admin || !workId) return null
+  try {
+    let hasEditorialColumns = true
+    let res: any = null
+    try {
+      res = await admin
+        .from('works')
+        .select('last_activity_at, last_activity_type, last_activity_detail, last_edited_at, last_edit_summary')
+        .eq('id', workId)
+        .maybeSingle?.()
+    } catch (err: any) {
+      if (/last_edited_at|last_edit_summary/i.test(err?.message || '')) {
+        res = { error: err, data: null }
+      } else {
+        return null
+      }
+    }
+
+    if (res?.error && /last_edited_at|last_edit_summary/i.test(res.error.message || '')) {
+      hasEditorialColumns = false
+      res = await admin
+        .from('works')
+        .select('last_activity_at, last_activity_type, last_activity_detail')
+        .eq('id', workId)
+        .maybeSingle?.()
+    }
+
+    const row = res?.data
+    if (!row || res?.error || typeof row !== 'object') return null
+
+    const hasActivityColumns =
+      'last_activity_at' in row || 'last_activity_type' in row || 'last_activity_detail' in row
+    hasEditorialColumns =
+      hasEditorialColumns && ('last_edited_at' in row || 'last_edit_summary' in row)
+
+    if (!hasActivityColumns && !hasEditorialColumns) {
+      return null
+    }
+
+    const snap: WorkActivitySnapshot = {
+      hasEditorialColumns,
+    }
+    if ('last_activity_at' in row) snap.last_activity_at = row.last_activity_at ?? null
+    if ('last_activity_type' in row) snap.last_activity_type = row.last_activity_type ?? null
+    if ('last_activity_detail' in row) snap.last_activity_detail = row.last_activity_detail ?? null
+    if (hasEditorialColumns) {
+      if ('last_edited_at' in row) snap.last_edited_at = row.last_edited_at ?? null
+      if ('last_edit_summary' in row) snap.last_edit_summary = row.last_edit_summary ?? null
+    }
+    return snap
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Restores ONLY editorial tracking columns after an admin mutation.
+ * Because those columns are excluded from `track_work_editorial_edit()`'s diff check,
+ * this restores the exact pre-admin timestamp/summary without bumping `last_edited_at`.
+ */
+async function restoreWorkActivitySnapshot(
+  admin: any,
+  workId: string,
+  snapshot: WorkActivitySnapshot | null
+): Promise<void> {
+  if (!admin || !workId || !snapshot) return
+  try {
+    const restorePayload: Record<string, any> = {}
+    if ('last_activity_at' in snapshot) restorePayload.last_activity_at = snapshot.last_activity_at
+    if ('last_activity_type' in snapshot) restorePayload.last_activity_type = snapshot.last_activity_type
+    if ('last_activity_detail' in snapshot) restorePayload.last_activity_detail = snapshot.last_activity_detail
+    if (snapshot.hasEditorialColumns) {
+      if ('last_edited_at' in snapshot) restorePayload.last_edited_at = snapshot.last_edited_at
+      if ('last_edit_summary' in snapshot) restorePayload.last_edit_summary = snapshot.last_edit_summary
+    }
+    if (Object.keys(restorePayload).length === 0) return
+
+    const res = await admin.from('works').update(restorePayload).eq('id', workId)
+    if (res?.error && snapshot.hasEditorialColumns && /last_edited_at|last_edit_summary/i.test(res.error.message || '')) {
+      delete restorePayload.last_edited_at
+      delete restorePayload.last_edit_summary
+      if (Object.keys(restorePayload).length > 0) {
+        await admin.from('works').update(restorePayload).eq('id', workId)
+      }
+    }
+  } catch {
+    // Non-fatal in mock/legacy environments
+  }
+}
+
+async function captureChapterLastEditedAt(
+  admin: any,
+  chapterId: string
+): Promise<{ exists: boolean; value: string | null }> {
+  if (!admin || !chapterId) return { exists: false, value: null }
+  try {
+    const res = await admin
+      .from('chapters')
+      .select('last_edited_at')
+      .eq('id', chapterId)
+      .maybeSingle?.()
+    if (res?.error || !res?.data) return { exists: false, value: null }
+    return { exists: true, value: res.data.last_edited_at ?? null }
+  } catch {
+    return { exists: false, value: null }
+  }
+}
+
+async function restoreChapterLastEditedAt(
+  admin: any,
+  chapterId: string,
+  prev: { exists: boolean; value: string | null }
+): Promise<void> {
+  if (!admin || !chapterId || !prev.exists) return
+  try {
+    await admin
+      .from('chapters')
+      .update({ last_edited_at: prev.value })
+      .eq('id', chapterId)
+  } catch {
+    // Non-fatal
+  }
+}
+
 export const adminPostChapterServerFn = createServerFn({ method: 'POST' })
   .validator((params: AdminPostChapterPayload) => {
     if (!params.adminToken) {
@@ -1532,6 +1675,7 @@ export const adminPostChapterServerFn = createServerFn({ method: 'POST' })
         .maybeSingle()
 
       if (dbWork) {
+        const activitySnap = await captureWorkActivitySnapshot(admin, dbWork.id)
         // Compute next chapter number if not provided or valid
         if (!data.chapterNumber || data.chapterNumber <= 0) {
           const { count } = await admin
@@ -1604,10 +1748,9 @@ export const adminPostChapterServerFn = createServerFn({ method: 'POST' })
               chapter_count: newChapterCount,
               word_count: newWordCount,
               reading_time_minutes: newReadingTime,
-              last_published_at: nowIso,
-              updated_at: nowIso,
             })
             .eq('id', dbWork.id)
+          await restoreWorkActivitySnapshot(admin, dbWork.id, activitySnap)
         }
       }
     } catch (err: any) {
@@ -1687,6 +1830,17 @@ export const adminUpdateChapterServerFn = createServerFn({ method: 'POST' })
         )
       }
 
+      // 2. Resolve work UUID if workId was passed as slug
+      let targetWorkUuid = data.workId
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(data.workId)
+      if (!isUuid) {
+        const { data: wRow } = await admin.from('works').select('id').eq('slug', data.workId).maybeSingle()
+        if (wRow?.id) targetWorkUuid = wRow.id
+      }
+
+      const activitySnap = await captureWorkActivitySnapshot(admin, targetWorkUuid)
+      const prevChapterEdit = await captureChapterLastEditedAt(admin, data.chapterId)
+
       // 1. Update chapter in Supabase
       const { data: existingChapterRow } = await admin
         .from('chapters')
@@ -1722,14 +1876,6 @@ export const adminUpdateChapterServerFn = createServerFn({ method: 'POST' })
         throw new Error(`Failed to update chapter in database: ${chErr.message}`)
       }
 
-      // 2. Resolve work UUID if workId was passed as slug
-      let targetWorkUuid = data.workId
-      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(data.workId)
-      if (!isUuid) {
-        const { data: wRow } = await admin.from('works').select('id').eq('slug', data.workId).maybeSingle()
-        if (wRow?.id) targetWorkUuid = wRow.id
-      }
-
       // 3. Recalculate total work stats
       const { data: allChs } = await admin
         .from('chapters')
@@ -1745,10 +1891,12 @@ export const adminUpdateChapterServerFn = createServerFn({ method: 'POST' })
           .update({
             word_count: totalWords,
             reading_time_minutes: totalMinutes,
-            updated_at: nowIso,
           })
           .eq('id', targetWorkUuid)
       }
+
+      await restoreChapterLastEditedAt(admin, data.chapterId, prevChapterEdit)
+      await restoreWorkActivitySnapshot(admin, targetWorkUuid, activitySnap)
     } catch (err: any) {
       console.error('[adminUpdateChapter] Exception updating chapter:', err?.message)
       throw new Error(err?.message || 'Failed to update chapter')
@@ -1835,6 +1983,7 @@ export const adminBulkLinkLoreServerFn = createServerFn({ method: 'POST' })
 
     let updatedChaptersCount = 0
     let totalMentionsLinked = 0
+    const activitySnap = await captureWorkActivitySnapshot(admin, targetWorkUuid)
 
     for (const ch of chapters) {
       const rawContent = ch.content || ''
@@ -1843,6 +1992,7 @@ export const adminBulkLinkLoreServerFn = createServerFn({ method: 'POST' })
         const cleanContent = newMarkdown.replace(/\\+[ \t]*(?=\r?\n|$)/g, '').trim()
         const wordCount = cleanContent.split(/\s+/).filter(Boolean).length
         const readingTime = Math.max(1, Math.ceil(wordCount / 220))
+        const prevChapterEdit = await captureChapterLastEditedAt(admin, ch.id)
 
         const { error: upErr } = await admin
           .from('chapters')
@@ -1855,10 +2005,15 @@ export const adminBulkLinkLoreServerFn = createServerFn({ method: 'POST' })
           .eq('id', ch.id)
 
         if (!upErr) {
+          await restoreChapterLastEditedAt(admin, ch.id, prevChapterEdit)
           updatedChaptersCount++
           totalMentionsLinked += countReplaced
         }
       }
+    }
+
+    if (updatedChaptersCount > 0) {
+      await restoreWorkActivitySnapshot(admin, targetWorkUuid, activitySnap)
     }
 
     return {
@@ -1911,6 +2066,7 @@ export const adminBulkUnlinkLoreServerFn = createServerFn({ method: 'POST' })
 
     let updatedChaptersCount = 0
     let totalMentionsUnlinked = 0
+    const activitySnap = await captureWorkActivitySnapshot(admin, targetWorkUuid)
 
     for (const ch of chapters) {
       const rawContent = ch.content || ''
@@ -1919,6 +2075,7 @@ export const adminBulkUnlinkLoreServerFn = createServerFn({ method: 'POST' })
         const cleanContent = newMarkdown.replace(/\\+[ \t]*(?=\r?\n|$)/g, '').trim()
         const wordCount = cleanContent.split(/\s+/).filter(Boolean).length
         const readingTime = Math.max(1, Math.ceil(wordCount / 220))
+        const prevChapterEdit = await captureChapterLastEditedAt(admin, ch.id)
 
         const { error: upErr } = await admin
           .from('chapters')
@@ -1931,10 +2088,15 @@ export const adminBulkUnlinkLoreServerFn = createServerFn({ method: 'POST' })
           .eq('id', ch.id)
 
         if (!upErr) {
+          await restoreChapterLastEditedAt(admin, ch.id, prevChapterEdit)
           updatedChaptersCount++
           totalMentionsUnlinked += countUnlinked
         }
       }
+    }
+
+    if (updatedChaptersCount > 0) {
+      await restoreWorkActivitySnapshot(admin, targetWorkUuid, activitySnap)
     }
 
     return {
@@ -2103,6 +2265,7 @@ export async function executeAdminImportStoryLoreCsv(
         description: r.description,
       }))
 
+      const activitySnap = await captureWorkActivitySnapshot(admin, targetWorkUuid)
       for (const ch of chapters) {
         const rawContent = ch.content || ''
         const { newMarkdown, totalLinked } = linkMultipleEntities(rawContent, entitiesToLink)
@@ -2111,6 +2274,7 @@ export async function executeAdminImportStoryLoreCsv(
           const cleanContent = newMarkdown.replace(/\\+[ \t]*(?=\r?\n|$)/g, '').trim()
           const wordCount = cleanContent.split(/\s+/).filter(Boolean).length
           const readingTime = Math.max(1, Math.ceil(wordCount / 220))
+          const prevChapterEdit = await captureChapterLastEditedAt(admin, ch.id)
 
           const { error: chUpdateErr } = await admin
             .from('chapters')
@@ -2123,10 +2287,14 @@ export async function executeAdminImportStoryLoreCsv(
             .eq('id', ch.id)
 
           if (!chUpdateErr) {
+            await restoreChapterLastEditedAt(admin, ch.id, prevChapterEdit)
             chaptersUpdated++
             totalMentionsLinked += totalLinked
           }
         }
+      }
+      if (chaptersUpdated > 0) {
+        await restoreWorkActivitySnapshot(admin, targetWorkUuid, activitySnap)
       }
     }
   }
@@ -2272,12 +2440,15 @@ export async function executeAdminSyncAllStoryLore(
   }
 
   // Batch update chapters concurrently (6 at a time)
+  const activitySnap =
+    chaptersToUpdate.length > 0 ? await captureWorkActivitySnapshot(admin, targetWorkUuid) : null
   const CONCURRENCY = 6
   for (let i = 0; i < chaptersToUpdate.length; i += CONCURRENCY) {
     const batch = chaptersToUpdate.slice(i, i + CONCURRENCY)
     await Promise.all(
-      batch.map((item) =>
-        admin
+      batch.map(async (item) => {
+        const prevChapterEdit = await captureChapterLastEditedAt(admin, item.id)
+        await admin
           .from('chapters')
           .update({
             content: item.content,
@@ -2286,9 +2457,13 @@ export async function executeAdminSyncAllStoryLore(
             updated_at: nowIso,
           })
           .eq('id', item.id)
-      )
+        await restoreChapterLastEditedAt(admin, item.id, prevChapterEdit)
+      })
     )
     updatedChaptersCount += batch.length
+  }
+  if (updatedChaptersCount > 0) {
+    await restoreWorkActivitySnapshot(admin, targetWorkUuid, activitySnap)
   }
 
   clearPublicWorkCache(targetWorkUuid)
@@ -2388,20 +2563,12 @@ export async function executeAdminDeleteChapter(
     .eq('id', workUuid)
     .maybeSingle()
 
+  const activitySnap = await captureWorkActivitySnapshot(admin, workUuid)
   let workRevertedToDraft = false
   const workUpdatePayload: Record<string, any> = {
     chapter_count: publishedCount,
     word_count: totalWords,
     reading_time_minutes: totalMinutes,
-    last_activity_at: nowIso,
-    last_activity_type: 'work_metadata_updated',
-    last_activity_detail: {
-      chapterId: targetCh.id,
-      chapterTitle: targetCh.title,
-      updatedAt: nowIso,
-      summaryText: `Chapter "${targetCh.title}" removed by admin`,
-    },
-    updated_at: nowIso,
   }
 
   // If work was published but now has zero published chapters remaining, automatically revert to draft
@@ -2416,6 +2583,7 @@ export async function executeAdminDeleteChapter(
     .from('works')
     .update(workUpdatePayload)
     .eq('id', workUuid)
+  await restoreWorkActivitySnapshot(admin, workUuid, activitySnap)
 
   // Invalidate public work & platform discovery server-side caches
   invalidateAllWorkCaches(workUuid)
@@ -3043,6 +3211,7 @@ export const adminUpdateWorkServerFn = createServerFn({ method: 'POST' })
 
       const isReassigned = Boolean(targetAuthorProfile && targetAuthorProfile.id !== dbWork.author_id)
 
+      const activitySnap = await captureWorkActivitySnapshot(admin, dbWork.id)
       const isPublishedVisibility = mappedVisibility === 'public' || mappedVisibility === 'unlisted'
       const updatePayload: Record<string, any> = {
         title: workData.title.trim(),
@@ -3055,31 +3224,16 @@ export const adminUpdateWorkServerFn = createServerFn({ method: 'POST' })
         publication_status: isPublishedVisibility ? 'published' : 'draft',
         ...(isPublishedVisibility ? {} : { is_indexable: false, chapter_count: 0 }),
         ...(isPublishedVisibility && !(dbWork as any).published_at ? { published_at: nowIso } : {}),
-        ...(isPublishedVisibility ? { last_published_at: nowIso } : {}),
         ...(isReassigned && targetAuthorProfile ? { author_id: targetAuthorProfile.id } : {}),
-        last_activity_at: nowIso,
-        last_activity_type: 'work_metadata_updated',
-        last_activity_detail: {
-          updatedAt: nowIso,
-          title: workData.title.trim(),
-          subtitle: workData.subtitle?.trim() || '',
-          summaryText: isReassigned
-            ? `Manuscript reassigned to @${targetAuthorProfile?.username} by administrator`
-            : 'Manuscript details updated by administrator',
-          ...(isReassigned && targetAuthorProfile ? {
-            action: 'work_reassigned',
-            previousAuthorId: dbWork.author_id,
-            newAuthorId: targetAuthorProfile.id,
-            newAuthorUsername: targetAuthorProfile.username,
-          } : {}),
-        },
-        updated_at: nowIso,
       }
 
       const { error: updateErr } = await admin
         .from('works')
         .update(updatePayload)
         .eq('id', dbWork.id)
+      if (!updateErr) {
+        await restoreWorkActivitySnapshot(admin, dbWork.id, activitySnap)
+      }
 
       if (updateErr) {
         console.error('[adminUpdateWorkServerFn] Supabase update error:', updateErr.message)
@@ -3179,7 +3333,6 @@ export async function executeAdminUpdateWorkCover(
   if (!data.coverImageUrl?.trim()) throw new Error('Cover image URL is required')
 
   const admin = adminClient || createAdminClient()
-  const nowIso = new Date().toISOString()
 
   let workUuid = data.workId.trim()
   const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(workUuid)
@@ -3192,21 +3345,19 @@ export async function executeAdminUpdateWorkCover(
     if (wRow?.id) workUuid = wRow.id
   }
 
+  const activitySnap = await captureWorkActivitySnapshot(admin, workUuid)
   const { data: updatedWork, error } = await admin
     .from('works')
     .update({
       cover_image_path: data.coverImageUrl.trim(),
-      last_activity_at: nowIso,
-      last_activity_type: 'work_metadata_updated',
-      last_activity_detail: {
-        summaryText: 'Cover image updated by administrator',
-        updatedAt: nowIso,
-      },
-      updated_at: nowIso,
     })
     .eq('id', workUuid)
     .select('id, title, slug, cover_image_path')
     .maybeSingle()
+
+  if (!error) {
+    await restoreWorkActivitySnapshot(admin, updatedWork?.id || workUuid, activitySnap)
+  }
 
   if (error) {
     console.error('[executeAdminUpdateWorkCover] Error updating cover:', error?.message)
@@ -3379,6 +3530,7 @@ export const adminUpsertActServerFn = createServerFn({ method: 'POST' })
     let actDbId = data.actId || null
 
     try {
+      const activitySnap = await captureWorkActivitySnapshot(admin, data.workId)
       if (actDbId && !actDbId.startsWith('act-') && !actDbId.startsWith('mock-')) {
         // Update existing DB act
         await admin
@@ -3409,21 +3561,8 @@ export const adminUpsertActServerFn = createServerFn({ method: 'POST' })
         }
       }
 
-      // Bubble up to works table
-      await admin
-        .from('works')
-        .update({
-          last_activity_at: nowIso,
-          last_activity_type: data.actId ? 'act_updated' : 'act_created',
-          last_activity_detail: {
-            actNumber: data.actNumber,
-            actTitle: data.title.trim(),
-            updatedAt: nowIso,
-            summaryText: `Act ${data.actNumber}: "${data.title.trim()}"`,
-          },
-          updated_at: nowIso,
-        })
-        .eq('id', data.workId)
+      // Restore pre-admin editorial timestamps so Postgres act triggers don't show in "Last Edit"
+      await restoreWorkActivitySnapshot(admin, data.workId, activitySnap)
     } catch (err: any) {
       console.warn('[adminUpsertActServerFn] Supabase act upsert warning:', err?.message)
     }
@@ -4096,24 +4235,17 @@ export async function executeAdminReassignWork(
   }
 
   // 5. Update works.author_id atomically (All acts and chapters inherit ownership via foreign keys)
+  const activitySnap = await captureWorkActivitySnapshot(admin, dbWork.id)
   const { error: updateErr } = await admin
     .from('works')
     .update({
       author_id: targetProfile.id,
-      last_activity_at: nowIso,
-      last_activity_type: 'work_metadata_updated',
-      last_activity_detail: {
-        action: 'work_reassigned',
-        previousAuthorId: dbWork.author_id,
-        previousAuthorUsername: prevAuthor?.username || null,
-        newAuthorId: targetProfile.id,
-        newAuthorUsername: targetProfile.username,
-        reassignedAt: nowIso,
-        reason: data.reason?.trim() || 'Ownership reassigned by administrator',
-      },
-      updated_at: nowIso,
     })
     .eq('id', dbWork.id)
+
+  if (!updateErr) {
+    await restoreWorkActivitySnapshot(admin, dbWork.id, activitySnap)
+  }
 
   if (updateErr) {
     console.error('[executeAdminReassignWork] Error updating author_id:', updateErr.message)
@@ -4701,9 +4833,15 @@ export async function executeGetAdminWorkFullDetails(params: {
       lastPublishedAt: lifecycleDates.lastPublishedAt,
       lastEditedAt: lifecycleDates.lastEditedAt,
       lastEditSummary: lifecycleDates.lastEditSummary,
-      lastActivityAt: w.last_activity_at || null,
-      lastActivityType: w.last_activity_type || null,
-      lastActivityDetail: activityDetailObj,
+      lastActivityAt: isAdminAuthoredEdit(activityDetailObj, w.last_edit_summary ?? null)
+        ? null
+        : (w.last_activity_at || null),
+      lastActivityType: isAdminAuthoredEdit(activityDetailObj, w.last_edit_summary ?? null)
+        ? null
+        : (w.last_activity_type || null),
+      lastActivityDetail: isAdminAuthoredEdit(activityDetailObj, w.last_edit_summary ?? null)
+        ? null
+        : activityDetailObj,
       isPublished: lifecycleDates.isPublished,
     },
     metrics: {

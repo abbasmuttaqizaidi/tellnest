@@ -6,6 +6,7 @@ import { PGlite } from '@electric-sql/pglite'
 import {
   maskUpiId,
   deriveEditSummary,
+  isAdminAuthoredEdit,
   resolvePublishAndEditDates,
   computeWorkReconciliations,
   formatAdminDateTime,
@@ -312,4 +313,101 @@ test('Work Status Sync & Caching: client cache helper and server cache invalidat
   assert.match(contestsTs, /String\(work\.publication_status \|\| ''\)\.toLowerCase\(\) === 'published'/)
   assert.match(contestsTs, /export function clearContestCaches/)
   assert.match(adminTs, /invalidateAllWorkCaches/)
+})
+
+test('Admin edits never appear in Last Edit: helpers filter historical admin summaries and server restores snapshots', async () => {
+  assert.equal(isAdminAuthoredEdit({ summaryText: 'Manuscript details updated by administrator' }, null), true)
+  assert.equal(isAdminAuthoredEdit({ summaryText: 'Chapter "Ch 1" removed by admin' }, null), true)
+  assert.equal(isAdminAuthoredEdit({ summaryText: 'Cover image updated by administrator' }, null), true)
+  assert.equal(isAdminAuthoredEdit({ action: 'work_reassigned' }, null), true)
+  assert.equal(isAdminAuthoredEdit({ summaryText: 'Manuscript details updated by author' }, null), false)
+  assert.equal(isAdminAuthoredEdit(null, 'Chapter 1: Prologue (edited)'), false)
+
+  const hiddenHistorical = resolvePublishAndEditDates({
+    created_at: '2026-12-01T10:00:00.000Z',
+    published_at: '2026-12-02T10:00:00.000Z',
+    visibility: 'public',
+    publication_status: 'published',
+    last_activity_at: '2026-12-20T12:44:26.500Z',
+    last_activity_type: 'work_metadata_updated',
+    last_activity_detail: { summaryText: 'Manuscript details updated by administrator' },
+  })
+  assert.equal(hiddenHistorical.lastEditedAt, null)
+  assert.equal(hiddenHistorical.lastEditSummary, null)
+
+  const authorEdit = resolvePublishAndEditDates({
+    created_at: '2026-12-01T10:00:00.000Z',
+    published_at: '2026-12-02T10:00:00.000Z',
+    visibility: 'public',
+    publication_status: 'published',
+    last_activity_at: '2026-12-30T13:05:12.758Z',
+    last_activity_type: 'work_metadata_updated',
+    last_activity_detail: { summaryText: 'Manuscript details updated by author' },
+  })
+  assert.equal(authorEdit.lastEditedAt, '2026-12-30T13:05:12.758Z')
+  assert.equal(authorEdit.lastEditSummary, 'Manuscript details updated by author')
+
+  const { executeAdminUpdateWorkCover, generateAdminToken } = await import('../src/server/admin.ts')
+  const { token } = generateAdminToken()
+  const preEdit = {
+    last_activity_at: '2026-12-10T09:00:00.000Z',
+    last_activity_type: 'chapter_updated',
+    last_activity_detail: { chapter_number: 2, chapter_title: 'The Letter' },
+    last_edited_at: '2026-12-10T09:00:00.000Z',
+    last_edit_summary: 'Chapter 2: The Letter (edited)',
+  }
+  const updateCalls = []
+  const mockAdmin = {
+    from(table) {
+      assert.equal(table, 'works')
+      return {
+        select() { return this },
+        eq() { return this },
+        maybeSingle: async () => ({ data: { id: '11111111-1111-1111-1111-111111111111', slug: 's', ...preEdit }, error: null }),
+        update(payload) {
+          updateCalls.push(payload)
+          return {
+            eq() {
+              return {
+                select() {
+                  return {
+                    maybeSingle: async () => ({
+                      data: { id: '11111111-1111-1111-1111-111111111111', slug: 's', cover_image_path: payload.cover_image_path },
+                      error: null,
+                    }),
+                  }
+                },
+                then(resolve) {
+                  return resolve({ error: null })
+                },
+              }
+            },
+          }
+        },
+      }
+    },
+  }
+
+  await executeAdminUpdateWorkCover(
+    { adminToken: token, workId: '11111111-1111-1111-1111-111111111111', coverImageUrl: 'https://cdn.example.com/new.webp' },
+    mockAdmin
+  )
+  assert.equal(updateCalls.length, 2)
+  assert.deepEqual(updateCalls[0], { cover_image_path: 'https://cdn.example.com/new.webp' })
+  assert.deepEqual(updateCalls[1], {
+    last_activity_at: preEdit.last_activity_at,
+    last_activity_type: preEdit.last_activity_type,
+    last_activity_detail: preEdit.last_activity_detail,
+    last_edited_at: preEdit.last_edited_at,
+    last_edit_summary: preEdit.last_edit_summary,
+  })
+
+  // Opening story editor must NOT fall back to work.updatedAt for "Last Edit:"
+  const editorSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/routes/admin-work-editor.$workId.tsx'), 'utf-8')
+  assert.equal(editorSrc.includes('formatAdminDateTime((work as any).updatedAt)'), false)
+  assert.equal(editorSrc.includes('fullCh?.lastEditedAt ?? (ch as any).updatedAt'), false)
+
+  // executeGetAdminWorkFullDetails must also suppress admin-authored lastActivity*
+  const adminSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/server/admin.ts'), 'utf-8')
+  assert.match(adminSrc, /lastActivityAt: isAdminAuthoredEdit\(activityDetailObj/)
 })

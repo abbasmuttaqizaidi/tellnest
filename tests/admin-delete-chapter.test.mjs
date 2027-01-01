@@ -146,8 +146,10 @@ test('Admin Chapter Deletion: Successfully deletes chapter and recalculates aggr
   assert.equal(updatedWorkPayload.chapter_count, 1)
   assert.equal(updatedWorkPayload.word_count, 2000)
   assert.equal(updatedWorkPayload.reading_time_minutes, 10)
-  assert.equal(updatedWorkPayload.last_activity_type, 'work_metadata_updated')
-  assert.match(updatedWorkPayload.last_activity_detail.summaryText, /removed by admin/)
+  assert.equal(updatedWorkPayload.last_activity_at, undefined, 'Admin chapter deletion must not overwrite last_activity_at')
+  assert.equal(updatedWorkPayload.last_activity_type, undefined, 'Admin chapter deletion must not overwrite last_activity_type')
+  assert.equal(updatedWorkPayload.last_activity_detail, undefined, 'Admin chapter deletion must not overwrite last_activity_detail')
+  assert.equal(updatedWorkPayload.updated_at, undefined, 'Admin chapter deletion must not overwrite updated_at')
 })
 
 test('Admin Chapter Deletion: Reverts work to draft when last published chapter is deleted', async () => {
