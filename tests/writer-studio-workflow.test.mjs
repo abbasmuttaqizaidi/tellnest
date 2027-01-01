@@ -692,7 +692,8 @@ test('Admin Cover Management: executeAdminUpdateWorkCover successfully updates s
   assert.equal(result.workId, '00000000-0000-0000-0000-000000000001')
   assert.equal(result.cover, 'https://images.unsplash.com/photo-custom-cover?auto=format&fit=crop&w=800&q=80')
   assert.equal(updatedPayload.cover_image_path, 'https://images.unsplash.com/photo-custom-cover?auto=format&fit=crop&w=800&q=80')
-  assert.equal(updatedPayload.last_activity_type, 'work_metadata_updated')
+  assert.equal(updatedPayload.last_activity_type, undefined, 'Admin cover update must not overwrite last_activity_type')
+  assert.equal(updatedPayload.last_activity_at, undefined, 'Admin cover update must not overwrite last_activity_at')
 })
 
 test('CloudinaryImageUpload: React hook imports invariant', () => {
