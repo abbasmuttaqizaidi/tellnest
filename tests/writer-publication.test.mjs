@@ -682,16 +682,16 @@ test('Writer Publication: publishAllChapters publishes story and all chapters to
   assert.ok(chapterUpdates.some((u) => u.status === 'published' && u.is_indexable === true))
 })
 
-test('Visibility & Publication De-duplication: Audience Visibility only renders when Published and server normalizes unpublished visibility to draft', async () => {
+test('Visibility & Publication De-duplication: Audience Visibility is disabled when Draft/Archived and server normalizes unpublished visibility to draft', async () => {
   const manageSrc = fs.readFileSync(path.resolve('src/routes/write.manage.$workId.tsx'), 'utf8')
   assert.ok(
-    manageSrc.includes("modalPubStatus === 'Published' ? (") &&
+    manageSrc.includes("disabled={modalPubStatus !== 'Published'}") &&
       !manageSrc.includes('<span>Private Draft</span>') &&
       manageSrc.includes("onClick={() => openPubModal('Published')}") &&
       !manageSrc.includes('<span>Visibility Settings</span>') &&
       manageSrc.includes('if (isContestLocked)') &&
       manageSrc.includes('Visibility is locked for contest participants'),
-    'Publication modal must hide Audience Visibility when Draft/Archived, omit redundant Private Draft and 3-dots Visibility Settings, and preserve contest lock guard inside openPubModal'
+    'Publication modal must disable Audience Visibility when Draft/Archived, omit redundant Private Draft and 3-dots Visibility Settings, and preserve contest lock guard inside openPubModal'
   )
 
   let capturedWorkUpdate = null

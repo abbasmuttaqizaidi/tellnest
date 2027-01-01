@@ -287,14 +287,20 @@ test('Mobile Cover Removal & Bind Manuscript CTA Layout Invariants', () => {
     'write.new Cover Artwork aside must NOT apply sticky top-20 on mobile viewports'
   )
 
-  // 3. Remove button must actually clear cover state (instead of resetting to the identical defaultCover)
+  // 3. Default cover on write.new must not be removable; removing custom cover restores defaultBookCover and flushes pending upload; write.manage still clears editCover
   assert.ok(
-    newWorkCode.includes("setCover('')"),
-    'write.new onImageRemoved must clear cover state so Remove visibly updates UI'
+    newWorkCode.includes('allowRemove={!isDefaultCover}') &&
+      newWorkCode.includes('setCover(defaultBookCover)') &&
+      newWorkCode.includes('deferUpload={true}') &&
+      newWorkCode.includes('useBlocker') &&
+      newWorkCode.includes('flushDraftState') &&
+      !newWorkCode.includes('Cover Image URL'),
+    'write.new must protect default cover from removal, defer Cloudinary upload until save, guard back navigation, and omit external Cover Image URL input'
   )
   assert.ok(
-    manageCode.includes("setEditCover('')"),
-    'write.manage onImageRemoved must clear editCover state so Remove visibly updates UI'
+    manageCode.includes('setEditCover(defaultBookCover)') &&
+      manageCode.includes('allowRemove={!(!editCover'),
+    'write.manage onImageRemoved must restore defaultBookCover cleanly and hide Remove on default cover'
   )
 
   // 4. Bind Manuscript & Begin Chapter 1 button wraps cleanly on mobile without single-line truncation & Cancel Link is block w-full
@@ -306,5 +312,124 @@ test('Mobile Cover Removal & Bind Manuscript CTA Layout Invariants', () => {
     newWorkCode.includes('whitespace-normal sm:whitespace-nowrap') &&
       newWorkCode.includes('<span>Bind Manuscript &amp; Begin Chapter 1</span>'),
     'Bind Manuscript button must allow clean mobile wrapping without truncation'
+  )
+})
+
+test('Manuscript Snapshot Store: Reset preserves last-saved DB state without extra fetches and clones tags safely', async () => {
+  const {
+    useManuscriptSnapshotStore,
+    buildManuscriptSnapshot,
+    areManuscriptSnapshotsEqual,
+  } = await import('../src/lib/writer/manuscriptSnapshotStore.ts')
+
+  const draftSnap = buildManuscriptSnapshot(
+    {
+      id: 'work_draft_1',
+      title: 'Midnight Ink',
+      subtitle: 'Draft subtitle',
+      synopsis: 'Long enough draft synopsis for story testing.',
+      category: 'Fiction',
+      genre: 'Mystery',
+      cover: 'https://res.cloudinary.com/demo/image/upload/v1/cover1.webp',
+      tags: ['Noir', 'Rain'],
+      language: 'English',
+      status: 'Ongoing',
+      visibility: 'Draft',
+      isMature: false,
+    },
+    '/default-cover.webp'
+  )
+
+  const pubSnap = buildManuscriptSnapshot(
+    {
+      id: 'work_pub_1',
+      title: 'Solaris Echoes',
+      synopsis: 'Published sci-fi synopsis.',
+      category: 'Fiction',
+      genre: 'Sci-Fi',
+      tags: ['Space'],
+      status: 'Completed',
+      visibility: 'Public',
+      isMature: true,
+    },
+    '/default-cover.webp'
+  )
+
+  useManuscriptSnapshotStore.getState().setWorkSnapshot('work_draft_1', draftSnap)
+  useManuscriptSnapshotStore.getState().setWorkSnapshot('work_pub_1', pubSnap)
+
+  // Cloning safety: mutating returned snapshot tags must not mutate store snapshot
+  const fetchedDraft = useManuscriptSnapshotStore.getState().getWorkSnapshot('work_draft_1')
+  assert.ok(fetchedDraft)
+  fetchedDraft.tags.push('UnsavedTag')
+
+  const cleanRefetch = useManuscriptSnapshotStore.getState().getWorkSnapshot('work_draft_1')
+  assert.deepEqual(cleanRefetch?.tags, ['Noir', 'Rain'])
+
+  // Published story stays isolated and uses default cover fallback cleanly
+  const fetchedPub = useManuscriptSnapshotStore.getState().getWorkSnapshot('work_pub_1')
+  assert.equal(fetchedPub?.title, 'Solaris Echoes')
+  assert.equal(fetchedPub?.cover, '/default-cover.webp')
+  assert.equal(fetchedPub?.visibility, 'Public')
+  assert.equal(fetchedPub?.isMature, true)
+
+  // Patching cover/status updates snapshot cleanly after secondary modal saves
+  useManuscriptSnapshotStore.getState().patchWorkSnapshot('work_pub_1', {
+    cover: 'https://res.cloudinary.com/demo/image/upload/v1/new-cover.webp',
+    visibility: 'Unlisted',
+  })
+  const patchedPub = useManuscriptSnapshotStore.getState().getWorkSnapshot('work_pub_1')
+  assert.equal(patchedPub?.cover, 'https://res.cloudinary.com/demo/image/upload/v1/new-cover.webp')
+  assert.equal(patchedPub?.visibility, 'Unlisted')
+  assert.equal(patchedPub?.title, 'Solaris Echoes')
+
+  assert.equal(
+    areManuscriptSnapshotsEqual(
+      {
+        title: patchedPub.title,
+        subtitle: patchedPub.subtitle,
+        description: patchedPub.description,
+        category: patchedPub.category,
+        genre: patchedPub.genre,
+        cover: patchedPub.cover,
+        tags: [...patchedPub.tags],
+        language: patchedPub.language,
+        status: patchedPub.status,
+        visibility: patchedPub.visibility,
+        isMature: patchedPub.isMature,
+      },
+      patchedPub
+    ),
+    true
+  )
+  assert.equal(
+    areManuscriptSnapshotsEqual(
+      {
+        title: patchedPub.title,
+        subtitle: patchedPub.subtitle,
+        description: patchedPub.description,
+        category: patchedPub.category,
+        genre: patchedPub.genre,
+        cover: 'blob:http://localhost:3000/temp',
+        tags: [...patchedPub.tags],
+        language: patchedPub.language,
+        status: patchedPub.status,
+        visibility: patchedPub.visibility,
+        isMature: patchedPub.isMature,
+      },
+      patchedPub
+    ),
+    false
+  )
+
+  const newWorkSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/routes/write.new.tsx'), 'utf-8')
+  const manageWorkSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/routes/write.manage.$workId.tsx'),
+    'utf-8'
+  )
+  assert.ok(newWorkSrc.includes('Reset') && newWorkSrc.includes('flushDraftState'))
+  assert.ok(
+    manageWorkSrc.includes('handleResetEditDetails') &&
+      manageWorkSrc.includes('useManuscriptSnapshotStore')
   )
 })

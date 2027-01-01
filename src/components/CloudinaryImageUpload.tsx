@@ -15,6 +15,10 @@ interface CloudinaryImageUploadProps {
   maxSizeMb?: number
   className?: string
   allowPlatformPicker?: boolean
+  allowRemove?: boolean
+  deferUpload?: boolean
+  onFileSelected?: (file: File, previewUrl: string) => void
+  coverMaxWidthClass?: string
 }
 
 export const CloudinaryImageUpload: React.FC<CloudinaryImageUploadProps> = ({
@@ -29,6 +33,10 @@ export const CloudinaryImageUpload: React.FC<CloudinaryImageUploadProps> = ({
   maxSizeMb = 10,
   className = '',
   allowPlatformPicker = true,
+  allowRemove = true,
+  deferUpload = false,
+  onFileSelected,
+  coverMaxWidthClass = 'max-w-[200px] sm:max-w-[260px]',
 }) => {
   const [isUploading, setIsUploading] = useState(false)
   const [uploadError, setUploadError] = useState<string | null>(null)
@@ -36,10 +44,26 @@ export const CloudinaryImageUpload: React.FC<CloudinaryImageUploadProps> = ({
   const [imageLoadError, setImageLoadError] = useState(false)
   const [isPickerOpen, setIsPickerOpen] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const deferredPreviewUrlRef = useRef<string | null>(null)
+
+  const revokeDeferredPreview = () => {
+    if (deferredPreviewUrlRef.current) {
+      try {
+        URL.revokeObjectURL(deferredPreviewUrlRef.current)
+      } catch {}
+      deferredPreviewUrlRef.current = null
+    }
+  }
 
   useEffect(() => {
     setImageLoadError(false)
   }, [currentImageUrl])
+
+  useEffect(() => {
+    return () => {
+      revokeDeferredPreview()
+    }
+  }, [])
 
   const isCover = folder === 'covers'
   const effectiveRecommendedDimensions = recommendedDimensions ?? (isCover ? '512 × 763 px' : '1200 × 500 px')
@@ -58,6 +82,23 @@ export const CloudinaryImageUpload: React.FC<CloudinaryImageUploadProps> = ({
 
     setUploadError(null)
     setImageLoadError(false)
+
+    // Defer Cloudinary upload until explicit manuscript save when configured
+    if (deferUpload) {
+      revokeDeferredPreview()
+      const previewUrl = URL.createObjectURL(file)
+      deferredPreviewUrlRef.current = previewUrl
+      if (onFileSelected) {
+        onFileSelected(file, previewUrl)
+      } else {
+        onImageUploaded(previewUrl)
+      }
+      if (fileInputRef.current) {
+        fileInputRef.current.value = ''
+      }
+      return
+    }
+
     setIsUploading(true)
     onUploading?.(true)
 
@@ -99,7 +140,7 @@ export const CloudinaryImageUpload: React.FC<CloudinaryImageUploadProps> = ({
         <>
           <div
             className={`relative group overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] ${
-            isCover ? 'w-full max-w-[180px] sm:max-w-[260px] mx-auto aspect-[512/763] shadow-md' : 'w-full'
+            isCover ? `w-full ${coverMaxWidthClass} mx-auto aspect-[512/763] shadow-md` : 'w-full'
           }`}
         >
           <img
@@ -135,10 +176,13 @@ export const CloudinaryImageUpload: React.FC<CloudinaryImageUploadProps> = ({
               <UploadCloud className="h-3.5 w-3.5" />
               <span>Upload New</span>
             </button>
-            {onImageRemoved && (
+            {onImageRemoved && allowRemove && (
               <button
                 type="button"
-                onClick={onImageRemoved}
+                onClick={() => {
+                  revokeDeferredPreview()
+                  onImageRemoved()
+                }}
                 disabled={isUploading}
                 className="w-full max-w-[170px] px-2.5 py-1.5 rounded-md bg-rose-600/90 text-white text-xs font-mono font-medium hover:bg-rose-700 transition cursor-pointer flex items-center justify-center gap-1.5 shadow"
               >
@@ -149,7 +193,7 @@ export const CloudinaryImageUpload: React.FC<CloudinaryImageUploadProps> = ({
           </div>
           <div className="absolute bottom-2 left-2 px-2 py-0.5 rounded bg-black/75 text-emerald-400 font-mono text-[10px] flex items-center gap-1 pointer-events-none">
             <CheckCircle2 className="h-3 w-3" />
-            <span>Optimized</span>
+            <span>{currentImageUrl.startsWith('blob:') ? 'Ready to upload' : 'Optimized'}</span>
           </div>
         </div>
 
@@ -173,12 +217,13 @@ export const CloudinaryImageUpload: React.FC<CloudinaryImageUploadProps> = ({
           >
             Upload New
           </button>
-          {onImageRemoved && (
+          {onImageRemoved && allowRemove && (
             <button
               type="button"
               onClick={(e) => {
                 e.preventDefault()
                 e.stopPropagation()
+                revokeDeferredPreview()
                 onImageRemoved()
               }}
               disabled={isUploading}
@@ -272,6 +317,7 @@ export const CloudinaryImageUpload: React.FC<CloudinaryImageUploadProps> = ({
           isOpen={isPickerOpen}
           onClose={() => setIsPickerOpen(false)}
           onSelect={(url) => {
+            revokeDeferredPreview()
             setImageLoadError(false)
             onImageUploaded(url)
           }}

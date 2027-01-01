@@ -1,6 +1,7 @@
 import { createFileRoute, Link, useNavigate, useRouter } from '@tanstack/react-router'
 import { useState, useMemo, useEffect, useRef } from 'react'
 import { useUser } from '@clerk/react'
+import { AnimatePresence, motion } from 'motion/react'
 import { useApp } from '../context/AppContext'
 import { clearClientStoryCache } from '../lib/storyClientCache'
 import EmptyState from '../components/EmptyState'
@@ -37,6 +38,9 @@ import {
   AlertTriangle,
   Trophy,
   ArrowRight,
+  RotateCcw,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react'
 import { CompactContestBanner } from '../components/CompactContestBanner'
 import { PromoteStoryModal } from '../components/PromoteStoryModal'
@@ -44,6 +48,15 @@ import { ProtectedRoute } from '../components/ProtectedRoute'
 import { generateMeta } from '../lib/seo'
 import { getWorkSlug } from '../data/mockData'
 import { CloudinaryImageUpload } from '../components/CloudinaryImageUpload'
+import { uploadToCloudinary } from '../lib/cloudinary'
+import {
+  useManuscriptSnapshotStore,
+  buildManuscriptSnapshot,
+  areManuscriptSnapshotsEqual,
+} from '../lib/writer/manuscriptSnapshotStore'
+import { WorkHealthProgressBar } from '../components/studio/WorkHealthProgressBar'
+import { ManuscriptMoreOptionsCard } from '../components/studio/ManuscriptMoreOptionsCard'
+import { MobileScreenSuggestionBanner } from '../components/studio/MobileScreenSuggestionBanner'
 import defaultBookCover from '../assets/default-book-cover.webp'
 import { FormattedSynopsis } from '../components/FormattedSynopsis'
 import { extractLoreEntities } from '../lib/lore/loreParser'
@@ -195,6 +208,9 @@ function WorkManagementPage() {
   const [syncedWork, setSyncedWork] = useState<any | null>(null)
   const [isSyncing, setIsSyncing] = useState(false)
   const [isPromoteModalOpen, setIsPromoteModalOpen] = useState(false)
+  const storedWorkSnapshot = useManuscriptSnapshotStore((s) =>
+    workId ? s.snapshotsByWorkId[workId] : undefined
+  )
 
   const contextWork = getWorkById(workId)
   const work = (loaderData?.work || contextWork) || syncedWork
@@ -271,6 +287,13 @@ function WorkManagementPage() {
   // Edit Story / Manuscript Metadata Modal State
   type StoryHealthSectionKey = 'cover' | 'synopsis' | 'category' | 'genre' | 'tags'
   const [editStoryModalOpen, setEditStoryModalOpen] = useState(false)
+  const [editDrawerHeightPct, setEditDrawerHeightPct] = useState<number>(80)
+  const [isResizingDrawer, setIsResizingDrawer] = useState(false)
+  const drawerResizeRef = useRef<{
+    pointerId: number | null
+    startY: number
+    startHeightPct: number
+  }>({ pointerId: null, startY: 0, startHeightPct: 80 })
   const [pendingEditScrollSection, setPendingEditScrollSection] = useState<StoryHealthSectionKey | null>(null)
   const [highlightedEditSection, setHighlightedEditSection] = useState<StoryHealthSectionKey | null>(null)
   const editSectionRefs = useRef<Record<StoryHealthSectionKey, HTMLDivElement | null>>({
@@ -288,6 +311,7 @@ function WorkManagementPage() {
   const [editCategory, setEditCategory] = useState(work?.category || '')
   const [editGenre, setEditGenre] = useState(work?.genre || '')
   const [editCover, setEditCover] = useState<string>(work?.cover || defaultBookCover)
+  const [pendingEditCoverFile, setPendingEditCoverFile] = useState<File | null>(null)
   const [editTags, setEditTags] = useState<string[]>(Array.isArray(work?.tags) ? work.tags : [])
   const [editTagInput, setEditTagInput] = useState('')
   const [editLanguage, setEditLanguage] = useState(work?.language || 'English')
@@ -307,6 +331,55 @@ function WorkManagementPage() {
     hasCustomCover: (work as any)?.hasCustomCover as boolean | undefined,
   }))
 
+  const closeEditStoryModal = () => {
+    if (editCover.startsWith('blob:')) {
+      try {
+        URL.revokeObjectURL(editCover)
+      } catch {}
+    }
+    setPendingEditCoverFile(null)
+    setEditStoryModalOpen(false)
+  }
+
+  const getEffectiveSavedSnapshot = () => {
+    const inStore = useManuscriptSnapshotStore.getState().getWorkSnapshot(work.id)
+    if (inStore) return inStore
+    const seeded = buildManuscriptSnapshot(
+      {
+        ...work,
+        synopsis: liveMeta.synopsis || work?.synopsis || work?.description || '',
+        category: liveMeta.category || work?.category || '',
+        genre: liveMeta.genre || work?.genre || '',
+        tags: Array.isArray(liveMeta.tags) ? liveMeta.tags : work?.tags || [],
+        cover: coverUrl || work?.cover || defaultBookCover,
+      },
+      defaultBookCover
+    )
+    useManuscriptSnapshotStore.getState().setWorkSnapshot(work.id, seeded)
+    return seeded
+  }
+
+  const applySnapshotToEditForm = (snapshot: ReturnType<typeof buildManuscriptSnapshot>) => {
+    if (editCover.startsWith('blob:')) {
+      try {
+        URL.revokeObjectURL(editCover)
+      } catch {}
+    }
+    setPendingEditCoverFile(null)
+    setEditTitle(snapshot.title)
+    setEditSubtitle(snapshot.subtitle)
+    setEditDescription(snapshot.description)
+    setEditCategory(snapshot.category)
+    setEditGenre(snapshot.genre)
+    setEditCover(snapshot.cover || defaultBookCover)
+    setEditTags([...snapshot.tags])
+    setEditTagInput('')
+    setEditLanguage(snapshot.language || 'English')
+    setEditStatus(snapshot.status)
+    setEditVisibility(snapshot.visibility)
+    setEditIsMature(snapshot.isMature)
+  }
+
   const openEditStoryModal = (scrollToSection?: StoryHealthSectionKey) => {
     if (isContestLocked) {
       showToast(
@@ -315,20 +388,52 @@ function WorkManagementPage() {
       )
       return
     }
-    setEditTitle(work?.title || '')
-    setEditSubtitle(work?.subtitle || '')
-    setEditDescription(liveMeta.synopsis || work?.synopsis || work?.description || '')
-    setEditCategory(liveMeta.category || '')
-    setEditGenre(liveMeta.genre || '')
-    setEditCover(coverUrl || work?.cover || defaultBookCover)
-    setEditTags(Array.isArray(liveMeta.tags) ? [...liveMeta.tags] : [])
-    setEditTagInput('')
-    setEditLanguage(work?.language || 'English')
-    setEditStatus(work?.status === 'Completed' ? 'Completed' : 'Ongoing')
-    setEditVisibility(work?.visibility || 'Draft')
-    setEditIsMature(!!work?.isMature)
+    // Always populate directly from Redux/Zustand snapshot store (zero DB re-fetch)
+    const snapshot = getEffectiveSavedSnapshot()
+    applySnapshotToEditForm(snapshot)
+    setEditDrawerHeightPct(80)
     setPendingEditScrollSection(typeof scrollToSection === 'string' ? scrollToSection : null)
     setEditStoryModalOpen(true)
+  }
+
+  const handleDrawerResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId)
+    } catch {}
+    drawerResizeRef.current = {
+      pointerId: e.pointerId,
+      startY: e.clientY,
+      startHeightPct: editDrawerHeightPct,
+    }
+    setIsResizingDrawer(true)
+  }
+
+  const handleDrawerResizeMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const state = drawerResizeRef.current
+    if (state.pointerId !== e.pointerId || typeof window === 'undefined') return
+    const vh = Math.max(window.innerHeight || 800, 320)
+    const deltaPct = ((state.startY - e.clientY) / vh) * 100
+    const nextPct = Math.min(98, Math.max(45, Math.round(state.startHeightPct + deltaPct)))
+    setEditDrawerHeightPct(nextPct)
+  }
+
+  const handleDrawerResizeEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    const state = drawerResizeRef.current
+    if (state.pointerId !== e.pointerId) return
+    drawerResizeRef.current.pointerId = null
+    setIsResizingDrawer(false)
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId)
+      }
+    } catch {}
+  }
+
+  const handleResetEditDetails = () => {
+    const snapshot = getEffectiveSavedSnapshot()
+    applySnapshotToEditForm(snapshot)
+    showToast('Reset to last saved manuscript details.')
   }
 
   useEffect(() => {
@@ -451,7 +556,15 @@ function WorkManagementPage() {
     try {
       setIsSavingMetadata(true)
       const isDefaultCover = !editCover || editCover === defaultBookCover || editCover.includes('default-book-cover')
-      const targetCover = isDefaultCover ? '' : editCover.trim()
+      let targetCover = isDefaultCover ? '' : editCover.trim()
+
+      if (!isDefaultCover && pendingEditCoverFile && editCover.startsWith('blob:')) {
+        const uploaded = await uploadToCloudinary(pendingEditCoverFile, 'covers')
+        targetCover = uploaded.secure_url
+        try {
+          URL.revokeObjectURL(editCover)
+        } catch {}
+      }
 
       await updateWriterWorkMetadataServerFn({
         data: {
@@ -471,6 +584,8 @@ function WorkManagementPage() {
         },
       })
 
+      const resolvedCover = targetCover || defaultBookCover
+
       // Update local work object references
       work.title = editTitle.trim()
       work.subtitle = editSubtitle.trim()
@@ -479,13 +594,13 @@ function WorkManagementPage() {
       work.fullDescription = editDescription.trim()
       work.category = editCategory
       work.genre = editGenre
-      work.tags = editTags
+      work.tags = [...editTags]
       work.language = editLanguage
       work.status = editStatus
       work.visibility = editVisibility
       work.isMature = editIsMature
-      work.cover = targetCover || defaultBookCover
-      setCoverUrl(targetCover || defaultBookCover)
+      work.cover = resolvedCover
+      setCoverUrl(resolvedCover)
       setWorkStatus(editStatus)
       setVisibility(editVisibility)
       setLiveMeta({
@@ -495,6 +610,28 @@ function WorkManagementPage() {
         tags: [...editTags],
         hasCustomCover: !isDefaultCover,
       })
+
+      // Sync global snapshot store with newly saved DB state
+      useManuscriptSnapshotStore.getState().setWorkSnapshot(
+        work.id,
+        buildManuscriptSnapshot(
+          {
+            id: work.id,
+            title: editTitle.trim(),
+            subtitle: editSubtitle.trim(),
+            synopsis: editDescription.trim(),
+            category: editCategory.trim(),
+            genre: editGenre.trim(),
+            cover: resolvedCover,
+            tags: editTags,
+            language: editLanguage,
+            status: editStatus,
+            visibility: editVisibility,
+            isMature: editIsMature,
+          },
+          defaultBookCover
+        )
+      )
 
       // Sync AppContext state
       updateWork(work.id, {
@@ -509,11 +646,12 @@ function WorkManagementPage() {
         status: editStatus,
         visibility: editVisibility,
         isMature: editIsMature,
-        cover: targetCover || defaultBookCover,
+        cover: resolvedCover,
       })
 
       await reloadWriterWorksFromDb?.()
 
+      setPendingEditCoverFile(null)
       showToast('Manuscript details updated successfully!')
       setEditStoryModalOpen(false)
       router.invalidate()
@@ -675,6 +813,11 @@ function WorkManagementPage() {
             tags: Array.isArray(freshWork.tags) ? freshWork.tags : [],
             hasCustomCover: (freshWork as any).hasCustomCover,
           })
+          // Sync Redux/Zustand store with latest DB record
+          useManuscriptSnapshotStore.getState().setWorkSnapshot(
+            freshWork.id || workId,
+            buildManuscriptSnapshot(freshWork, defaultBookCover)
+          )
           if (work) {
             if (freshWork.title) work.title = freshWork.title
             if (freshWork.subtitle !== undefined) work.subtitle = freshWork.subtitle
@@ -716,6 +859,9 @@ function WorkManagementPage() {
           workId: work.id,
           coverImageUrl: newUrl,
         },
+      })
+      useManuscriptSnapshotStore.getState().patchWorkSnapshot(work.id, {
+        cover: newUrl || defaultBookCover,
       })
       await reloadWriterWorksFromDb?.()
       showToast('Manuscript cover image updated!')
@@ -843,6 +989,10 @@ function WorkManagementPage() {
           work.publicationStatus = newPubStatus
           work.visibility = newVis
           work.status = newStat
+          useManuscriptSnapshotStore.getState().patchWorkSnapshot(work.id, {
+            status: newStat,
+            visibility: newVis,
+          })
         }
 
         clearClientStoryCache(work.id)
@@ -1333,6 +1483,19 @@ function WorkManagementPage() {
 
   useScrollLock(isAnyModalOpen)
 
+  // Close edit story bottom slider on Escape key
+  useEffect(() => {
+    if (!editStoryModalOpen) return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (isSavingMetadata) return
+        closeEditStoryModal()
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [editStoryModalOpen, isSavingMetadata, editCover])
+
   // Close cover modal on Escape key
   useEffect(() => {
     if (!coverModalOpen) return
@@ -1350,7 +1513,7 @@ function WorkManagementPage() {
     <div className="min-h-screen py-8 sm:py-10 px-4 sm:px-6 lg:px-8 max-w-6xl mx-auto">
       
       {/* Top Breadcrumb Navigation */}
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex items-center justify-between mb-4 sm:mb-6">
         <Link
           to="/write"
           className="inline-flex items-center gap-1.5 text-xs font-mono text-[var(--ink-muted)] hover:text-[var(--ink-primary)] transition-colors no-underline group"
@@ -1359,6 +1522,12 @@ function WorkManagementPage() {
           <span>Back to Writer Dashboard</span>
         </Link>
       </div>
+
+      {/* Desktop Recommendation Banner when viewing/managing own manuscript on mobile */}
+      <MobileScreenSuggestionBanner
+        storageKey="hatchpen_dismiss_desktop_suggestion_manage"
+        className="mb-5"
+      />
 
       {/* Manuscript Overview Hero Card */}
       <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 sm:p-7 mb-8 shadow-xs">
@@ -2647,240 +2816,184 @@ function WorkManagementPage() {
 
       {/* Publication & Visibility Modal */}
       {pubModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="w-full max-w-lg max-h-[82vh] h-[560px] flex flex-col rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 sm:p-4 backdrop-blur-xs animate-in fade-in duration-150"
+          onClick={() => {
+            if (!isUpdatingPub) setPubModalOpen(false)
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md h-[460px] max-h-[85vh] flex flex-col rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150"
+          >
             {/* Modal Header */}
-            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-6 py-4 shrink-0 bg-[var(--bg-surface)]">
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3.5 shrink-0 bg-[var(--bg-surface)]">
               <div>
-                <h3 className="font-serif text-lg font-semibold text-[var(--ink-primary)]">
-                  Publication & Visibility
+                <h3 className="font-serif text-base sm:text-lg font-semibold text-[var(--ink-primary)]">
+                  Publication &amp; Visibility
                 </h3>
-                <p className="font-mono text-xs text-[var(--ink-muted)]">
-                  Configure reader access and publication state
+                <p className="text-xs text-[var(--ink-muted)] mt-0.5">
+                  Choose whether readers can view your story.
                 </p>
               </div>
               <button
                 type="button"
+                disabled={isUpdatingPub}
                 onClick={() => setPubModalOpen(false)}
-                className="p-1 text-[var(--ink-muted)] hover:text-[var(--ink-primary)] rounded hover:bg-[var(--bg-subtle)] transition-colors"
+                className="p-1.5 text-[var(--ink-muted)] hover:text-[var(--ink-primary)] rounded-lg hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer disabled:opacity-50"
+                title="Close"
               >
-                ✕
+                <X className="h-4 w-4" />
               </button>
             </div>
 
             {/* Scrollable Form Content */}
             <form onSubmit={handleSavePublication} className="flex flex-col flex-1 min-h-0">
-              <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
-                {/* Publication Status Selector */}
+              <div className="flex-1 overflow-y-auto modal-scrollable-content px-5 py-4 space-y-3.5">
+                {/* 1. Publication Status Dropdown */}
                 <div>
-                  <label className="block text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)] mb-1.5">
-                    Publication Status
+                  <label className="block text-xs font-medium text-[var(--ink-primary)] mb-1">
+                    Story Status
                   </label>
-                  {chapters.length === 0 ? (
-                    <div className="mb-2.5 p-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-800 dark:text-amber-300">
-                      ⚠️ <strong>Cannot publish yet:</strong> Add at least 1 chapter before making this story public.
-                    </div>
-                  ) : publishedChaptersCount === 0 ? (
-                    <div className="mb-2.5 p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-[11px] text-emerald-800 dark:text-emerald-300">
-                      ✓ Chapter 1 will be published automatically when you publish this story.
-                    </div>
-                  ) : null}
-                  <div className="grid grid-cols-3 gap-2">
-                    <button
-                      type="button"
-                      disabled={chapters.length === 0}
-                      onClick={() => {
-                        if (chapters.length === 0) return
-                        setModalPubStatus('Published')
-                        if (modalVisibility === 'Draft') setModalVisibility('Public')
-                      }}
-                      className={`p-2.5 rounded-xl border text-left transition-all ${
-                        chapters.length === 0
-                          ? 'opacity-40 cursor-not-allowed border-[var(--border-subtle)] bg-[var(--bg-canvas)]'
-                          : modalPubStatus === 'Published'
-                          ? 'border-emerald-600 bg-emerald-500/10 text-[var(--ink-primary)] shadow-2xs cursor-pointer'
-                          : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--ink-muted)] hover:border-[var(--border-strong)] cursor-pointer'
-                      }`}
-                      title={chapters.length === 0 ? 'Add at least 1 chapter first' : undefined}
-                    >
-                      <div className="flex items-center gap-1.5 font-semibold text-xs text-emerald-700 dark:text-emerald-300">
-                        <Globe className="h-3.5 w-3.5" />
-                        <span>Published</span>
-                      </div>
-                      <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">Live to audience</p>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setModalPubStatus('Draft')
+                  <DropdownSelect
+                    portal={true}
+                    size="sm"
+                    value={modalPubStatus}
+                    onChange={(val) => {
+                      const nextPub = val as 'Published' | 'Draft' | 'Archived'
+                      if (nextPub === 'Published' && chapters.length === 0) return
+                      setModalPubStatus(nextPub)
+                      if (nextPub === 'Published' && modalVisibility === 'Draft') {
+                        setModalVisibility('Public')
+                      } else if (nextPub !== 'Published') {
                         setModalVisibility('Draft')
-                      }}
-                      className={`p-2.5 rounded-xl border text-left transition-all ${
-                        modalPubStatus === 'Draft'
-                          ? 'border-amber-600 bg-amber-500/10 text-[var(--ink-primary)] shadow-2xs'
-                          : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--ink-muted)] hover:border-[var(--border-strong)]'
-                      }`}
-                    >
-                      <div className="flex items-center gap-1.5 font-semibold text-xs text-amber-700 dark:text-amber-300">
-                        <FileText className="h-3.5 w-3.5" />
-                        <span>Draft</span>
-                      </div>
-                      <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">Private drafting</p>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setModalPubStatus('Archived')
-                        setModalVisibility('Draft')
-                      }}
-                      className={`p-2.5 rounded-xl border text-left transition-all ${
-                        modalPubStatus === 'Archived'
-                          ? 'border-stone-600 bg-stone-500/10 text-[var(--ink-primary)] shadow-2xs'
-                          : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--ink-muted)] hover:border-[var(--border-strong)]'
-                      }`}
-                    >
-                      <div className="flex items-center gap-1.5 font-semibold text-xs text-stone-700 dark:text-stone-300">
-                        <Archive className="h-3.5 w-3.5" />
-                        <span>Archived</span>
-                      </div>
-                      <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">Retired catalog</p>
-                    </button>
-                  </div>
-                  {isStoryPublished && modalPubStatus !== 'Published' && (
-                    <div className="mt-2.5 p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-800 dark:text-amber-300">
-                      Unpublishing this story ({modalPubStatus}) will also revert all of its chapters back to Draft and hide them from readers.
-                    </div>
-                  )}
+                      }
+                    }}
+                    options={[
+                      {
+                        id: 'Published',
+                        label: 'Published — Live to readers',
+                        description: chapters.length === 0 ? 'Add at least 1 chapter first' : 'Visible based on Audience setting',
+                        icon: <Globe className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />,
+                        disabled: chapters.length === 0,
+                      },
+                      {
+                        id: 'Draft',
+                        label: 'Draft — Only visible to you',
+                        description: 'Keep working privately in Writer Studio',
+                        icon: <FileText className="h-3.5 w-3.5" />,
+                      },
+                      {
+                        id: 'Archived',
+                        label: 'Archived — Hidden shelf',
+                        description: 'Remove from public reading & catalog',
+                        icon: <Archive className="h-3.5 w-3.5" />,
+                      },
+                    ]}
+                  />
                 </div>
 
-                {/* Audience Visibility Selector (only relevant when story is Published) */}
-                {modalPubStatus === 'Published' ? (
-                  <div>
-                    <label className="block text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)] mb-1.5">
-                      Audience Visibility
-                    </label>
-                    <div className="space-y-2">
-                      <label
-                        className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition-all ${
-                          modalVisibility === 'Public' || modalVisibility === 'Draft'
-                            ? 'border-[var(--ink-primary)] bg-[var(--bg-subtle)]'
-                            : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)]'
-                        }`}
-                      >
-                        <input
-                          type="radio"
-                          name="visibility"
-                          value="Public"
-                          checked={modalVisibility === 'Public' || modalVisibility === 'Draft'}
-                          onChange={() => setModalVisibility('Public')}
-                          className="mt-0.5 accent-[var(--ink-primary)]"
-                        />
-                        <div>
-                          <div className="font-semibold text-xs text-[var(--ink-primary)] flex items-center gap-1.5">
-                            <Eye className="h-3.5 w-3.5" />
-                            <span>Public Discovery</span>
-                          </div>
-                          <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">
-                            Discoverable across Hatchpen search, browse categories, genre shelves, and your author profile.
-                          </p>
-                        </div>
-                      </label>
+                {/* 2. Who Can Find It (Audience Visibility — visible always, disabled when Draft or Archived) */}
+                <div>
+                  <DropdownSelect
+                    portal={true}
+                    size="sm"
+                    label="Audience Visibility"
+                    disabled={modalPubStatus !== 'Published'}
+                    placeholder="Private — Hidden while Draft/Archived"
+                    helperText={
+                      modalPubStatus !== 'Published'
+                        ? `Disabled while story is ${modalPubStatus}. Publish to change visibility.`
+                        : modalVisibility === 'Unlisted'
+                          ? 'Hidden from search; readable only via direct link.'
+                          : 'Discoverable in search, categories, and profile.'
+                    }
+                    value={
+                      modalPubStatus === 'Published'
+                        ? modalVisibility === 'Unlisted'
+                          ? 'Unlisted'
+                          : 'Public'
+                        : ''
+                    }
+                    onChange={(val) => setModalVisibility(val as 'Public' | 'Unlisted')}
+                    options={[
+                      {
+                        id: 'Public',
+                        label: 'Public — Appears in search & catalog',
+                        description: 'Listed on Discover, genres & your profile',
+                        icon: <Eye className="h-3.5 w-3.5" />,
+                      },
+                      {
+                        id: 'Unlisted',
+                        label: 'Unlisted — Direct link only',
+                        description: 'Hidden from search, readable via link',
+                        icon: <Lock className="h-3.5 w-3.5" />,
+                      },
+                    ]}
+                  />
+                </div>
 
-                      <label
-                        className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition-all ${
-                          modalVisibility === 'Unlisted'
-                            ? 'border-[var(--ink-primary)] bg-[var(--bg-subtle)]'
-                            : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)]'
-                        }`}
-                      >
-                        <input
-                          type="radio"
-                          name="visibility"
-                          value="Unlisted"
-                          checked={modalVisibility === 'Unlisted'}
-                          onChange={() => setModalVisibility('Unlisted')}
-                          className="mt-0.5 accent-[var(--ink-primary)]"
-                        />
-                        <div>
-                          <div className="font-semibold text-xs text-[var(--ink-primary)] flex items-center gap-1.5">
-                            <Lock className="h-3.5 w-3.5" />
-                            <span>Unlisted (Direct Link Only)</span>
-                          </div>
-                          <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">
-                            Hidden from search and catalog. Accessible only by readers with the direct link.
-                          </p>
-                        </div>
-                      </label>
-                    </div>
+                {/* 3. Completion Status Dropdown */}
+                <div>
+                  <label className="block text-xs font-medium text-[var(--ink-primary)] mb-1">
+                    Story Progress
+                  </label>
+                  <DropdownSelect
+                    portal={true}
+                    size="sm"
+                    value={modalStatus}
+                    onChange={(val) => setModalStatus(val as 'Ongoing' | 'Completed')}
+                    options={STATUS_OPTIONS}
+                  />
+                </div>
+
+                {/* Fixed-presence Contextual Notice Banner (prevents vertical layout shift) */}
+                {chapters.length === 0 ? (
+                  <div className="min-h-[42px] rounded-xl border border-amber-500/35 bg-amber-500/10 p-2.5 text-[11px] text-amber-800 dark:text-amber-300 flex items-center gap-2">
+                    <Info className="h-3.5 w-3.5 shrink-0" />
+                    <span>Add at least 1 chapter before publishing this story to readers.</span>
+                  </div>
+                ) : isStoryPublished && modalPubStatus !== 'Published' ? (
+                  <div className="min-h-[42px] rounded-xl border border-amber-500/35 bg-amber-500/10 p-2.5 text-[11px] text-amber-800 dark:text-amber-300 flex items-center gap-2">
+                    <Info className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      Changing to {modalPubStatus} will revert all chapters back to Draft and hide them from readers.
+                    </span>
+                  </div>
+                ) : modalPubStatus === 'Published' && publishedChaptersCount === 0 ? (
+                  <div className="min-h-[42px] rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-2.5 text-[11px] text-emerald-800 dark:text-emerald-300 flex items-center gap-2">
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    <span>Chapter 1 will automatically publish along with your story.</span>
                   </div>
                 ) : (
-                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2.5 flex items-center gap-2 text-xs text-[var(--ink-muted)]">
-                    <Lock className="h-3.5 w-3.5 shrink-0 text-[var(--ink-faint)]" />
+                  <div className="min-h-[42px] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 text-[11px] text-[var(--ink-muted)] flex items-center gap-2">
+                    <Info className="h-3.5 w-3.5 shrink-0" />
                     <span>
-                      <strong className="text-[var(--ink-primary)]">{modalPubStatus}</strong> stories are private to you in Writer Studio and hidden from readers and search.
+                      {modalPubStatus === 'Published'
+                        ? `Your ${publishedChaptersCount} published chapter(s) follow the visibility selected above.`
+                        : `Your work stays private in Writer Studio while set to ${modalPubStatus}.`}
                     </span>
                   </div>
                 )}
-
-                {/* Story Lifecycle (Ongoing / Completed) */}
-                <div>
-                  <label className="block text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)] mb-1.5">
-                    Story Lifecycle
-                  </label>
-                  <div className="grid grid-cols-2 gap-2 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => setModalStatus('Ongoing')}
-                      className={`py-2 px-3 rounded-lg border font-medium transition-colors ${
-                        modalStatus === 'Ongoing'
-                          ? 'border-[var(--ink-primary)] bg-[var(--bg-subtle)] text-[var(--ink-primary)]'
-                          : 'border-[var(--border-subtle)] text-[var(--ink-muted)] hover:border-[var(--border-strong)]'
-                      }`}
-                    >
-                      Ongoing (Serialized)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setModalStatus('Completed')}
-                      className={`py-2 px-3 rounded-lg border font-medium transition-colors ${
-                        modalStatus === 'Completed'
-                          ? 'border-[var(--ink-primary)] bg-[var(--bg-subtle)] text-[var(--ink-primary)]'
-                          : 'border-[var(--border-subtle)] text-[var(--ink-muted)] hover:border-[var(--border-strong)]'
-                      }`}
-                    >
-                      Completed Work
-                    </button>
-                  </div>
-                </div>
-
-                {/* Guidance Info Box */}
-                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 text-xs text-[var(--ink-muted)] flex items-start gap-2">
-                  <Info className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-                  <span>
-                    {modalPubStatus === 'Published'
-                      ? publishedChaptersCount > 0
-                        ? `Publishing makes your ${publishedChaptersCount} published chapter(s) live to readers.`
-                        : 'Publishing will automatically publish Chapter 1 and make your story live to readers.'
-                      : 'Setting status to Draft will conceal the work from public catalogs so you can write privately.'}
-                  </span>
-                </div>
               </div>
 
               {/* Sticky Modal Footer Actions */}
-              <div className="flex items-center justify-end gap-2 px-6 py-3 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0">
-                <button
+              <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0">
+                <Button
                   type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isUpdatingPub}
                   onClick={() => setPubModalOpen(false)}
-                  className="rounded px-4 py-1.5 text-xs text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
                 >
                   Cancel
-                </button>
-                <button
+                </Button>
+                <Button
                   type="submit"
+                  variant="primary"
+                  size="sm"
+                  isLoading={isUpdatingPub}
                   disabled={isUpdatingPub || (modalPubStatus === 'Published' && chapters.length === 0)}
-                  className="rounded bg-[var(--ink-primary)] px-4 py-1.5 text-xs font-semibold text-[var(--accent-contrast)] hover:opacity-90 shadow-xs disabled:opacity-50 cursor-pointer"
                 >
                   {isUpdatingPub
                     ? modalPubStatus === 'Published' && publicationStatus !== 'Published'
@@ -2889,7 +3002,7 @@ function WorkManagementPage() {
                     : modalPubStatus === 'Published' && publicationStatus !== 'Published'
                       ? 'Publish Story'
                       : 'Save Settings'}
-                </button>
+                </Button>
               </div>
             </form>
           </div>
@@ -3037,399 +3150,412 @@ function WorkManagementPage() {
         </div>
       )}
 
-      {/* Edit Story / Manuscript Details Modal */}
-      {editStoryModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="w-full max-w-2xl max-h-[88vh] flex flex-col rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150">
-            {/* Modal Header */}
-            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-6 py-4 shrink-0 bg-[var(--bg-surface)]">
-              <div className="flex items-center gap-2.5">
-                <div className="p-1.5 rounded-lg bg-[var(--bg-subtle)] text-[var(--ink-primary)]">
-                  <Edit3 className="h-4 w-4" />
+      {/* Edit Story / Manuscript Details Bottom Slide-Up Drawer (80% screen height, matching /write/new UI) */}
+      <AnimatePresence>
+        {editStoryModalOpen && (
+          <div className="fixed inset-0 z-50 flex flex-col justify-end">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              onClick={() => {
+                if (!isSavingMetadata) closeEditStoryModal()
+              }}
+              className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+            />
+
+            <motion.div
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ type: 'spring', damping: 32, stiffness: 320 }}
+              onClick={(e) => e.stopPropagation()}
+              style={{ height: `${editDrawerHeightPct}dvh`, maxHeight: '98dvh' }}
+              className={`relative z-10 w-full flex flex-col rounded-t-2xl border-t border-[var(--border-strong)] bg-[var(--bg-canvas)] shadow-2xl overflow-hidden ${
+                isResizingDrawer ? 'transition-none' : 'transition-[height] duration-150 ease-out'
+              }`}
+            >
+              {/* Resizable Top Drag Handle + Compact Header */}
+              <div className="shrink-0 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] px-4 sm:px-6 lg:px-8 pb-3">
+                <div
+                  role="separator"
+                  aria-orientation="horizontal"
+                  aria-label="Drag up or down to resize drawer height"
+                  title="Drag up or down to resize height (double-click to toggle)"
+                  onPointerDown={handleDrawerResizeStart}
+                  onPointerMove={handleDrawerResizeMove}
+                  onPointerUp={handleDrawerResizeEnd}
+                  onPointerCancel={handleDrawerResizeEnd}
+                  onDoubleClick={() => setEditDrawerHeightPct((h) => (h >= 94 ? 80 : 96))}
+                  className="pt-2.5 pb-2 -mx-4 px-4 flex flex-col items-center justify-center gap-1 cursor-ns-resize touch-none select-none group"
+                >
+                  <span
+                    className={`w-12 h-1.5 rounded-full transition-colors ${
+                      isResizingDrawer
+                        ? 'bg-[var(--ink-primary)]'
+                        : 'bg-[var(--border-strong)] group-hover:bg-[var(--ink-muted)]'
+                    }`}
+                  />
                 </div>
-                <div>
-                  <h3 className="font-serif text-lg font-semibold text-[var(--ink-primary)]">
-                    Edit Manuscript Details
-                  </h3>
-                  <p className="font-mono text-xs text-[var(--ink-muted)]">
-                    Modify premise, literary classification, tags, and publication parameters
-                  </p>
+                <div className="max-w-7xl mx-auto flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <Edit3 className="h-4 w-4 text-[var(--ink-secondary)] shrink-0" />
+                      <h3 className="font-serif text-lg sm:text-xl font-semibold text-[var(--ink-primary)] truncate">
+                        {editTitle.trim() ? editTitle : 'Edit Manuscript Details'}
+                      </h3>
+                    </div>
+                    <p className="text-[11px] sm:text-xs text-[var(--ink-muted)] truncate">
+                      Edit Manuscript Details — update cover, category, genre, synopsis, tags &amp; publishing options
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setEditDrawerHeightPct((h) => (h >= 94 ? 80 : 96))}
+                      className="p-1.5 text-[var(--ink-muted)] hover:text-[var(--ink-primary)] rounded-lg hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
+                      title={editDrawerHeightPct >= 94 ? 'Restore 80% height' : 'Expand drawer height'}
+                      aria-label={editDrawerHeightPct >= 94 ? 'Restore 80% height' : 'Expand drawer height'}
+                    >
+                      {editDrawerHeightPct >= 94 ? (
+                        <Minimize2 className="h-4 w-4" />
+                      ) : (
+                        <Maximize2 className="h-4 w-4" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSavingMetadata}
+                      onClick={closeEditStoryModal}
+                      className="p-1.5 text-[var(--ink-muted)] hover:text-[var(--ink-primary)] rounded-lg hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer disabled:opacity-50"
+                      title="Close"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setEditStoryModalOpen(false)}
-                className="p-1 text-[var(--ink-muted)] hover:text-[var(--ink-primary)] rounded hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer"
-                title="Close"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
 
-            {/* Scrollable Form Content */}
-            <form onSubmit={handleSaveStoryDetails} className="flex flex-col flex-1 min-h-0">
-              <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
-                
-                {/* Section 1: Premise & Identity */}
-                <div className="space-y-4">
-                  <div className="pb-2 border-b border-[var(--border-subtle)]">
-                    <h4 className="font-serif text-sm font-semibold text-[var(--ink-primary)]">
-                      Manuscript Identity
-                    </h4>
-                  </div>
+              {/* Scrollable Form Content matching New Story UI */}
+              <form onSubmit={handleSaveStoryDetails} className="flex flex-col flex-1 min-h-0">
+                <div className="flex-1 overflow-y-auto modal-scrollable-content px-3 sm:px-6 lg:px-8 py-4">
+                  <div className="max-w-7xl mx-auto space-y-3 sm:space-y-4">
+                    <MobileScreenSuggestionBanner storageKey="hatchpen_dismiss_desktop_suggestion_manage" />
 
-                  <div>
-                    <label className="block text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)] mb-1.5">
-                      Title <span className="text-red-500">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={editTitle}
-                      onChange={(e) => setEditTitle(e.target.value)}
-                      placeholder="e.g. A Winter in Kyoto"
-                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2 font-serif text-base text-[var(--ink-primary)] focus:outline-none focus:border-[var(--ink-primary)] transition-colors"
+                    <WorkHealthProgressBar
+                      cover={editCover}
+                      description={editDescription}
+                      category={editCategory}
+                      genre={editGenre}
+                      tags={editTags}
+                      defaultCoverAsset={defaultBookCover}
                     />
-                  </div>
 
-                  <div>
-                    <label className="block text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)] mb-1.5">
-                      Subtitle or Tagline (Optional)
-                    </label>
-                    <input
-                      type="text"
-                      value={editSubtitle}
-                      onChange={(e) => setEditSubtitle(e.target.value)}
-                      placeholder="e.g. A serialized study of atmospheric silence"
-                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2 font-serif italic text-xs text-[var(--ink-secondary)] focus:outline-none focus:border-[var(--ink-primary)] transition-colors"
-                    />
-                  </div>
+                    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 sm:p-5 shadow-2xs">
+                      <div className="flex flex-col lg:flex-row gap-5 lg:gap-6 items-start">
+                        {/* Right Column: Core Details + Tags + More Options */}
+                        <div className="order-1 lg:order-2 flex-1 w-full min-w-0 space-y-3">
+                          <div>
+                            <label className="block text-[11px] sm:text-xs font-medium text-[var(--ink-primary)] mb-1">
+                              Story Title <span className="text-red-500">*</span>
+                            </label>
+                            <input
+                              type="text"
+                              required
+                              value={editTitle}
+                              onChange={(e) => setEditTitle(e.target.value)}
+                              placeholder="Untitled Story"
+                              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 sm:py-2 font-serif text-sm sm:text-base text-[var(--ink-primary)] focus:outline-none focus:border-[var(--ink-primary)] placeholder-[var(--ink-faint)] transition-colors"
+                            />
+                          </div>
 
-                  <div
-                    ref={(el) => {
-                      editSectionRefs.current.synopsis = el
-                    }}
-                    className={`rounded-lg transition-all ${
-                      highlightedEditSection === 'synopsis' ? 'ring-2 ring-amber-500/50 bg-amber-500/5 p-2 -m-2' : ''
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2 mb-1.5">
-                      <label className="block text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)]">
-                        Synopsis / Overview
-                      </label>
-                      {(() => {
-                        const words = countSynopsisWords(editDescription)
-                        const meetsMin = words >= MIN_SYNOPSIS_WORDS
-                        return (
-                          <span
-                            className={`text-[11px] font-sans ${
-                              words === 0
-                                ? 'text-[var(--ink-muted)]'
-                                : meetsMin
-                                ? 'text-emerald-600 dark:text-emerald-400 font-medium'
-                                : 'text-amber-600 dark:text-amber-400 font-medium'
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div
+                              ref={(el) => {
+                                editSectionRefs.current.category = el
+                              }}
+                              className={`rounded-lg transition-all ${
+                                highlightedEditSection === 'category' ? 'ring-2 ring-amber-500/50 bg-amber-500/5 p-1.5 -m-1.5' : ''
+                              }`}
+                            >
+                              <label className="block text-[11px] sm:text-xs font-medium text-[var(--ink-primary)] mb-1">
+                                Category <span className="text-red-500">*</span>
+                              </label>
+                              <Combobox
+                                options={categoryOptions}
+                                value={editCategory}
+                                onChange={handleEditCategoryChange}
+                                placeholder="Select category (required)..."
+                                size="sm"
+                              />
+                            </div>
+
+                            <div
+                              ref={(el) => {
+                                editSectionRefs.current.genre = el
+                              }}
+                              className={`rounded-lg transition-all ${
+                                highlightedEditSection === 'genre' ? 'ring-2 ring-amber-500/50 bg-amber-500/5 p-1.5 -m-1.5' : ''
+                              }`}
+                            >
+                              <label className="block text-[11px] sm:text-xs font-medium text-[var(--ink-primary)] mb-1">
+                                Primary Genre <span className="text-red-500">*</span>
+                              </label>
+                              <Combobox
+                                options={genreOptions}
+                                value={editGenre}
+                                onChange={handleEditGenreChange}
+                                placeholder="Select genre (required)..."
+                                size="sm"
+                              />
+                            </div>
+                          </div>
+
+                          <div
+                            ref={(el) => {
+                              editSectionRefs.current.synopsis = el
+                            }}
+                            className={`rounded-lg transition-all ${
+                              highlightedEditSection === 'synopsis' ? 'ring-2 ring-amber-500/50 bg-amber-500/5 p-1.5 -m-1.5' : ''
                             }`}
                           >
-                            {words}/{MIN_SYNOPSIS_WORDS} words min
-                          </span>
-                        )
-                      })()}
+                            <div className="flex items-center justify-between gap-2 mb-1">
+                              <label className="block text-[11px] sm:text-xs font-medium text-[var(--ink-primary)]">
+                                Synopsis <span className="text-red-500">*</span>
+                              </label>
+                              {(() => {
+                                const words = countSynopsisWords(editDescription)
+                                const meetsMin = words >= MIN_SYNOPSIS_WORDS
+                                return (
+                                  <span
+                                    className={`text-[11px] ${
+                                      words === 0
+                                        ? 'text-[var(--ink-muted)]'
+                                        : meetsMin
+                                        ? 'text-emerald-600 dark:text-emerald-400 font-medium'
+                                        : 'text-amber-600 dark:text-amber-400 font-medium'
+                                    }`}
+                                  >
+                                    {words}/{MIN_SYNOPSIS_WORDS} words min
+                                  </span>
+                                )
+                              })()}
+                            </div>
+                            <textarea
+                              rows={3}
+                              value={editDescription}
+                              onChange={(e) => setEditDescription(e.target.value)}
+                              placeholder="Write a compelling synopsis for readers (at least 50 words recommended for 100% Story Health)..."
+                              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 text-xs text-[var(--ink-primary)] leading-relaxed focus:outline-none focus:border-[var(--ink-primary)] placeholder-[var(--ink-faint)] transition-colors resize-y"
+                            />
+                          </div>
+
+                          <div
+                            ref={(el) => {
+                              editSectionRefs.current.tags = el
+                            }}
+                            className={`space-y-1.5 rounded-lg transition-all ${
+                              highlightedEditSection === 'tags' ? 'ring-2 ring-amber-500/50 bg-amber-500/5 p-1.5 -m-1.5' : ''
+                            }`}
+                          >
+                            <label className="block text-[11px] sm:text-xs font-medium text-[var(--ink-primary)]">
+                              Tags <span className="font-normal text-[var(--ink-muted)]">(Optional)</span>
+                            </label>
+
+                            {editTags.length > 0 && (
+                              <div className="flex flex-wrap items-center gap-1">
+                                {editTags.map((tag) => (
+                                  <span
+                                    key={tag}
+                                    className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--ink-primary)]"
+                                  >
+                                    <span>{tag}</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoveEditTag(tag)}
+                                      className="hover:text-red-500 cursor-pointer"
+                                    >
+                                      <X className="h-2.5 w-2.5" />
+                                    </button>
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="text"
+                                value={editTagInput}
+                                onChange={(e) => setEditTagInput(e.target.value)}
+                                onKeyDown={handleKeyDownEditTag}
+                                placeholder="Add a tag and press Enter..."
+                                className="flex-1 min-w-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs text-[var(--ink-primary)] focus:outline-none focus:border-[var(--ink-primary)] placeholder-[var(--ink-faint)]"
+                              />
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => handleAddEditTag(editTagInput)}
+                                disabled={!editTagInput.trim()}
+                              >
+                                Add
+                              </Button>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1">
+                              {POPULAR_SUGGESTIONS.map((sug) => {
+                                const isAdded = editTags.some((t) => t.toLowerCase() === sug.toLowerCase())
+                                return (
+                                  <button
+                                    key={sug}
+                                    type="button"
+                                    onClick={() => handleAddEditTag(sug)}
+                                    disabled={isAdded}
+                                    className={`rounded px-1.5 py-0.5 text-[10.5px] transition-colors cursor-pointer ${
+                                      isAdded
+                                        ? 'opacity-40 cursor-default'
+                                        : 'bg-[var(--bg-subtle)] hover:bg-[var(--border-subtle)] text-[var(--ink-secondary)]'
+                                    }`}
+                                  >
+                                    +{sug}
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          </div>
+
+                          <ManuscriptMoreOptionsCard
+                            subtitle={editSubtitle}
+                            onSubtitleChange={setEditSubtitle}
+                            language={editLanguage}
+                            onLanguageChange={setEditLanguage}
+                            status={editStatus}
+                            onStatusChange={setEditStatus}
+                            visibility={editVisibility}
+                            onVisibilityChange={setEditVisibility}
+                            isMature={editIsMature}
+                            onIsMatureChange={setEditIsMature}
+                            languageOptions={LANGUAGE_OPTIONS}
+                            statusOptions={STATUS_OPTIONS}
+                            visibilityOptions={VISIBILITY_OPTIONS}
+                          />
+                        </div>
+
+                        {/* Left Column: Cover Uploader */}
+                        <aside
+                          ref={(el) => {
+                            editSectionRefs.current.cover = el as any
+                          }}
+                          className={`order-2 lg:order-1 w-56 sm:w-64 lg:w-72 mx-auto lg:mx-0 shrink-0 space-y-2 rounded-lg transition-all ${
+                            highlightedEditSection === 'cover' ? 'ring-2 ring-amber-500/50 bg-amber-500/5 p-1.5 -m-1.5' : ''
+                          }`}
+                        >
+                          <CloudinaryImageUpload
+                            label="Cover"
+                            currentImageUrl={editCover}
+                            coverMaxWidthClass="max-w-[230px] sm:max-w-[280px]"
+                            deferUpload={true}
+                            allowRemove={!(!editCover || editCover === defaultBookCover || editCover.includes('default-book-cover'))}
+                            onFileSelected={(file, previewUrl) => {
+                              setPendingEditCoverFile(file)
+                              setEditCover(previewUrl)
+                            }}
+                            onImageUploaded={(url) => {
+                              setPendingEditCoverFile(null)
+                              setEditCover(url)
+                            }}
+                            onImageRemoved={() => {
+                              setPendingEditCoverFile(null)
+                              setEditCover(defaultBookCover)
+                              showToast('Custom cover removed — default cover restored.', 'info')
+                            }}
+                            folder="covers"
+                            recommendedDimensions="512 × 763 px"
+                            aspectRatioHint="Portrait"
+                            maxSizeMb={10}
+                            allowPlatformPicker={true}
+                          />
+                        </aside>
+                      </div>
                     </div>
-                    <textarea
-                      rows={4}
-                      value={editDescription}
-                      onChange={(e) => setEditDescription(e.target.value)}
-                      placeholder="A compelling synopsis for readers browsing your folio (at least 50 words for Story Health)..."
-                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 text-xs text-[var(--ink-primary)] leading-relaxed focus:outline-none focus:border-[var(--ink-primary)] transition-colors resize-y"
-                    />
                   </div>
                 </div>
 
-                {/* Section 2: Taxonomy & Classification */}
-                <div className="space-y-4">
-                  <div className="pb-2 border-b border-[var(--border-subtle)]">
-                    <h4 className="font-serif text-sm font-semibold text-[var(--ink-primary)]">
-                      Literary Taxonomy & Tags
-                    </h4>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div
-                      ref={(el) => {
-                        editSectionRefs.current.category = el
-                      }}
-                      className={`rounded-lg transition-all ${
-                        highlightedEditSection === 'category' ? 'ring-2 ring-amber-500/50 bg-amber-500/5 p-2 -m-2' : ''
-                      }`}
+                {/* Sticky Bottom Drawer Footer */}
+                <div className="border-t border-[var(--border-subtle)] px-4 sm:px-6 lg:px-8 py-3 bg-[var(--bg-surface)] shrink-0">
+                  <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2.5">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={handleResetEditDetails}
+                      leftIcon={<RotateCcw className="h-3.5 w-3.5" />}
+                      disabled={
+                        isSavingMetadata ||
+                        !(() => {
+                          const base =
+                            storedWorkSnapshot ||
+                            buildManuscriptSnapshot(
+                              {
+                                ...work,
+                                synopsis: liveMeta.synopsis || work?.synopsis || work?.description || '',
+                                category: liveMeta.category || work?.category || '',
+                                genre: liveMeta.genre || work?.genre || '',
+                                tags: Array.isArray(liveMeta.tags) ? liveMeta.tags : work?.tags || [],
+                                cover: coverUrl || work?.cover || defaultBookCover,
+                              },
+                              defaultBookCover
+                            )
+                          return !areManuscriptSnapshotsEqual(
+                            {
+                              title: editTitle,
+                              subtitle: editSubtitle,
+                              description: editDescription,
+                              category: editCategory,
+                              genre: editGenre,
+                              cover: editCover,
+                              tags: editTags,
+                              language: editLanguage,
+                              status: editStatus,
+                              visibility: editVisibility,
+                              isMature: editIsMature,
+                              pendingFile: pendingEditCoverFile,
+                            },
+                            base
+                          )
+                        })()
+                      }
                     >
-                      <label className="block text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)] mb-1.5">
-                        Category <span className="text-red-500">*</span>
-                      </label>
-                      <Combobox
-                        options={categoryOptions}
-                        value={editCategory}
-                        onChange={handleEditCategoryChange}
-                        placeholder="Select category (required)..."
-                        size="md"
-                      />
-                    </div>
+                      Reset
+                    </Button>
 
-                    <div
-                      ref={(el) => {
-                        editSectionRefs.current.genre = el
-                      }}
-                      className={`rounded-lg transition-all ${
-                        highlightedEditSection === 'genre' ? 'ring-2 ring-amber-500/50 bg-amber-500/5 p-2 -m-2' : ''
-                      }`}
-                    >
-                      <label className="block text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)] mb-1.5">
-                        Primary Genre <span className="text-red-500">*</span>
-                      </label>
-                      <Combobox
-                        options={genreOptions}
-                        value={editGenre}
-                        onChange={handleEditGenreChange}
-                        placeholder="Select genre (required)..."
-                        size="md"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="pt-1">
-                    <label className="block text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)] mb-1.5">
-                      Manuscript Language
-                    </label>
-                    <div className="sm:w-1/2">
-                      <DropdownSelect
-                        options={LANGUAGE_OPTIONS}
-                        value={editLanguage}
-                        onChange={(val) => setEditLanguage(val)}
-                        size="md"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Thematic Tags Selector */}
-                  <div
-                    ref={(el) => {
-                      editSectionRefs.current.tags = el
-                    }}
-                    className={`pt-1 space-y-2 rounded-lg transition-all ${
-                      highlightedEditSection === 'tags' ? 'ring-2 ring-amber-500/50 bg-amber-500/5 p-2 -m-2' : ''
-                    }`}
-                  >
-                    <label className="block text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)]">
-                      Thematic Tags
-                    </label>
-
-                    {/* Selected Tags */}
-                    {editTags.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1.5 pb-1">
-                        {editTags.map((tag) => (
-                          <span
-                            key={tag}
-                            className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[11px] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--ink-primary)] select-none"
-                          >
-                            <span>{tag}</span>
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveEditTag(tag)}
-                              className="hover:text-red-500 transition-colors cursor-pointer"
-                            >
-                              <X className="h-3 w-3" />
-                            </button>
-                          </span>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Tag Input */}
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        value={editTagInput}
-                        onChange={(e) => setEditTagInput(e.target.value)}
-                        onKeyDown={handleKeyDownEditTag}
-                        placeholder="Type a tag and press Enter..."
-                        className="flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs text-[var(--ink-primary)] focus:outline-none focus:border-[var(--ink-primary)]"
-                      />
+                    <div className="flex items-center gap-2.5">
                       <Button
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={() => handleAddEditTag(editTagInput)}
-                        disabled={!editTagInput.trim()}
+                        onClick={closeEditStoryModal}
                       >
-                        Add Tag
+                        Cancel
+                      </Button>
+                      <Button
+                        type="submit"
+                        variant="primary"
+                        size="sm"
+                        isLoading={isSavingMetadata}
+                        disabled={!editTitle.trim() || !editCategory.trim() || !editGenre.trim() || isSavingMetadata}
+                      >
+                        Save Manuscript Changes
                       </Button>
                     </div>
-
-                    {/* Suggested Tags */}
-                    <div className="pt-1 flex flex-wrap items-center gap-1 text-[11px] font-mono text-[var(--ink-muted)]">
-                      <span className="text-[10px] text-[var(--ink-faint)] mr-1">Suggestions:</span>
-                      {POPULAR_SUGGESTIONS.map((sug) => {
-                        const isAdded = editTags.some((t) => t.toLowerCase() === sug.toLowerCase())
-                        return (
-                          <button
-                            key={sug}
-                            type="button"
-                            onClick={() => handleAddEditTag(sug)}
-                            disabled={isAdded}
-                            className={`rounded px-1.5 py-0.5 transition-colors cursor-pointer text-[10px] ${
-                              isAdded
-                                ? 'opacity-40 cursor-default'
-                                : 'bg-[var(--bg-subtle)] hover:bg-[var(--border-subtle)] text-[var(--ink-secondary)]'
-                            }`}
-                          >
-                            +{sug}
-                          </button>
-                        )
-                      })}
-                    </div>
                   </div>
                 </div>
-
-                {/* Section 3: Cover Artwork */}
-                <div
-                  ref={(el) => {
-                    editSectionRefs.current.cover = el
-                  }}
-                  className={`space-y-4 rounded-lg transition-all ${
-                    highlightedEditSection === 'cover' ? 'ring-2 ring-amber-500/50 bg-amber-500/5 p-2 -m-2' : ''
-                  }`}
-                >
-                  <div className="pb-2 border-b border-[var(--border-subtle)]">
-                    <h4 className="font-serif text-sm font-semibold text-[var(--ink-primary)]">
-                      Cover Artwork
-                    </h4>
-                  </div>
-
-                  <CloudinaryImageUpload
-                    label="Cover Artwork"
-                    currentImageUrl={editCover}
-                    onImageUploaded={(url) => setEditCover(url)}
-                    onImageRemoved={() => {
-                      setEditCover('')
-                      showToast('Cover removed — upload custom art or restore default cover anytime.', 'info')
-                    }}
-                    folder="covers"
-                    recommendedDimensions="512 × 763 px"
-                    aspectRatioHint="Portrait"
-                    maxSizeMb={10}
-                    allowPlatformPicker={true}
-                  />
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-[var(--ink-muted)] pt-1">
-                    {!editCover ? (
-                      <span className="text-[var(--ink-muted)]">
-                        No preview selected (default cover applies on save)
-                      </span>
-                    ) : editCover === defaultBookCover || editCover.includes('default-book-cover') ? (
-                      <span className="text-emerald-600 dark:text-emerald-400 font-medium">
-                        ✓ Default editorial cover active
-                      </span>
-                    ) : (
-                      <span>Custom artwork selected</span>
-                    )}
-                    {(!editCover || (editCover !== defaultBookCover && !editCover.includes('default-book-cover'))) && (
-                      <button
-                        type="button"
-                        onClick={() => setEditCover(defaultBookCover)}
-                        className="text-[var(--ink-muted)] hover:text-[var(--ink-primary)] underline cursor-pointer"
-                      >
-                        {!editCover ? 'Use Default Cover' : 'Reset to Default Cover'}
-                      </button>
-                    )}
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)] mb-1">
-                      Or External Image URL
-                    </label>
-                    <input
-                      type="text"
-                      value={!editCover || editCover === defaultBookCover || editCover.includes('default-book-cover') ? '' : editCover}
-                      onChange={(e) => setEditCover(e.target.value)}
-                      placeholder="https://..."
-                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs font-mono text-[var(--ink-muted)] focus:outline-none focus:border-[var(--ink-primary)]"
-                    />
-                  </div>
-                </div>
-
-                {/* Section 4: Serialization Parameters */}
-                <div className="space-y-4">
-                  <div className="pb-2 border-b border-[var(--border-subtle)]">
-                    <h4 className="font-serif text-sm font-semibold text-[var(--ink-primary)]">
-                      Serialization & Audience Parameters
-                    </h4>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)] mb-1.5">
-                        Serialization Status
-                      </label>
-                      <DropdownSelect
-                        options={STATUS_OPTIONS}
-                        value={editStatus}
-                        onChange={(val) => setEditStatus(val as any)}
-                        size="md"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)] mb-1.5">
-                        Catalog Visibility
-                      </label>
-                      <DropdownSelect
-                        options={VISIBILITY_OPTIONS}
-                        value={editVisibility}
-                        onChange={(val) => setEditVisibility(val as any)}
-                        size="md"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Mature Content Switch */}
-                  <div className="pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between">
-                    <div>
-                      <p className="text-xs font-medium text-[var(--ink-primary)]">Mature Content (18+)</p>
-                      <p className="text-[11px] text-[var(--ink-muted)]">Flag if work contains adult themes or explicit violence.</p>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={editIsMature}
-                      onChange={(e) => setEditIsMature(e.target.checked)}
-                      className="h-4 w-4 rounded border-[var(--border-strong)] accent-black cursor-pointer"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Modal Footer */}
-              <div className="border-t border-[var(--border-subtle)] px-6 py-4 flex items-center justify-end gap-3 bg-[var(--bg-surface)] shrink-0">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="md"
-                  onClick={() => setEditStoryModalOpen(false)}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  variant="primary"
-                  size="md"
-                  isLoading={isSavingMetadata}
-                  disabled={!editTitle.trim() || !editCategory.trim() || !editGenre.trim() || isSavingMetadata}
-                >
-                  Save Manuscript Changes
-                </Button>
-              </div>
-            </form>
+              </form>
+            </motion.div>
           </div>
-        </div>
-      )}
+        )}
+      </AnimatePresence>
 
       {/* Delete Act Confirmation Modal */}
       {deleteActTarget && (

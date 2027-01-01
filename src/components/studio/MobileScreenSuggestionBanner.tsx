@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import { useState, useEffect } from 'react'
 import { Monitor, X } from 'lucide-react'
 
 export interface MobileScreenSuggestionBannerProps {
@@ -36,26 +36,26 @@ export function MobileScreenSuggestionBanner({
 
   return (
     <div
-      className={`lg:hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 sm:p-4 shadow-2xs transition-all ${className}`}
+      className={`lg:hidden rounded-xl border border-amber-500/45 bg-amber-500/10 p-3.5 sm:p-4 shadow-2xs transition-all ${className}`}
       role="region"
       aria-label="Screen size recommendation"
     >
       <div className="flex items-start gap-3">
-        <div className="p-2 rounded-lg bg-[var(--bg-subtle)] text-[var(--ink-secondary)] shrink-0 mt-0.5">
+        <div className="p-2 rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-300 shrink-0 mt-0.5">
           <Monitor className="h-4 w-4" />
         </div>
         <div className="flex-1 min-w-0 pr-1">
-          <p className="font-serif font-semibold text-xs text-[var(--ink-primary)]">
+          <p className="font-serif font-semibold text-xs text-amber-900 dark:text-amber-200">
             {title}
           </p>
-          <p className="font-serif text-[11px] sm:text-xs text-[var(--ink-muted)] leading-relaxed mt-0.5">
+          <p className="font-serif text-[11px] sm:text-xs text-amber-800/90 dark:text-amber-300/90 leading-relaxed mt-0.5">
             {message}
           </p>
         </div>
         <button
           type="button"
           onClick={handleDismiss}
-          className="p-1 rounded-md text-[var(--ink-faint)] hover:text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] transition-colors cursor-pointer shrink-0 -mr-1 -mt-1"
+          className="p-1 rounded-md text-amber-700/70 hover:text-amber-900 hover:bg-amber-500/20 dark:text-amber-300/70 dark:hover:text-amber-100 transition-colors cursor-pointer shrink-0 -mr-1 -mt-1"
           aria-label="Dismiss recommendation"
         >
           <X className="h-3.5 w-3.5" />

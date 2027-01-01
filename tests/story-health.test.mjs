@@ -352,10 +352,11 @@ test('Mandatory Taxonomy Enforcement: write.new, write.manage, and RPC validator
   assert.ok(
     newWorkSrc.includes("if (!category.trim())") &&
       newWorkSrc.includes("if (!genre.trim())") &&
+      newWorkSrc.includes("if (!description.trim())") &&
       newWorkSrc.includes("Select category (required)...") &&
       newWorkSrc.includes("Select genre (required)...") &&
-      newWorkSrc.includes('disabled={!title.trim() || !category.trim() || !genre.trim() || isSubmitting}'),
-    'write.new must require category and primary genre before submitting'
+      newWorkSrc.includes('disabled={!title.trim() || !category.trim() || !genre.trim() || !description.trim() || isSubmitting}'),
+    'write.new must require category, primary genre, and synopsis before submitting'
   )
 
   const manageSrc = fs.readFileSync(path.resolve('src/routes/write.manage.$workId.tsx'), 'utf8')

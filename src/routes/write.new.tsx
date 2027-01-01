@@ -1,36 +1,40 @@
-import { createFileRoute, useNavigate, Link } from '@tanstack/react-router'
-import React, { useState, useMemo, useEffect } from 'react'
+import { createFileRoute, useNavigate, Link, useBlocker } from '@tanstack/react-router'
+import React, { useState, useMemo, useEffect, useRef } from 'react'
 import { useApp } from '../context/AppContext'
 import { useUser } from '@clerk/react'
-import { ALL_SUGGESTED_TAGS } from '../lib/taxonomy'
 import { ProtectedRoute } from '../components/ProtectedRoute'
 import { RouteHeader } from '../components/RouteHeader'
 import { generateMeta } from '../lib/seo'
 import { CloudinaryImageUpload } from '../components/CloudinaryImageUpload'
+import { uploadToCloudinary } from '../lib/cloudinary'
 import defaultBookCover from '../assets/default-book-cover.webp'
 import { createWriterWorkServerFn } from '../server/writer'
 import { getUserGeminiApiKeyStatusServerFn } from '../server/storyPdfImport'
 import {
   Button,
-  DropdownSelect,
   Combobox,
+  Modal,
   type SelectOption,
   type ComboboxOption,
 } from '../design-system'
-import { ArrowLeft, X, FileUp } from 'lucide-react'
+import { ArrowLeft, X, FileUp, RotateCcw } from 'lucide-react'
 import { MIN_SYNOPSIS_WORDS, countSynopsisWords } from '../lib/storyHealth'
+import { buildManuscriptSnapshot, useManuscriptSnapshotStore } from '../lib/writer/manuscriptSnapshotStore'
+import { WorkHealthProgressBar } from '../components/studio/WorkHealthProgressBar'
+import { ManuscriptMoreOptionsCard } from '../components/studio/ManuscriptMoreOptionsCard'
+import { MobileScreenSuggestionBanner } from '../components/studio/MobileScreenSuggestionBanner'
 
 export const Route = createFileRoute('/write/new')({
   head: () =>
     generateMeta({
-      title: 'Bind New Manuscript — Writer Studio',
-      description: 'Register and bind a new serialized literary work, novel, or essay series on Hatchpen.',
+      title: 'New Story — Writer Studio',
+      description: 'Create a new story, pick a category and genre, and start writing Chapter 1 on Hatchpen.',
       noindex: true,
     }),
   component: () => (
     <ProtectedRoute
-      title="Create New Manuscript"
-      description="Sign in to register your new literary folio, configure genre taxonomies, and begin publishing chapters."
+      title="Create New Story"
+      description="Sign in to create your story, pick a genre, and begin writing chapters."
       featureBadge="Author Creation"
     >
       <CreateWorkPage />
@@ -49,14 +53,14 @@ const LANGUAGE_OPTIONS: SelectOption[] = [
 ]
 
 const STATUS_OPTIONS: SelectOption[] = [
-  { id: 'Ongoing', label: 'Ongoing (Serialized)' },
-  { id: 'Completed', label: 'Completed Work' },
+  { id: 'Ongoing', label: 'Ongoing (Chapters over time)' },
+  { id: 'Completed', label: 'Completed Story' },
 ]
 
 const VISIBILITY_OPTIONS: SelectOption[] = [
-  { id: 'Draft', label: 'Private Draft' },
+  { id: 'Draft', label: 'Private Draft (Only you)' },
   { id: 'Public', label: 'Public Discovery' },
-  { id: 'Unlisted', label: 'Unlisted' },
+  { id: 'Unlisted', label: 'Unlisted (Link only)' },
 ]
 
 const POPULAR_SUGGESTIONS = [
@@ -82,6 +86,7 @@ function CreateWorkPage() {
   const [category, setCategory] = useState('')
   const [genre, setGenre] = useState('')
   const [cover, setCover] = useState<string>(defaultBookCover)
+  const [pendingCoverFile, setPendingCoverFile] = useState<File | null>(null)
   const [selectedTags, setSelectedTags] = useState<string[]>([])
   const [tagInput, setTagInput] = useState('')
   const [language, setLanguage] = useState('English')
@@ -89,8 +94,8 @@ function CreateWorkPage() {
   const [visibility, setVisibility] = useState<'Public' | 'Unlisted' | 'Draft'>('Draft')
   const [isMature, setIsMature] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [isPdfImportOpen, setIsPdfImportOpen] = useState(false)
   const [isGeminiConfigured, setIsGeminiConfigured] = useState<boolean>(false)
+  const isSubmittedSuccessRef = useRef(false)
 
   useEffect(() => {
     if (user?.id) {
@@ -152,7 +157,6 @@ function CreateWorkPage() {
     }
   }
 
-  // Handle adding a tag
   const handleAddTag = (tagToAdd: string) => {
     const clean = tagToAdd.trim().replace(/^[#,\s]+|[,\s]+$/g, '')
     if (clean && !selectedTags.some((t) => t.toLowerCase() === clean.toLowerCase())) {
@@ -161,7 +165,6 @@ function CreateWorkPage() {
     setTagInput('')
   }
 
-  // Handle removing a tag
   const handleRemoveTag = (tagToRemove: string) => {
     setSelectedTags(selectedTags.filter((t) => t !== tagToRemove))
   }
@@ -176,7 +179,7 @@ function CreateWorkPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!title.trim()) {
-      showToast('Please enter a manuscript title')
+      showToast('Please enter a story title')
       return
     }
     if (!category.trim()) {
@@ -187,14 +190,36 @@ function CreateWorkPage() {
       showToast('Please select a primary genre')
       return
     }
+    if (!description.trim()) {
+      showToast('Please enter a story synopsis')
+      return
+    }
     if (!user) {
-      showToast('Please sign in to register a manuscript')
+      showToast('Please sign in to create a story')
       return
     }
 
     try {
       setIsSubmitting(true)
-      const isDefaultCover = !cover || cover === defaultBookCover || cover.includes('default-book-cover')
+      const isDefault = !cover || cover === defaultBookCover || cover.includes('default-book-cover')
+
+      let finalCoverUrl: string | undefined
+      if (!isDefault) {
+        if (pendingCoverFile) {
+          // Upload deferred local file ONLY once user commits to creating manuscript
+          const uploaded = await uploadToCloudinary(pendingCoverFile, 'covers')
+          finalCoverUrl = uploaded.secure_url
+          if (cover.startsWith('blob:')) {
+            try {
+              URL.revokeObjectURL(cover)
+            } catch {}
+          }
+        } else if (cover.trim() && !cover.startsWith('blob:')) {
+          // Curated library URL already resides on Cloudinary — reuse directly without re-upload
+          finalCoverUrl = cover.trim()
+        }
+      }
+
       const res = await createWriterWorkServerFn({
         data: {
           clerkUserId: user.id,
@@ -203,7 +228,7 @@ function CreateWorkPage() {
           description: description.trim() || undefined,
           categoryName: category.trim() || undefined,
           genreName: genre.trim() || undefined,
-          cover: isDefaultCover ? undefined : cover.trim(),
+          cover: finalCoverUrl,
           tags: selectedTags,
           language,
           status,
@@ -213,87 +238,118 @@ function CreateWorkPage() {
         },
       })
 
-      showToast('Manuscript successfully registered!')
+      isSubmittedSuccessRef.current = true
+      setPendingCoverFile(null)
 
-      // Sync writer works for author
+      // Seed global snapshot store with newly saved DB state so subsequent Reset preserves saved DB fields
+      useManuscriptSnapshotStore.getState().setWorkSnapshot(
+        res.workId,
+        buildManuscriptSnapshot(
+          {
+            id: res.workId,
+            title: title.trim(),
+            subtitle: subtitle.trim(),
+            synopsis: description.trim(),
+            category: category.trim(),
+            genre: genre.trim(),
+            cover: finalCoverUrl || defaultBookCover,
+            tags: selectedTags,
+            language,
+            status,
+            visibility,
+            isMature,
+          },
+          defaultBookCover
+        )
+      )
+
+      showToast('Story created! You can now write Chapter 1.')
       await reloadWriterWorksFromDb()
-
-      // Navigate to manuscript manage page
       navigate({
         to: '/write/manage/$workId',
         params: { workId: res.workId },
       })
     } catch (err: any) {
       console.error('[CreateWorkPage] Manuscript creation error:', err)
-      showToast(err?.message || 'Failed to create manuscript')
+      showToast(err?.message || 'Failed to create story')
     } finally {
       setIsSubmitting(false)
     }
   }
 
-  return (
-    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--ink-primary)] pb-10 sm:pb-16">
-      {/* Mobile Route Header */}
-      <RouteHeader
-        title="Bind Manuscript"
-        subtitle="Register and configure your new work"
-      />
+  const missingFields = [
+    !title.trim() ? 'Title' : null,
+    !category.trim() ? 'Category' : null,
+    !genre.trim() ? 'Genre' : null,
+    !description.trim() ? 'Synopsis' : null,
+  ].filter(Boolean) as string[]
+  const isReady = missingFields.length === 0
+  const synopsisWords = countSynopsisWords(description)
+  const isDefaultCover = !cover || cover === defaultBookCover || cover.includes('default-book-cover')
 
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pt-3 sm:pt-8">
-        {/* Mobile Header & Quick PDF Import Trigger */}
-        <div className="sm:hidden mb-4 space-y-3">
-          <div>
+  const hasUnsavedChanges = Boolean(
+    !isSubmittedSuccessRef.current &&
+      (title.trim() ||
+        subtitle.trim() ||
+        description.trim() ||
+        category.trim() ||
+        genre.trim() ||
+        selectedTags.length > 0 ||
+        pendingCoverFile !== null ||
+        !isDefaultCover ||
+        language !== 'English' ||
+        status !== 'Ongoing' ||
+        visibility !== 'Draft' ||
+        isMature)
+  )
+
+  const flushDraftState = () => {
+    if (cover.startsWith('blob:')) {
+      try {
+        URL.revokeObjectURL(cover)
+      } catch {}
+    }
+    setPendingCoverFile(null)
+    setCover(defaultBookCover)
+    setTitle('')
+    setSubtitle('')
+    setDescription('')
+    setCategory('')
+    setGenre('')
+    setSelectedTags([])
+    setTagInput('')
+    setLanguage('English')
+    setStatus('Ongoing')
+    setVisibility('Draft')
+    setIsMature(false)
+  }
+
+  const navBlocker = useBlocker({
+    shouldBlockFn: () => hasUnsavedChanges && !isSubmitting && !isSubmittedSuccessRef.current,
+    enableBeforeUnload: hasUnsavedChanges && !isSubmitting && !isSubmittedSuccessRef.current,
+    withResolver: true,
+  })
+
+  return (
+    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--ink-primary)] pb-12 sm:pb-16">
+      <RouteHeader title={title.trim() ? title : 'New Story'} subtitle="Title, genre & start writing" />
+
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pt-3 sm:pt-6">
+        {/* Clean Minimal Header */}
+        <div className="flex items-start justify-between gap-3 mb-3 sm:mb-4">
+          <div className="min-w-0 flex-1">
             <Link
               to="/write"
-              className="inline-flex items-center gap-1 text-[11px] font-mono text-[var(--ink-muted)] hover:text-[var(--ink-primary)] transition-colors mb-1.5 no-underline"
+              className="inline-flex items-center gap-1 text-[11px] font-mono text-[var(--ink-muted)] hover:text-[var(--ink-primary)] transition-colors mb-1 no-underline"
             >
               <ArrowLeft className="h-3 w-3" />
-              <span>Writer's Studio</span>
+              <span>Studio</span>
             </Link>
-            <h1 className="font-serif text-xl font-semibold tracking-tight text-[var(--ink-primary)]">
-              Bind a New Manuscript
+            <h1 className="font-serif text-xl sm:text-2xl font-semibold tracking-tight text-[var(--ink-primary)] break-words">
+              {title.trim() ? title : 'New Story'}
             </h1>
-            <p className="font-serif italic text-xs text-[var(--ink-muted)] mt-0.5">
-              Set your title, genre, and cover artwork.
-            </p>
-          </div>
-
-          <div className="p-2.5 px-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between gap-2 shadow-2xs">
-            <div className="flex items-center gap-2 min-w-0">
-              <FileUp className="h-3.5 w-3.5 text-[var(--ink-muted)] shrink-0" />
-              <span className="text-[11px] font-medium text-[var(--ink-primary)] truncate">Have a story in PDF?</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                if (!isGeminiConfigured) {
-                  showToast('Google Gemini API key not saved in settings. You can configure it anytime.', 'info')
-                }
-                openImportModal()
-              }}
-              className="px-2.5 py-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] hover:bg-[var(--bg-subtle)] text-[11px] font-semibold text-[var(--ink-primary)] cursor-pointer whitespace-nowrap shrink-0"
-            >
-              Import manuscript
-            </button>
-          </div>
-        </div>
-
-        {/* Desktop Breadcrumbs & Header */}
-        <div className="hidden sm:flex items-center justify-between pb-6 border-b border-[var(--border-subtle)] mb-8">
-          <div>
-            <Link
-              to="/write"
-              className="inline-flex items-center gap-1.5 text-xs font-mono text-[var(--ink-muted)] hover:text-[var(--ink-primary)] transition-colors mb-3 no-underline"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <span>Writer's Studio</span>
-            </Link>
-
-            <h1 className="font-serif text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--ink-primary)]">
-              Bind a New Manuscript
-            </h1>
-            <p className="font-serif italic text-xs sm:text-sm text-[var(--ink-muted)] mt-1">
-              Establish the title, cover artwork, and literary taxonomy for your serialized folio.
+            <p className="text-[11px] sm:text-xs text-[var(--ink-muted)] mt-0.5">
+              Add your title, category, genre, and synopsis to start writing Chapter 1.
             </p>
           </div>
 
@@ -301,349 +357,253 @@ function CreateWorkPage() {
             type="button"
             onClick={() => {
               if (!isGeminiConfigured) {
-                showToast('Google Gemini API key not saved in settings. You can configure it anytime.', 'info')
+                showToast('Google Gemini API key not saved in settings. You can configure it anytime.')
               }
               openImportModal()
             }}
             title="Import manuscript"
-            className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[var(--ink-primary)] px-4 py-2 text-xs font-semibold shadow-2xs transition-colors cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] px-2.5 py-1.5 text-[11px] sm:text-xs font-medium transition-colors cursor-pointer shrink-0 mt-4"
           >
-            <FileUp className="h-4 w-4 text-[var(--ink-muted)]" />
+            <FileUp className="h-3.5 w-3.5" />
             <span>Import manuscript</span>
           </button>
         </div>
 
-        {/* Main Form */}
-        <form onSubmit={handleSubmit} className="space-y-5 sm:space-y-8">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 lg:gap-8 items-start">
-            {/* Left Column: Manuscript Identity, Taxonomy, Parameters (7-8 cols) */}
-            <div className="order-1 min-w-0 lg:col-span-7 xl:col-span-8 space-y-4 sm:space-y-6">
-              {/* Section 1: Premise & Identity */}
-              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 sm:p-6 space-y-3.5 sm:space-y-4 shadow-2xs">
-                <div className="pb-2.5 sm:pb-3 border-b border-[var(--border-subtle)]">
-                  <h2 className="font-serif text-sm sm:text-base font-semibold text-[var(--ink-primary)]">
-                    Manuscript Identity
-                  </h2>
-                  <p className="font-serif italic text-[11px] sm:text-xs text-[var(--ink-muted)] mt-0.5">
-                    The primary title and premise of your work
-                  </p>
-                </div>
+        {/* Mobile Desktop-Recommendation Banner */}
+        <MobileScreenSuggestionBanner className="mb-3 sm:mb-4" />
 
-                <div>
-                  <label className="block text-[11px] sm:text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)] mb-1 sm:mb-1.5">
-                    Title <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    placeholder="e.g. A Winter in Kyoto"
-                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 sm:px-3.5 sm:py-2.5 font-serif text-sm sm:text-lg text-[var(--ink-primary)] focus:outline-none focus:border-[var(--ink-primary)] placeholder-[var(--ink-faint)] transition-colors"
-                  />
-                </div>
+        {/* Clean Segmented Green Work Health Progress Bar */}
+        <div className="mb-3 sm:mb-4">
+          <WorkHealthProgressBar
+            cover={cover}
+            description={description}
+            category={category}
+            genre={genre}
+            tags={selectedTags}
+            defaultCoverAsset={defaultBookCover}
+          />
+        </div>
 
-                <div>
-                  <label className="block text-[11px] sm:text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)] mb-1 sm:mb-1.5">
-                    Subtitle or Tagline (Optional)
-                  </label>
-                  <input
-                    type="text"
-                    value={subtitle}
-                    onChange={(e) => setSubtitle(e.target.value)}
-                    placeholder="e.g. A serialized study of atmospheric silence"
-                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 sm:px-3.5 sm:py-2 font-serif italic text-xs sm:text-sm text-[var(--ink-secondary)] focus:outline-none focus:border-[var(--ink-primary)] placeholder-[var(--ink-faint)] transition-colors"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-1 sm:mb-1.5">
-                    <label className="block text-[11px] sm:text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)]">
-                      Synopsis / Overview
-                    </label>
-                    {(() => {
-                      const words = countSynopsisWords(description)
-                      const meetsMin = words >= MIN_SYNOPSIS_WORDS
-                      return (
-                        <span
-                          className={`text-[11px] font-sans ${
-                            words === 0
-                              ? 'text-[var(--ink-muted)]'
-                              : meetsMin
-                              ? 'text-emerald-600 dark:text-emerald-400 font-medium'
-                              : 'text-amber-600 dark:text-amber-400 font-medium'
-                          }`}
-                        >
-                          {words}/{MIN_SYNOPSIS_WORDS} words min
-                        </span>
-                      )
-                    })()}
-                  </div>
-                  <textarea
-                    rows={3}
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    placeholder="A compelling synopsis for readers browsing your folio (at least 50 words for Story Health)..."
-                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 sm:p-3 text-xs text-[var(--ink-primary)] leading-relaxed focus:outline-none focus:border-[var(--ink-primary)] placeholder-[var(--ink-faint)] transition-colors resize-y"
-                  />
-                </div>
-              </div>
-
-              {/* Section 2: Taxonomy & Classification */}
-              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 sm:p-6 space-y-3.5 sm:space-y-4 shadow-2xs">
-                <div className="pb-2.5 sm:pb-3 border-b border-[var(--border-subtle)]">
-                  <h2 className="font-serif text-sm sm:text-base font-semibold text-[var(--ink-primary)]">
-                    Literary Taxonomy
-                  </h2>
-                  <p className="font-serif italic text-[11px] sm:text-xs text-[var(--ink-muted)] mt-0.5">
-                    Classify your work to help readers discover it in the catalog
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4">
-                  <div>
-                    <label className="block text-[11px] sm:text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)] mb-1 sm:mb-1.5">
-                      Category <span className="text-red-500">*</span>
-                    </label>
-                    <Combobox
-                      options={categoryOptions}
-                      value={category}
-                      onChange={handleCategoryChange}
-                      placeholder="Select category (required)..."
-                      size="md"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] sm:text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)] mb-1 sm:mb-1.5">
-                      Primary Genre <span className="text-red-500">*</span>
-                    </label>
-                    <Combobox
-                      options={genreOptions}
-                      value={genre}
-                      onChange={handleGenreChange}
-                      placeholder="Select genre (required)..."
-                      size="md"
-                    />
-                  </div>
-                </div>
-
-                <div className="pt-1 sm:pt-2">
-                  <label className="block text-[11px] sm:text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)] mb-1 sm:mb-1.5">
-                    Manuscript Language
-                  </label>
-                  <div className="sm:w-1/2">
-                    <DropdownSelect
-                      options={LANGUAGE_OPTIONS}
-                      value={language}
-                      onChange={(val) => setLanguage(val)}
-                      size="md"
-                    />
-                  </div>
-                </div>
-
-                {/* Tags Selector */}
-                <div className="pt-1 sm:pt-2 space-y-2">
-                  <label className="block text-[11px] sm:text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)]">
-                    Thematic Tags
-                  </label>
-
-                  {/* Selected Tags Pills */}
-                  {selectedTags.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5 pb-1">
-                      {selectedTags.map((tag) => (
-                        <span
-                          key={tag}
-                          className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[11px] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--ink-primary)] select-none"
-                        >
-                          <span>{tag}</span>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveTag(tag)}
-                            className="hover:text-red-500 transition-colors cursor-pointer"
-                          >
-                            <X className="h-3 w-3" />
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Tag Input */}
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={tagInput}
-                      onChange={(e) => setTagInput(e.target.value)}
-                      onKeyDown={handleKeyDownTag}
-                      placeholder="Type a tag and press Enter..."
-                      className="flex-1 min-w-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs text-[var(--ink-primary)] focus:outline-none focus:border-[var(--ink-primary)] placeholder-[var(--ink-faint)]"
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => handleAddTag(tagInput)}
-                      disabled={!tagInput.trim()}
-                    >
-                      Add Tag
-                    </Button>
-                  </div>
-
-                  {/* Popular Suggested Tags */}
-                  <div className="pt-1 flex flex-wrap items-center gap-1.5 sm:gap-1 text-[11px] font-mono text-[var(--ink-muted)]">
-                    <span className="text-[10px] text-[var(--ink-faint)] mr-0.5">Suggestions:</span>
-                    {POPULAR_SUGGESTIONS.map((sug) => {
-                      const isAdded = selectedTags.some((t) => t.toLowerCase() === sug.toLowerCase())
-                      return (
-                        <button
-                          key={sug}
-                          type="button"
-                          onClick={() => handleAddTag(sug)}
-                          disabled={isAdded}
-                          className={`rounded px-2 py-1 sm:px-1.5 sm:py-0.5 transition-colors cursor-pointer text-[11px] sm:text-[10px] ${
-                            isAdded
-                              ? 'opacity-40 cursor-default'
-                              : 'bg-[var(--bg-subtle)] hover:bg-[var(--border-subtle)] text-[var(--ink-secondary)]'
-                          }`}
-                        >
-                          +{sug}
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-              </div>
-
-              {/* Section 3: Serialization Parameters */}
-              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 sm:p-6 space-y-4 sm:space-y-5 shadow-2xs">
-                <div className="pb-2.5 sm:pb-3 border-b border-[var(--border-subtle)]">
-                  <h2 className="font-serif text-sm sm:text-base font-semibold text-[var(--ink-primary)]">
-                    Serialization Parameters
-                  </h2>
-                  <p className="font-serif italic text-[11px] sm:text-xs text-[var(--ink-muted)] mt-0.5">
-                    Choose how your manuscript will be released to readers
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4">
-                  {/* Publication Status Dropdown */}
-                  <div>
-                    <label className="block text-[11px] sm:text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)] mb-1 sm:mb-1.5">
-                      Publication Status
-                    </label>
-                    <DropdownSelect
-                      options={STATUS_OPTIONS}
-                      value={status}
-                      onChange={(val) => setStatus(val as any)}
-                      size="md"
-                    />
-                  </div>
-
-                  {/* Catalog Visibility Dropdown */}
-                  <div>
-                    <label className="block text-[11px] sm:text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)] mb-1 sm:mb-1.5">
-                      Catalog Visibility
-                    </label>
-                    <DropdownSelect
-                      options={VISIBILITY_OPTIONS}
-                      value={visibility}
-                      onChange={(val) => setVisibility(val as any)}
-                      size="md"
-                    />
-                  </div>
-                </div>
-
-                {/* Mature Content Switch */}
-                <label className="pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between gap-3 cursor-pointer">
-                  <div className="min-w-0">
-                    <p className="text-xs font-medium text-[var(--ink-primary)]">Mature Content (18+)</p>
-                    <p className="text-[11px] text-[var(--ink-muted)]">Flag if work contains adult themes or explicit violence.</p>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={isMature}
-                    onChange={(e) => setIsMature(e.target.checked)}
-                    className="h-4 w-4 rounded border-[var(--border-strong)] accent-black cursor-pointer shrink-0"
-                  />
+        {/* Single Clean Form Card */}
+        <form
+          onSubmit={handleSubmit}
+          className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 sm:p-5 shadow-2xs space-y-4"
+        >
+          <div className="flex flex-col lg:flex-row gap-5 lg:gap-6 items-start">
+            {/* Core Details (First on mobile, right of cover on desktop) */}
+            <div className="order-1 lg:order-2 flex-1 w-full min-w-0 space-y-3">
+              <div>
+                <label className="block text-[11px] sm:text-xs font-medium text-[var(--ink-primary)] mb-1">
+                  Story Title <span className="text-red-500">*</span>
                 </label>
+                <input
+                  type="text"
+                  required
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="Untitled Story"
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 sm:py-2 font-serif text-sm sm:text-base text-[var(--ink-primary)] focus:outline-none focus:border-[var(--ink-primary)] placeholder-[var(--ink-faint)] transition-colors"
+                />
               </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] sm:text-xs font-medium text-[var(--ink-primary)] mb-1">
+                    Category <span className="text-red-500">*</span>
+                  </label>
+                  <Combobox
+                    options={categoryOptions}
+                    value={category}
+                    onChange={handleCategoryChange}
+                    placeholder="Select category (required)..."
+                    size="sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] sm:text-xs font-medium text-[var(--ink-primary)] mb-1">
+                    Primary Genre <span className="text-red-500">*</span>
+                  </label>
+                  <Combobox
+                    options={genreOptions}
+                    value={genre}
+                    onChange={handleGenreChange}
+                    placeholder="Select genre (required)..."
+                    size="sm"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-[11px] sm:text-xs font-medium text-[var(--ink-primary)]">
+                    Synopsis <span className="text-red-500">*</span>
+                  </label>
+                  <span
+                    className={`text-[11px] ${
+                      synopsisWords === 0
+                        ? 'text-[var(--ink-muted)]'
+                        : synopsisWords >= MIN_SYNOPSIS_WORDS
+                        ? 'text-emerald-600 dark:text-emerald-400 font-medium'
+                        : 'text-amber-600 dark:text-amber-400 font-medium'
+                    }`}
+                  >
+                    {synopsisWords}/{MIN_SYNOPSIS_WORDS} words min
+                  </span>
+                </div>
+                <textarea
+                  rows={3}
+                  required
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Write a compelling synopsis for readers (at least 50 words recommended for 100% Story Health)..."
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-2.5 text-xs text-[var(--ink-primary)] leading-relaxed focus:outline-none focus:border-[var(--ink-primary)] placeholder-[var(--ink-faint)] transition-colors resize-y"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-[11px] sm:text-xs font-medium text-[var(--ink-primary)]">
+                  Tags <span className="font-normal text-[var(--ink-muted)]">(Optional)</span>
+                </label>
+
+                {selectedTags.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    {selectedTags.map((tag) => (
+                      <span
+                        key={tag}
+                        className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] bg-[var(--bg-subtle)] border border-[var(--border-subtle)] text-[var(--ink-primary)]"
+                      >
+                        <span>{tag}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveTag(tag)}
+                          className="hover:text-red-500 cursor-pointer"
+                        >
+                          <X className="h-2.5 w-2.5" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={tagInput}
+                    onChange={(e) => setTagInput(e.target.value)}
+                    onKeyDown={handleKeyDownTag}
+                    placeholder="Add a tag and press Enter..."
+                    className="flex-1 min-w-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs text-[var(--ink-primary)] focus:outline-none focus:border-[var(--ink-primary)] placeholder-[var(--ink-faint)]"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleAddTag(tagInput)}
+                    disabled={!tagInput.trim()}
+                  >
+                    Add
+                  </Button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1">
+                  {POPULAR_SUGGESTIONS.map((sug) => {
+                    const isAdded = selectedTags.some((t) => t.toLowerCase() === sug.toLowerCase())
+                    return (
+                      <button
+                        key={sug}
+                        type="button"
+                        onClick={() => handleAddTag(sug)}
+                        disabled={isAdded}
+                        className={`rounded px-1.5 py-0.5 text-[10.5px] transition-colors cursor-pointer ${
+                          isAdded
+                            ? 'opacity-40 cursor-default'
+                            : 'bg-[var(--bg-subtle)] hover:bg-[var(--border-subtle)] text-[var(--ink-secondary)]'
+                        }`}
+                      >
+                        +{sug}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+
+              {/* Distinct Tinted Card for Publishing & Extra Options */}
+              <ManuscriptMoreOptionsCard
+                subtitle={subtitle}
+                onSubtitleChange={setSubtitle}
+                language={language}
+                onLanguageChange={setLanguage}
+                status={status}
+                onStatusChange={setStatus}
+                visibility={visibility}
+                onVisibilityChange={setVisibility}
+                isMature={isMature}
+                onIsMatureChange={setIsMature}
+                languageOptions={LANGUAGE_OPTIONS}
+                statusOptions={STATUS_OPTIONS}
+                visibilityOptions={VISIBILITY_OPTIONS}
+              />
             </div>
 
-            {/* Right Column: Cover Artwork (4-5 cols) */}
-            <aside className="order-2 min-w-0 lg:col-span-5 xl:col-span-4 lg:sticky lg:top-20 space-y-4 sm:space-y-6">
-              {/* Cover Artwork Card */}
-              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 sm:p-6 space-y-3.5 sm:space-y-4 shadow-2xs">
-                <div className="pb-2.5 sm:pb-3 border-b border-[var(--border-subtle)]">
-                  <h2 className="font-serif text-sm sm:text-base font-semibold text-[var(--ink-primary)]">
-                    Cover Artwork
-                  </h2>
-                  <p className="font-serif italic text-[11px] sm:text-xs text-[var(--ink-muted)] mt-0.5">
-                    {!cover
-                      ? 'No cover selected. Upload custom artwork or restore the default cover.'
-                      : cover === defaultBookCover || cover.includes('default-book-cover')
-                      ? 'Default editorial cover active. Upload custom artwork or keep the default.'
-                      : 'Custom cover artwork selected for your manuscript.'}
-                  </p>
-                </div>
-
-                <CloudinaryImageUpload
-                  label="Cover Artwork"
-                  currentImageUrl={cover}
-                  onImageUploaded={(url) => setCover(url)}
-                  onImageRemoved={() => {
-                    setCover('')
-                    showToast('Cover removed — upload custom art or restore default cover anytime.', 'info')
-                  }}
-                  folder="covers"
-                  recommendedDimensions="512 × 763 px"
-                  aspectRatioHint="Portrait"
-                  maxSizeMb={10}
-                  allowPlatformPicker={true}
-                />
-
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-[var(--ink-muted)] pt-1">
-                  {!cover ? (
-                    <span className="text-[var(--ink-muted)]">
-                      No preview selected (default cover applies on save)
-                    </span>
-                  ) : cover === defaultBookCover || cover.includes('default-book-cover') ? (
-                    <span className="text-emerald-600 dark:text-emerald-400 font-medium">
-                      ✓ Default editorial cover active
-                    </span>
-                  ) : (
-                    <span>Custom artwork selected</span>
-                  )}
-                  {(!cover || (cover !== defaultBookCover && !cover.includes('default-book-cover'))) && (
-                    <button
-                      type="button"
-                      onClick={() => setCover(defaultBookCover)}
-                      className="text-[var(--ink-muted)] hover:text-[var(--ink-primary)] underline cursor-pointer"
-                    >
-                      {!cover ? 'Use Default Cover' : 'Reset to Default Cover'}
-                    </button>
-                  )}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)] mb-1">
-                    Or External Image URL
-                  </label>
-                  <input
-                    type="text"
-                    value={!cover || cover === defaultBookCover || cover.includes('default-book-cover') ? '' : cover}
-                    onChange={(e) => setCover(e.target.value)}
-                    placeholder="https://..."
-                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs font-mono text-[var(--ink-muted)] focus:outline-none focus:border-[var(--ink-primary)]"
-                  />
-                </div>
-              </div>
+            {/* Cover Uploader (Generous portrait size; default cover cannot be removed) */}
+            <aside className="order-2 lg:order-1 w-56 sm:w-64 lg:w-72 mx-auto lg:mx-0 shrink-0 lg:sticky lg:top-20 space-y-2">
+              <CloudinaryImageUpload
+                label="Cover"
+                currentImageUrl={cover}
+                coverMaxWidthClass="max-w-[230px] sm:max-w-[280px]"
+                deferUpload={true}
+                allowRemove={!isDefaultCover}
+                onFileSelected={(file, previewUrl) => {
+                  setPendingCoverFile(file)
+                  setCover(previewUrl)
+                }}
+                onImageUploaded={(url) => {
+                  // Library image URL selected — do not queue for re-upload
+                  setPendingCoverFile(null)
+                  setCover(url)
+                }}
+                onImageRemoved={() => {
+                  if (isDefaultCover) return
+                  setPendingCoverFile(null)
+                  setCover(defaultBookCover)
+                  showToast('Custom cover removed — default cover active.')
+                }}
+                folder="covers"
+                recommendedDimensions="512 × 763 px"
+                aspectRatioHint="Portrait"
+                maxSizeMb={10}
+                allowPlatformPicker={true}
+              />
             </aside>
+          </div>
 
-            {/* Form CTA Actions */}
-            <div className="order-3 min-w-0 lg:col-span-7 xl:col-span-8 pt-4 sm:pt-6 border-t border-[var(--border-subtle)] flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2.5 sm:gap-3">
+          {/* Clean Action Footer */}
+          <div className="pt-3 border-t border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <span className="text-xs text-[var(--ink-muted)]">
+              {!isReady
+                ? `Add ${missingFields.join(', ')} to continue.`
+                : 'Starts safely as a Private Draft.'}
+            </span>
+
+            <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={!hasUnsavedChanges || isSubmitting}
+                onClick={() => {
+                  flushDraftState()
+                  showToast('Form reset.')
+                }}
+                leftIcon={<RotateCcw className="h-3.5 w-3.5" />}
+                className="w-full sm:w-auto h-9 text-xs"
+              >
+                Reset
+              </Button>
+
               <Link to="/write" className="no-underline block w-full sm:w-auto shrink-0">
-                <Button type="button" variant="outline" size="md" className="w-full sm:w-auto h-9 sm:min-h-10 text-xs sm:text-sm">
+                <Button type="button" variant="outline" size="sm" className="w-full sm:w-auto h-9 text-xs">
                   Cancel
                 </Button>
               </Link>
@@ -651,19 +611,53 @@ function CreateWorkPage() {
               <Button
                 type="submit"
                 variant="primary"
-                size="md"
+                size="sm"
                 isLoading={isSubmitting}
-                disabled={!title.trim() || !category.trim() || !genre.trim() || isSubmitting}
-                className="w-full sm:w-auto min-h-9.5 sm:min-h-10 h-auto py-2 sm:py-2.5 px-4 sm:px-5 text-xs sm:text-sm whitespace-normal sm:whitespace-nowrap text-center shrink-0"
+                disabled={!title.trim() || !category.trim() || !genre.trim() || !description.trim() || isSubmitting}
+                className="w-full sm:w-auto min-h-9 h-auto py-2 px-4 text-xs sm:text-sm whitespace-normal sm:whitespace-nowrap text-center shrink-0"
               >
                 <span>Bind Manuscript &amp; Begin Chapter 1</span>
               </Button>
             </div>
           </div>
         </form>
-
-        {/* Global Manuscript Import & Review Modals are mounted in __root.tsx */}
       </div>
+
+      {/* Unsaved Changes Confirmation Modal */}
+      <Modal
+        isOpen={navBlocker.status === 'blocked'}
+        onClose={() => navBlocker.reset?.()}
+        title="Discard unsaved manuscript?"
+        description="If you go back now, all entered details and your selected cover image will be lost."
+        size="sm"
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => navBlocker.reset?.()}
+            >
+              Keep Editing
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              size="sm"
+              onClick={() => {
+                flushDraftState()
+                navBlocker.proceed?.()
+              }}
+            >
+              Discard &amp; Go Back
+            </Button>
+          </div>
+        }
+      >
+        <p className="text-xs text-[var(--ink-secondary)] leading-relaxed">
+          Nothing has been saved or uploaded yet. Leaving this page will clear your current draft inputs.
+        </p>
+      </Modal>
     </div>
   )
 }
