@@ -2,6 +2,35 @@ import { escapeTelegramHtml } from '../lib/telegram.ts'
 import { createAdminClient } from '../lib/supabase/server.ts'
 import { formatRelativeTimestamp } from '../lib/utils.ts'
 
+export type StoryMetricField = 'view_count' | 'impression_count' | 'save_count' | 'like_count'
+
+export interface StoryMetricAdjustment {
+  metric: 'views' | 'impressions' | 'saves' | 'likes'
+  field: StoryMetricField
+  mode: 'delta' | 'set'
+  value: number
+}
+
+export interface TelegramBotMenuCommand {
+  command: string
+  description: string
+}
+
+/**
+ * Canonical list of Telegram left-side menu commands (registered via Bot API `setMyCommands`).
+ * Note: Telegram only allows lowercase a-z, 0-9, and underscores in menu command names.
+ */
+export const TELEGRAM_BOT_MENU_COMMANDS: TelegramBotMenuCommand[] = [
+  { command: 'hatchpen_comm', description: 'Show all HatchPen admin commands & examples' },
+  { command: 'story_metrics', description: 'Get story views, impressions, likes & saves' },
+  { command: 'update_metrics', description: 'Add, subtract, or set story views/impressions/saves/likes' },
+  { command: 'total_users', description: 'Show total Prod/Staging/Mock users & stories' },
+  { command: 'users_details', description: 'List latest Prod users with emails & activity' },
+  { command: 'user_lookup', description: 'Search a user by name, handle, or email' },
+  { command: 'contestants', description: 'List active contest contestants & their works' },
+  { command: 'contest_add', description: 'Increase active contest participant count' },
+]
+
 export type ParsedTelegramCommand =
   | { type: 'help' }
   | { type: 'total_users' }
@@ -10,18 +39,70 @@ export type ParsedTelegramCommand =
   | { type: 'user_lookup'; query: string }
   | { type: 'contestants' }
   | { type: 'increase_participants'; delta: number }
+  | { type: 'update_metrics'; query: string; adjustments: StoryMetricAdjustment[] }
+
+const METRIC_ALIAS_MAP: Record<string, { metric: StoryMetricAdjustment['metric']; field: StoryMetricField }> = {
+  view: { metric: 'views', field: 'view_count' },
+  views: { metric: 'views', field: 'view_count' },
+  impression: { metric: 'impressions', field: 'impression_count' },
+  impressions: { metric: 'impressions', field: 'impression_count' },
+  imp: { metric: 'impressions', field: 'impression_count' },
+  imps: { metric: 'impressions', field: 'impression_count' },
+  save: { metric: 'saves', field: 'save_count' },
+  saves: { metric: 'saves', field: 'save_count' },
+  bookmark: { metric: 'saves', field: 'save_count' },
+  bookmarks: { metric: 'saves', field: 'save_count' },
+  like: { metric: 'likes', field: 'like_count' },
+  likes: { metric: 'likes', field: 'like_count' },
+  heart: { metric: 'likes', field: 'like_count' },
+  hearts: { metric: 'likes', field: 'like_count' },
+}
+
+function parseStoryMetricAdjustments(rawArgs: string): { query: string; adjustments: StoryMetricAdjustment[] } {
+  let remaining = rawArgs.trim()
+  const parsedAdjustments: StoryMetricAdjustment[] = []
+  const tailPattern = /(?:^|\s)(views?|impressions?|imps?|saves?|bookmarks?|likes?|hearts?)\s*([+-=])?(\d+)$/i
+
+  while (remaining) {
+    const match = remaining.match(tailPattern)
+    if (!match) break
+    const alias = match[1].toLowerCase()
+    const op = match[2] || '='
+    const num = Number.parseInt(match[3], 10)
+    const mapping = METRIC_ALIAS_MAP[alias]
+    if (!mapping || !Number.isFinite(num)) break
+
+    parsedAdjustments.push({
+      metric: mapping.metric,
+      field: mapping.field,
+      mode: op === '+' || op === '-' ? 'delta' : 'set',
+      value: op === '-' ? -num : num,
+    })
+
+    remaining = remaining.slice(0, match.index ?? 0).trim()
+  }
+
+  return {
+    query: remaining.replace(/[,:;]+$/, '').trim(),
+    adjustments: parsedAdjustments.reverse(),
+  }
+}
 
 /**
  * Parses incoming Telegram messages strictly by explicit command syntax.
- * Story metrics only match when the text ends with `-metrics`.
- * User details lookup matches when ending with `-user`.
+ * Supports both left-menu slash commands (`/story_metrics ...`, `/update_metrics ...`)
+ * and classic shorthand (`<story>-metrics`, `<name>-user`).
  */
 export function parseTelegramCommand(rawText: string | null | undefined): ParsedTelegramCommand | null {
   const trimmed = String(rawText || '').trim()
   if (!trimmed) return null
 
-  // Strip optional Telegram bot mention suffix like `/hatchpen_comm@hatchpen_bots`
-  const withoutMention = trimmed.replace(/@[a-z0-9_]+$/i, '').trim()
+  // Strip optional Telegram bot mention suffix (e.g. `/cmd@hatchpen_bots args` or `/cmd args@hatchpen_bots`)
+  // while preserving email addresses like `user@gmail.com` (which contain a dot after `@`).
+  const withoutMention = trimmed
+    .replace(/^(\/[a-z0-9_-]+|[a-z0-9_-]+)@[a-z0-9_]+(?=\s|$)/i, '$1')
+    .replace(/@[a-z0-9_]+$/i, '')
+    .trim()
   const lower = withoutMention.toLowerCase()
 
   if (
@@ -73,6 +154,34 @@ export function parseTelegramCommand(rawText: string | null | undefined): Parsed
 
   const normalizedLeading = withoutMention.replace(/^\/+/, '').trim()
 
+  const updateMetricsMatch = normalizedLeading.match(
+    /^(?:update[-_ ]?metrics|set[-_ ]?metrics|edit[-_ ]?metrics|metrics?[-_ ]?update|adjust[-_ ]?metrics)(?:\s+([\s\S]+))?$/i
+  )
+  if (updateMetricsMatch) {
+    const rawArgs = (updateMetricsMatch[1] || '').trim()
+    if (!rawArgs) {
+      return { type: 'update_metrics', query: '', adjustments: [] }
+    }
+    const { query, adjustments } = parseStoryMetricAdjustments(rawArgs)
+    return { type: 'update_metrics', query, adjustments }
+  }
+
+  const storyMetricsSlashMatch = normalizedLeading.match(/^story[-_ ]metrics(?:\s+([\s\S]+))?$/i)
+  if (storyMetricsSlashMatch) {
+    return {
+      type: 'story_metrics',
+      query: (storyMetricsSlashMatch[1] || '').trim(),
+    }
+  }
+
+  const userLookupSlashMatch = normalizedLeading.match(/^user[-_ ]lookup(?:\s+([\s\S]+))?$/i)
+  if (userLookupSlashMatch) {
+    return {
+      type: 'user_lookup',
+      query: (userLookupSlashMatch[1] || '').trim(),
+    }
+  }
+
   const increaseMatch = normalizedLeading.match(
     /^(?:contest[-_ ]?add|add[-_ ]?participants|participants[-_ ]?add|increase[-_ ]?participants|contest[-_ ]?boost)(?:\s+([+-]?\d+))?$/i
   )
@@ -103,33 +212,54 @@ export function parseTelegramCommand(rawText: string | null | undefined): Parsed
   return null
 }
 
+function buildUpdateMetricsUsageMessage(): string {
+  return [
+    '✏️ <b>Update Story Metrics Usage</b>',
+    '',
+    '<code>/update_metrics &lt;story-name-or-slug&gt; &lt;metric&gt; &lt;+N | -N | =N&gt;</code>',
+    '',
+    '• <b>Metrics:</b> <code>views</code>, <code>impressions</code>, <code>saves</code>, <code>likes</code>',
+    '• <b>Modes:</b> <code>+N</code> add · <code>-N</code> subtract · <code>=N</code> set exact',
+    '',
+    '<b>Examples:</b>',
+    '• <code>/update_metrics apartment-407 views +50</code>',
+    '• <code>/update_metrics mahira unbecoming likes -5</code>',
+    '• <code>/update_metrics apartment-407 views +20 likes +5 saves +2 impressions +100</code>',
+    '• <code>/update_metrics apartment-407 saves =40</code>',
+  ].join('\n')
+}
+
 function buildHelpMessage(): string {
   return [
     '🛠 <b>HatchPen Admin Bot Commands</b>',
     '',
-    '1. <code>hatchpen-comm</code>',
+    '1. <code>/hatchpen_comm</code>',
     '   Show all available bot commands.',
     '',
-    '2. <code>&lt;story-name&gt;-metrics</code>',
+    '2. <code>/story_metrics &lt;story-name&gt;</code> <i>(or <code>&lt;story&gt;-metrics</code>)</i>',
     '   Get Views, Impressions, Likes, Saves, Comments &amp; Chapters for a story.',
-    '   <i>Example:</i> <code>mahira unbecoming-metrics</code> or <code>apartment-407-metrics</code>',
+    '   <i>Example:</i> <code>/story_metrics apartment-407</code>',
     '',
-    '3. <code>total-users</code>',
+    '3. <code>/update_metrics &lt;story&gt; &lt;metric&gt; &lt;+N|-N|=N&gt;</code>',
+    '   Increase, decrease, or set Views, Impressions, Saves &amp; Likes.',
+    '   <i>Example:</i> <code>/update_metrics apartment-407 views +50 likes -2</code>',
+    '',
+    '4. <code>/total_users</code>',
     '   Total users breakdown (Prod, Staging, Mock, Online/Today, Stories).',
     '',
-    '4. <code>users-details</code>',
+    '5. <code>/users_details</code>',
     '   List latest Prod users with name, @username, email &amp; activity.',
     '',
-    '5. <code>&lt;name-or-email&gt;-user</code>',
+    '6. <code>/user_lookup &lt;name-or-email&gt;</code> <i>(or <code>&lt;name&gt;-user</code>)</i>',
     '   Search specific user details &amp; their published stories.',
-    '   <i>Example:</i> <code>shreya-user</code>',
+    '   <i>Example:</i> <code>/user_lookup shreya</code>',
     '',
-    '6. <code>contestants</code> <i>(or <code>contest-works</code>)</i>',
+    '7. <code>/contestants</code> <i>(or <code>contest-works</code>)</i>',
     '   Show all registered contestants, their works, likes &amp; status for the active contest.',
     '',
-    '7. <code>contest-add &lt;count&gt;</code> <i>(or <code>increase-participants &lt;count&gt;</code>)</i>',
+    '8. <code>/contest_add &lt;count&gt;</code> <i>(or <code>contest-add &lt;count&gt;</code>)</i>',
     '   Increase the displayed participant count for the active contest.',
-    '   <i>Example:</i> <code>contest-add 5</code>',
+    '   <i>Example:</i> <code>/contest_add 5</code>',
   ].join('\n')
 }
 
@@ -618,6 +748,149 @@ async function handleIncreaseParticipantsCommand(admin: any, delta: number): Pro
   ].join('\n')
 }
 
+async function handleUpdateMetricsCommand(
+  admin: any,
+  rawQuery: string,
+  adjustments: StoryMetricAdjustment[]
+): Promise<string> {
+  const cleanQuery = rawQuery.replace(/\s+/g, ' ').trim()
+  if (!cleanQuery || !Array.isArray(adjustments) || adjustments.length === 0) {
+    return buildUpdateMetricsUsageMessage()
+  }
+
+  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanQuery)
+  const spacedPattern = cleanQuery.replace(/[-_]+/g, ' ').replace(/[%_,]/g, ' ').trim()
+  const slugPattern = cleanQuery
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+
+  const orClauses: string[] = []
+  if (isUuid) {
+    orClauses.push(`id.eq.${cleanQuery}`)
+  }
+  orClauses.push(`title.ilike.%${spacedPattern || cleanQuery}%`)
+  if (slugPattern) {
+    orClauses.push(`slug.ilike.%${slugPattern}%`)
+  }
+
+  const { data: rows, error: findErr } = await admin
+    .from('works')
+    .select('id, title, slug, view_count, impression_count, save_count, like_count, profiles:author_id(display_name, username)')
+    .or(orClauses.join(','))
+    .order('view_count', { ascending: false })
+    .limit(5)
+
+  if (findErr) {
+    return `❌ Story lookup failed: ${escapeTelegramHtml(findErr.message)}`
+  }
+  if (!Array.isArray(rows) || rows.length === 0) {
+    return `❌ Koi story nahi mili <code>${escapeTelegramHtml(cleanQuery)}</code> naam se.`
+  }
+
+  // Prefer exact ID, exact title, or exact slug match first
+  const sorted = [...rows].sort((a: any, b: any) => {
+    const aExact =
+      a.id === cleanQuery ||
+      String(a.title || '').toLowerCase() === spacedPattern.toLowerCase() ||
+      String(a.slug || '').toLowerCase() === slugPattern
+    const bExact =
+      b.id === cleanQuery ||
+      String(b.title || '').toLowerCase() === spacedPattern.toLowerCase() ||
+      String(b.slug || '').toLowerCase() === slugPattern
+    if (aExact !== bExact) return aExact ? -1 : 1
+    return Number(b.view_count || 0) - Number(a.view_count || 0)
+  })
+
+  const target = sorted[0]
+  const nextValues: Record<StoryMetricField, number> = {
+    view_count: Math.max(0, Number(target.view_count || 0)),
+    impression_count: Math.max(0, Number(target.impression_count || 0)),
+    save_count: Math.max(0, Number(target.save_count || 0)),
+    like_count: Math.max(0, Number(target.like_count || 0)),
+  }
+  const previousSnapshot: Record<string, number> = {}
+  const updatePayload: Partial<Record<StoryMetricField, number>> = {}
+  const changedFields = new Set<StoryMetricField>()
+
+  for (const adj of adjustments) {
+    if (!(adj.field in previousSnapshot)) {
+      previousSnapshot[adj.field] = nextValues[adj.field]
+    }
+    const base = nextValues[adj.field]
+    const computed = adj.mode === 'set' ? adj.value : base + adj.value
+    const clamped = Math.max(0, Math.round(computed))
+    nextValues[adj.field] = clamped
+    updatePayload[adj.field] = clamped
+    changedFields.add(adj.field)
+  }
+
+  const MAX_METRIC = 100_000_000
+  for (const [k, v] of Object.entries(updatePayload)) {
+    if (typeof v !== 'number' || !Number.isFinite(v) || v > MAX_METRIC) {
+      return `❌ Value out of range for ${escapeTelegramHtml(k)} (max ${MAX_METRIC.toLocaleString('en-IN')}).`
+    }
+  }
+
+  // Update ONLY metric columns so last_edited_at / updated_at remain untouched
+  const { error: updateErr } = await admin
+    .from('works')
+    .update(updatePayload)
+    .eq('id', target.id)
+
+  if (updateErr) {
+    return `❌ Metrics update failed: ${escapeTelegramHtml(updateErr.message)}`
+  }
+
+  try {
+    await admin.from('audit_logs').insert({
+      actor_id: null,
+      action: 'telegram_admin_adjust_metrics',
+      entity_type: 'work',
+      entity_id: target.id,
+      metadata: {
+        workTitle: target.title,
+        previous: previousSnapshot,
+        next: updatePayload,
+        adjustedAt: new Date().toISOString(),
+      },
+    })
+  } catch {}
+
+  try {
+    const worksMod = await import('./works.ts')
+    worksMod.clearPublicWorkCache?.(target.slug || target.id)
+    worksMod.invalidateAllWorkCaches?.(target.id)
+  } catch {}
+
+  const labels: Record<StoryMetricField, string> = {
+    view_count: 'Views',
+    impression_count: 'Impressions',
+    save_count: 'Saves',
+    like_count: 'Likes',
+  }
+
+  const authorName = escapeTelegramHtml(target.profiles?.display_name || 'HatchPen Author')
+  const authorHandle = target.profiles?.username ? ` (@${escapeTelegramHtml(target.profiles.username)})` : ''
+  const handle = target.slug || target.id
+  const link = `https://hatchpen.com/works/${encodeURIComponent(handle)}`
+
+  const changeLines = Array.from(changedFields).map((field) => {
+    const prev = previousSnapshot[field] ?? 0
+    const next = nextValues[field]
+    const diff = next - prev
+    const diffLabel = diff >= 0 ? `+${diff.toLocaleString('en-IN')}` : diff.toLocaleString('en-IN')
+    return `• <b>${labels[field]}:</b> ${prev.toLocaleString('en-IN')} → <b>${next.toLocaleString('en-IN')}</b> (${diffLabel})`
+  })
+
+  return [
+    `✅ <b>Metrics Updated — ${escapeTelegramHtml(target.title || 'Untitled')}</b>`,
+    `• <b>Author:</b> ${authorName}${authorHandle}`,
+    ...changeLines,
+    `• <b>Link:</b> ${escapeTelegramHtml(link)}`,
+  ].join('\n')
+}
+
 export async function handleTelegramBotCommand(
   rawText: string,
   deps: {
@@ -639,9 +912,41 @@ export async function handleTelegramBotCommand(
     }
   }
 
+  if (parsed.type === 'update_metrics' && (!parsed.query || parsed.adjustments.length === 0)) {
+    return {
+      handled: true,
+      commandType: 'update_metrics',
+      replyHtml: buildUpdateMetricsUsageMessage(),
+    }
+  }
+
+  if (parsed.type === 'story_metrics' && !parsed.query) {
+    return {
+      handled: true,
+      commandType: 'story_metrics',
+      replyHtml: 'ℹ️ Usage: <code>/story_metrics &lt;story-name-or-slug&gt;</code>\n<i>Example:</i> <code>/story_metrics apartment-407</code>',
+    }
+  }
+
+  if (parsed.type === 'user_lookup' && !parsed.query) {
+    return {
+      handled: true,
+      commandType: 'user_lookup',
+      replyHtml: 'ℹ️ Usage: <code>/user_lookup &lt;name-username-or-email&gt;</code>\n<i>Example:</i> <code>/user_lookup shreya</code>',
+    }
+  }
+
   const admin = deps.adminClient || createAdminClient()
   const env = deps.env || (typeof process !== 'undefined' ? process.env : {})
   const fetchImpl = deps.fetchImpl || fetch
+
+  if (parsed.type === 'update_metrics') {
+    return {
+      handled: true,
+      commandType: 'update_metrics',
+      replyHtml: await handleUpdateMetricsCommand(admin, parsed.query, parsed.adjustments),
+    }
+  }
 
   if (parsed.type === 'contestants') {
     return {

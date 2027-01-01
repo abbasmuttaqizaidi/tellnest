@@ -1641,3 +1641,169 @@ test('Admin Unregistered Winner Declaration: Admin can declare and clear ANY pla
   assert.equal(publicPageSrc.includes('Sparkles'), false)
   assert.equal(sectionSrc.includes('Sparkles'), false)
 })
+
+test('AdminContestsSection: Active Participants includes month filter dropdown reusing DropdownSelect', () => {
+  const sectionSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/admin/AdminContestsSection.tsx'),
+    'utf8'
+  )
+
+  assert.ok(sectionSrc.includes('DropdownSelect'), 'Must reuse DropdownSelect from design-system')
+  assert.ok(sectionSrc.includes('participantMonthOptions'), 'Must build participant month options')
+  assert.ok(sectionSrc.includes('selectedParticipantMonth'), 'Must track selected participant month state')
+  assert.ok(sectionSrc.includes('getUtcMonthKey'), 'Must group entries by UTC YYYY-MM month key')
+  assert.ok(sectionSrc.includes('All Months'), 'Must include All Months option')
+  assert.ok(sectionSrc.includes('Show All Months'), 'Empty filtered month must provide quick reset to All Months')
+  assert.ok(sectionSrc.includes('displayedActiveParticipantsCount'), 'Header count must reflect selected month filter')
+  assert.ok(sectionSrc.includes('formatEntryDate'), 'Entries should display submitted date for month verification')
+  assert.equal(sectionSrc.includes('Sparkles'), false, 'Must not introduce Sparkles icons')
+})
+
+test('Admin Story Health: contests overview, candidate search, and admin works compute and display StoryHealthBadge', async () => {
+  const longSynopsis = Array.from({ length: 55 }, (_, i) => `word${i + 1}`).join(' ')
+  const mockClient = {
+    from(table) {
+      if (table === 'contests') {
+        return {
+          select() { return this },
+          eq() { return this },
+          order() { return this },
+          limit() { return this },
+          maybeSingle: async () => ({
+            data: {
+              id: 'contest-health-1',
+              title: 'Health Test Contest',
+              status: 'active',
+              start_date: '2027-01-01T00:00:00.000Z',
+              end_date: '2027-01-31T23:59:59.999Z',
+              winner_work_id: 'w-incomplete',
+              participant_boost_count: 0,
+            },
+            error: null,
+          }),
+        }
+      }
+      if (table === 'contest_entries') {
+        return {
+          select() { return this },
+          eq() { return this },
+          order: async () => ({
+            data: [
+              {
+                id: 'entry-1',
+                work_id: 'w-complete',
+                author_id: 'a-1',
+                upi_id: 'alice@upi',
+                submitted_at: '2026-12-18T10:00:00.000Z',
+                status: 'accepted',
+                author: { id: 'a-1', username: 'alice', display_name: 'Alice' },
+                work: {
+                  id: 'w-complete',
+                  title: 'Full Health Story',
+                  slug: 'full-health-story',
+                  cover_image_path: 'https://res.cloudinary.com/demo/image/upload/cover.webp',
+                  description: longSynopsis,
+                  like_count: 10,
+                  visibility: 'public',
+                  publication_status: 'published',
+                  status: 'completed',
+                  category: { id: 'c1', name: 'Novels' },
+                  work_genres: [{ genres: { id: 'g1', name: 'Mystery' } }],
+                  work_tags: [{ tags: { id: 't1', name: 'Suspense' } }],
+                },
+              },
+              {
+                id: 'entry-2',
+                work_id: 'w-incomplete',
+                author_id: 'a-2',
+                upi_id: 'bob@upi',
+                submitted_at: '2026-12-12T10:00:00.000Z',
+                status: 'accepted',
+                author: { id: 'a-2', username: 'bob', display_name: 'Bob' },
+                work: {
+                  id: 'w-incomplete',
+                  title: 'Short Synopsis Story',
+                  slug: 'short-synopsis-story',
+                  cover_image_path: '/default-book-cover.webp',
+                  description: 'Too short synopsis',
+                  like_count: 5,
+                  visibility: 'public',
+                  publication_status: 'published',
+                  status: 'ongoing',
+                  category: { id: 'c2', name: 'Short Stories' },
+                  work_genres: [{ genres: { id: 'g2', name: 'Drama' } }],
+                  work_tags: [],
+                },
+              },
+            ],
+            error: null,
+          }),
+        }
+      }
+      if (table === 'works') {
+        return {
+          select() { return this },
+          order() { return this },
+          or() { return this },
+          limit: async () => ({
+            data: [
+              {
+                id: 'w-complete',
+                title: 'Full Health Story',
+                slug: 'full-health-story',
+                cover_image_path: 'https://res.cloudinary.com/demo/image/upload/cover.webp',
+                description: longSynopsis,
+                like_count: 10,
+                view_count: 100,
+                visibility: 'public',
+                publication_status: 'published',
+                status: 'completed',
+                category: { id: 'c1', name: 'Novels' },
+                work_genres: [{ genres: { id: 'g1', name: 'Mystery' } }],
+                work_tags: [{ tags: { id: 't1', name: 'Suspense' } }],
+                author: { id: 'a-1', username: 'alice', display_name: 'Alice' },
+              },
+            ],
+            error: null,
+          }),
+        }
+      }
+      throw new Error(`Unexpected table: ${table}`)
+    },
+  }
+
+  const overview = await executeGetAdminContestOverview('valid-token', {
+    verifyAdminToken: () => true,
+    createAdminClient: () => mockClient,
+  })
+  const fullEntry = overview.entries.find((e) => e.work_id === 'w-complete')
+  const incEntry = overview.entries.find((e) => e.work_id === 'w-incomplete')
+  assert.equal(fullEntry?.work?.storyHealth?.percentage, 100)
+  assert.equal(fullEntry?.work?.storyHealth?.isComplete, true)
+  assert.equal(incEntry?.work?.storyHealth?.percentage, 40)
+  assert.deepEqual(incEntry?.work?.storyHealth?.missingLabels, ['Cover Photo', 'Synopsis', 'Thematic Tags'])
+  assert.equal(overview.winnerWork?.storyHealth?.percentage, 40)
+
+  const candidates = await executeSearchAdminContestWorks('valid-token', '', {
+    verifyAdminToken: () => true,
+    createAdminClient: () => mockClient,
+  })
+  assert.equal(candidates[0]?.storyHealth?.percentage, 100)
+
+  const contestSectionSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/admin/AdminContestsSection.tsx'),
+    'utf8'
+  )
+  const worksSectionSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/admin/AdminWorksSection.tsx'),
+    'utf8'
+  )
+  const badgeSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/admin/StoryHealthBadge.tsx'),
+    'utf8'
+  )
+  assert.ok(contestSectionSrc.includes('StoryHealthBadge'))
+  assert.ok(contestSectionSrc.includes('showMissingHint'))
+  assert.ok(worksSectionSrc.includes('StoryHealthBadge'))
+  assert.equal(badgeSrc.includes('Sparkles'), false)
+})

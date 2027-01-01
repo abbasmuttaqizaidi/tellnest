@@ -23,6 +23,7 @@ import { UnisexAvatar } from '../UnisexAvatar'
 import { formatHeartCount } from '../../lib/utils'
 import { formatAdminDateTime, formatRelativeTimeShort } from '../../lib/adminWorkHelpers'
 import { useAdminPanel } from './AdminPanelContext'
+import { StoryHealthBadge } from './StoryHealthBadge'
 
 export function AdminWorksSection() {
   const {
@@ -439,6 +440,7 @@ export function AdminWorksSection() {
                                 {work.categoryName}
                               </span>
                             )}
+                            <StoryHealthBadge health={work.storyHealth} />
                             <span className="px-1.5 py-0.5 text-[var(--ink-faint)]">
                               {work.chapterCount || 0} ch · {(work.wordCount || 0).toLocaleString()} w
                             </span>

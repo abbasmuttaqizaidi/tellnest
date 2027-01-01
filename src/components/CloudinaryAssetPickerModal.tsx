@@ -41,9 +41,31 @@ export const CloudinaryAssetPickerModal: React.FC<CloudinaryAssetPickerModalProp
     ? 'Choose from high-resolution, platform-defined editorial covers in Cloudinary'
     : 'Choose from cinematic landscape banners in Cloudinary'
 
-  const cacheKey = `hatchpen_cloudinary_assets_${type}`
+  const legacyCacheKey = `hatchpen_cloudinary_assets_${type}`
+  const cacheKey = `hatchpen_cloudinary_assets_v2_${type}`
+
+  const isPublicCuratedAsset = (asset: PlatformAsset) => {
+    const pid = String(asset?.publicId || '').trim().toLowerCase()
+    if (!pid) return false
+    return (
+      !pid.startsWith('stories-by-relay/') &&
+      !pid.startsWith('covers/') &&
+      !pid.startsWith('banners/') &&
+      !pid.startsWith('avatars/') &&
+      !pid.includes('/covers/') &&
+      !pid.includes('/banners/') &&
+      !pid.includes('/avatars/')
+    )
+  }
 
   const fetchAssets = async (forceRefresh = false) => {
+    // Bust legacy session cache that previously stored unfiltered user uploads
+    if (typeof window !== 'undefined') {
+      try {
+        sessionStorage.removeItem(legacyCacheKey)
+      } catch (e) {}
+    }
+
     // 1. Client-side instant cache check
     if (!forceRefresh && typeof window !== 'undefined') {
       try {
@@ -51,9 +73,13 @@ export const CloudinaryAssetPickerModal: React.FC<CloudinaryAssetPickerModalProp
         if (cachedRaw) {
           const parsed = JSON.parse(cachedRaw)
           if (Array.isArray(parsed) && parsed.length > 0) {
-            setAssets(parsed)
-            setIsLoading(false)
-            return
+            const safeAssets = parsed.filter(isPublicCuratedAsset)
+            if (safeAssets.length === parsed.length) {
+              setAssets(safeAssets)
+              setIsLoading(false)
+              return
+            }
+            sessionStorage.removeItem(cacheKey)
           }
         }
       } catch (e) {}
@@ -66,10 +92,11 @@ export const CloudinaryAssetPickerModal: React.FC<CloudinaryAssetPickerModalProp
         data: { folder: type, forceRefresh },
       })
       if (res?.assets && Array.isArray(res.assets)) {
-        setAssets(res.assets)
+        const safeAssets = res.assets.filter(isPublicCuratedAsset)
+        setAssets(safeAssets)
         if (typeof window !== 'undefined') {
           try {
-            sessionStorage.setItem(cacheKey, JSON.stringify(res.assets))
+            sessionStorage.setItem(cacheKey, JSON.stringify(safeAssets))
           } catch (e) {}
         }
       } else {

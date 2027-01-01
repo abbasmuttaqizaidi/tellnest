@@ -705,3 +705,69 @@ test('CloudinaryImageUpload: React hook imports invariant', () => {
     'CloudinaryImageUpload must import useEffect from react'
   )
 })
+
+test('Cloudinary Library Privacy: strictly excludes user-uploaded covers, banners, and avatars from platform library', async () => {
+  const { isCuratedPlatformAsset } = await import('../src/server/works.ts')
+
+  // Curated platform root assets MUST be allowed
+  assert.equal(
+    isCuratedPlatformAsset({ public_id: 'dev4aaioyxbxayhs2ffs', asset_folder: 'book_cover' }, 'book_cover'),
+    true
+  )
+  assert.equal(
+    isCuratedPlatformAsset({ public_id: 'xk2ukxr27ir4g3uw65ye', asset_folder: 'banner' }, 'banner'),
+    true
+  )
+  assert.equal(
+    isCuratedPlatformAsset({ public_id: 'dev4aaioyxbxayhs2ffs', asset_folder: 'book_cover' }, 'all'),
+    true
+  )
+
+  // Cross-folder mismatch MUST be blocked
+  assert.equal(
+    isCuratedPlatformAsset({ public_id: 'dev4aaioyxbxayhs2ffs', asset_folder: 'book_cover' }, 'banner'),
+    false
+  )
+
+  // Private user uploads landing inside asset_folder:banner MUST NEVER leak into the library picker
+  assert.equal(
+    isCuratedPlatformAsset(
+      { public_id: 'stories-by-relay/covers/xrq93vgrrvxfiwc2d25l', asset_folder: 'banner' },
+      'banner'
+    ),
+    false
+  )
+  assert.equal(
+    isCuratedPlatformAsset(
+      { public_id: 'stories-by-relay/avatars/dvbfjl3car4nvmx8w3tr', asset_folder: 'banner' },
+      'banner'
+    ),
+    false
+  )
+  assert.equal(
+    isCuratedPlatformAsset(
+      { public_id: 'stories-by-relay/banners/sp8r5qreyxcror750ewu', asset_folder: 'banner' },
+      'banner'
+    ),
+    false
+  )
+  assert.equal(
+    isCuratedPlatformAsset(
+      { public_id: 'stories-by-relay/covers/xrq93vgrrvxfiwc2d25l', asset_folder: 'book_cover' },
+      'book_cover'
+    ),
+    false
+  )
+
+  // Verify server query and client cache busting invariants
+  const worksSrc = fs.readFileSync(path.resolve('src/server/works.ts'), 'utf8')
+  const pickerSrc = fs.readFileSync(path.resolve('src/components/CloudinaryAssetPickerModal.tsx'), 'utf8')
+  assert.ok(
+    worksSrc.includes('-public_id:stories-by-relay/*') && worksSrc.includes('`v2:${folder}`'),
+    'getCloudinaryPlatformAssetsServerFn must exclude stories-by-relay/* in search query and bust old cache'
+  )
+  assert.ok(
+    pickerSrc.includes('hatchpen_cloudinary_assets_v2_') && pickerSrc.includes('sessionStorage.removeItem(legacyCacheKey)'),
+    'CloudinaryAssetPickerModal must bust legacy unfiltered sessionStorage cache and filter defensively'
+  )
+})

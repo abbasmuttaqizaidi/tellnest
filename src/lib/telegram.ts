@@ -256,3 +256,35 @@ export async function sendTelegramReply(
     return { sent: false, reason: err?.message || 'request failed' }
   }
 }
+
+/**
+ * Registers the bot's left-side chat menu commands via Telegram Bot API `setMyCommands`.
+ */
+export async function syncTelegramBotCommands(
+  commands: Array<{ command: string; description: string }>,
+  deps: TelegramDispatchDeps = {}
+): Promise<{ ok: boolean; reason?: string }> {
+  const env = deps.env || (typeof process !== 'undefined' ? process.env : {})
+  const botToken = String(env.TELEGRAM_BOT_TOKEN || '').trim()
+  if (!botToken) {
+    return { ok: false, reason: 'TELEGRAM_BOT_TOKEN not configured' }
+  }
+
+  const fetchFn = deps.fetchImpl || fetch
+  const endpoint = `https://api.telegram.org/bot${botToken}/setMyCommands`
+
+  try {
+    const res = await fetchFn(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ commands }),
+    })
+    const data = await res.json().catch(() => null)
+    if (!res.ok || !data?.ok) {
+      return { ok: false, reason: data?.description || `HTTP ${res.status}` }
+    }
+    return { ok: true }
+  } catch (err: any) {
+    return { ok: false, reason: err?.message || 'setMyCommands failed' }
+  }
+}

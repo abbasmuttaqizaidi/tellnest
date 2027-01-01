@@ -1,8 +1,32 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Trophy, RefreshCw, Award, SlidersHorizontal, Users, Copy, Check, Search, X } from 'lucide-react'
-import { Button } from '../../design-system'
+import { Button, DropdownSelect, type SelectOption } from '../../design-system'
 import { formatHeartCount } from '../../lib/utils'
 import { useAdminPanel } from './AdminPanelContext'
+import { StoryHealthBadge } from './StoryHealthBadge'
+
+function getUtcMonthKey(dateInput?: string | null): string | null {
+  if (!dateInput) return null
+  const parsed = new Date(dateInput)
+  if (Number.isNaN(parsed.getTime())) return null
+  const year = parsed.getUTCFullYear()
+  const month = String(parsed.getUTCMonth() + 1).padStart(2, '0')
+  return `${year}-${month}`
+}
+
+function formatUtcMonthLabel(monthKey: string): string {
+  const match = monthKey.match(/^(\d{4})-(\d{2})$/)
+  if (!match) return monthKey
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, 1))
+  return date.toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+}
+
+function formatEntryDate(dateInput?: string | null): string | null {
+  if (!dateInput) return null
+  const parsed = new Date(dateInput)
+  if (Number.isNaN(parsed.getTime())) return null
+  return parsed.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+}
 
 export function AdminContestsSection() {
   const {
@@ -43,6 +67,7 @@ export function AdminContestsSection() {
   const [candidateQuery, setCandidateQuery] = useState('')
   const [candidateWorks, setCandidateWorks] = useState<any[]>([])
   const [isSearchingCandidates, setIsSearchingCandidates] = useState(false)
+  const [selectedParticipantMonth, setSelectedParticipantMonth] = useState<string>('all')
 
   const registeredWorkIds = useMemo(() => {
     const ids = new Set<string>()
@@ -134,6 +159,65 @@ export function AdminContestsSection() {
       ).length
   )
   const totalPublicCount = activeParticipantsCount + Math.max(0, Number(contestBoostInput) || 0)
+
+  const allEntries = useMemo(() => adminContestData?.entries || [], [adminContestData?.entries])
+
+  const participantMonthOptions = useMemo<SelectOption[]>(() => {
+    const countsByMonth = new Map<string, number>()
+
+    for (const entry of allEntries) {
+      const monthKey = getUtcMonthKey(entry?.submitted_at)
+      if (!monthKey) continue
+      countsByMonth.set(monthKey, (countsByMonth.get(monthKey) || 0) + 1)
+    }
+
+    const activeContestMonthKey = getUtcMonthKey(adminContestData?.contest?.start_date)
+    if (activeContestMonthKey && !countsByMonth.has(activeContestMonthKey)) {
+      countsByMonth.set(activeContestMonthKey, 0)
+    }
+
+    const sortedMonthKeys = [...countsByMonth.keys()].sort((a, b) => b.localeCompare(a))
+
+    return [
+      { id: 'all', label: `All Months (${allEntries.length})` },
+      ...sortedMonthKeys.map((key) => ({
+        id: key,
+        label: `${formatUtcMonthLabel(key)} (${countsByMonth.get(key) || 0})`,
+      })),
+    ]
+  }, [allEntries, adminContestData?.contest?.start_date])
+
+  useEffect(() => {
+    if (
+      selectedParticipantMonth !== 'all' &&
+      !participantMonthOptions.some((opt) => opt.id === selectedParticipantMonth)
+    ) {
+      setSelectedParticipantMonth('all')
+    }
+  }, [participantMonthOptions, selectedParticipantMonth])
+
+  const filteredParticipantEntries = useMemo(() => {
+    const scoped =
+      selectedParticipantMonth === 'all'
+        ? allEntries
+        : allEntries.filter((e: any) => getUtcMonthKey(e?.submitted_at) === selectedParticipantMonth)
+    return [...scoped].sort(
+      (a: any, b: any) => Number(b.work?.like_count || 0) - Number(a.work?.like_count || 0)
+    )
+  }, [allEntries, selectedParticipantMonth])
+
+  const displayedActiveParticipantsCount = useMemo(() => {
+    if (selectedParticipantMonth === 'all') {
+      return (
+        adminContestData?.activeEntriesCount ??
+        allEntries.filter((e: any) => e.isActiveParticipant !== false).length
+      )
+    }
+    return filteredParticipantEntries.filter((e: any) => e.isActiveParticipant !== false).length
+  }, [selectedParticipantMonth, adminContestData?.activeEntriesCount, allEntries, filteredParticipantEntries])
+
+  const selectedMonthLabel =
+    selectedParticipantMonth === 'all' ? 'All Months' : formatUtcMonthLabel(selectedParticipantMonth)
 
   return (
     <section className="space-y-4">
@@ -497,8 +581,11 @@ export function AdminContestsSection() {
                     </p>
                   )}
                 </div>
-                <div className="text-right font-mono text-xs font-bold text-[var(--ink-primary)]">
-                  {formatHeartCount(declaredWinner.like_count || 0)} Likes
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <StoryHealthBadge health={declaredWinner.storyHealth} />
+                  <div className="text-right font-mono text-xs font-bold text-[var(--ink-primary)]">
+                    {formatHeartCount(declaredWinner.like_count || 0)} Likes
+                  </div>
                 </div>
               </div>
             </div>
@@ -586,6 +673,7 @@ export function AdminContestsSection() {
                               {w.publication_status}
                             </span>
                           )}
+                          <StoryHealthBadge health={w.storyHealth} />
                         </div>
                         <p className="text-[11px] text-[var(--ink-muted)] truncate mt-0.5">
                           by {authorLabel}
@@ -619,22 +707,33 @@ export function AdminContestsSection() {
 
         {/* PARTICIPATING ENTRIES & UPI REGISTRY */}
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 sm:p-6 space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-[var(--ink-primary)] font-serif text-base font-bold">
               <Users className="h-4 w-4 text-[var(--accent)]" />
               <h3>
-                Active Participants (
-                {adminContestData?.activeEntriesCount ??
-                  (adminContestData?.entries || []).filter((e: any) => e.isActiveParticipant !== false).length}
-                )
+                Active Participants ({displayedActiveParticipantsCount})
               </h3>
             </div>
-            <span className="text-xs font-mono text-[var(--ink-muted)]">
-              Total Public: {(adminContestData?.activeEntriesCount ?? adminContestData?.entries?.length ?? 0) + Math.max(0, Number(contestBoostInput) || 0)}
-            </span>
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="w-48 shrink-0">
+                <DropdownSelect
+                  options={participantMonthOptions}
+                  value={selectedParticipantMonth}
+                  onChange={(value) => setSelectedParticipantMonth(value)}
+                  placeholder="Filter by month"
+                  size="xs"
+                  portal={true}
+                />
+              </div>
+              <span className="text-xs font-mono text-[var(--ink-muted)] whitespace-nowrap">
+                {selectedParticipantMonth === 'all'
+                  ? `Total Public: ${totalPublicCount}`
+                  : `${filteredParticipantEntries.length} of ${allEntries.length} entries`}
+              </span>
+            </div>
           </div>
 
-          {!adminContestData?.entries || adminContestData.entries.length === 0 ? (
+          {allEntries.length === 0 ? (
             <div className="py-12 text-center rounded-lg border border-dashed border-[var(--border-subtle)] p-6 space-y-2">
               <Trophy className="h-8 w-8 text-[var(--ink-tertiary)] mx-auto" />
               <p className="font-serif text-sm text-[var(--ink-muted)]">
@@ -645,6 +744,21 @@ export function AdminContestsSection() {
                 <code className="font-mono bg-[var(--bg-subtle)] px-1 py-0.5 rounded">/writing-contests</code> page.
               </p>
             </div>
+          ) : filteredParticipantEntries.length === 0 ? (
+            <div className="py-10 text-center rounded-lg border border-dashed border-[var(--border-subtle)] p-6 space-y-3">
+              <Trophy className="h-7 w-7 text-[var(--ink-tertiary)] mx-auto" />
+              <p className="font-serif text-sm text-[var(--ink-muted)]">
+                No participants found for {selectedMonthLabel}.
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setSelectedParticipantMonth('all')}
+                className="font-mono text-xs"
+              >
+                Show All Months
+              </Button>
+            </div>
           ) : (
             <div className="overflow-x-auto rounded-lg border border-[var(--border-subtle)]">
               <table className="w-full text-left text-xs border-collapse">
@@ -652,6 +766,7 @@ export function AdminContestsSection() {
                   <tr>
                     <th className="py-2.5 px-3">Rank</th>
                     <th className="py-2.5 px-3">Manuscript</th>
+                    <th className="py-2.5 px-3">Health</th>
                     <th className="py-2.5 px-3">Author</th>
                     <th className="py-2.5 px-3">UPI ID (For Payout)</th>
                     <th className="py-2.5 px-3 text-right">Likes</th>
@@ -659,10 +774,9 @@ export function AdminContestsSection() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-subtle)] font-sans">
-                  {[...adminContestData.entries]
-                    .sort((a: any, b: any) => Number(b.work?.like_count || 0) - Number(a.work?.like_count || 0))
-                    .map((entry: any, idx: number) => {
+                  {filteredParticipantEntries.map((entry: any, idx: number) => {
                       const isWinner = adminContestData?.contest?.winner_work_id === entry.work?.id
+                      const submittedLabel = formatEntryDate(entry.submitted_at)
                       return (
                         <tr
                           key={entry.id}
@@ -684,6 +798,11 @@ export function AdminContestsSection() {
                             </a>
                             <span className="text-[10px] text-[var(--ink-tertiary)] flex flex-wrap items-center gap-1.5 mt-0.5">
                               <span>{entry.work?.category || 'Fiction'}</span>
+                              {submittedLabel && (
+                                <span className="px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] border border-[var(--border-subtle)] font-mono text-[9px] text-[var(--ink-muted)]">
+                                  {submittedLabel}
+                                </span>
+                              )}
                               {entry.work?.publication_status && (
                                 <span
                                   className={`px-1.5 py-0.5 rounded border font-mono text-[9px] uppercase font-semibold ${
@@ -701,6 +820,12 @@ export function AdminContestsSection() {
                                 </span>
                               )}
                             </span>
+                          </td>
+                          <td className="py-2.5 px-3 align-top">
+                            <StoryHealthBadge
+                              health={entry.work?.storyHealth || entry.storyHealth}
+                              showMissingHint
+                            />
                           </td>
                           <td className="py-2.5 px-3">
                             <span className="font-medium text-[var(--ink-primary)] block">

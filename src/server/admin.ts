@@ -12,6 +12,7 @@ import {
   type LoreEntity,
 } from '../lib/lore/loreParser.ts'
 import { parseLoreCsv } from '../lib/lore/csvLoreParser.ts'
+import { evaluateStoryHealth, type StoryHealthResult } from '../lib/storyHealth.ts'
 import {
   maskUpiId,
   resolvePublishAndEditDates,
@@ -2478,6 +2479,7 @@ export interface AdminWorkRow {
   contentRating?: string
   contentWarningRequired?: boolean
   categoryName?: string | null
+  storyHealth?: StoryHealthResult
   curatedCollections?: string[]
   viewCount: number
   impressionCount?: number
@@ -2530,6 +2532,7 @@ export const getAdminWorksServerFn = createServerFn({ method: 'GET' })
         title,
         slug,
         cover_image_path,
+        description,
         published_at,
         last_published_at,
         created_at,
@@ -2555,6 +2558,8 @@ export const getAdminWorksServerFn = createServerFn({ method: 'GET' })
         trending_marked_by_admin,
         curated_collections,
         category:categories(id, name, slug),
+        work_genres(genres(id, name)),
+        work_tags(tags(id, name)),
         author:profiles(
           id,
           display_name,
@@ -2634,6 +2639,23 @@ export const getAdminWorksServerFn = createServerFn({ method: 'GET' })
       const rows: AdminWorkRow[] = (dbWorks || []).map((w: any) => {
         const authorProfile = Array.isArray(w.author) ? w.author[0] : w.author
         const categoryRow = Array.isArray(w.category) ? w.category[0] : w.category
+        const primaryGenreName = Array.isArray(w.work_genres)
+          ? w.work_genres
+              .map((wg: any) => (Array.isArray(wg?.genres) ? wg.genres[0] : wg?.genres)?.name)
+              .find((n: any) => Boolean(typeof n === 'string' && n.trim())) || null
+          : null
+        const tagNames = Array.isArray(w.work_tags)
+          ? w.work_tags
+              .map((wt: any) => (Array.isArray(wt?.tags) ? wt.tags[0] : wt?.tags)?.name)
+              .filter((n: any): n is string => Boolean(typeof n === 'string' && n.trim()))
+          : []
+        const storyHealth = evaluateStoryHealth({
+          cover: w.cover_image_path || null,
+          synopsis: w.description || null,
+          category: categoryRow?.name || null,
+          genre: primaryGenreName,
+          tags: tagNames,
+        })
         const viewCount = Number(w.view_count || 0)
 
         // Find matching canonical/mock work by ID, slug, or title
@@ -2688,6 +2710,7 @@ export const getAdminWorksServerFn = createServerFn({ method: 'GET' })
           contentRating: w.content_rating || 'general',
           contentWarningRequired: Boolean(w.content_warning_required),
           categoryName: categoryRow?.name || null,
+          storyHealth,
           curatedCollections: Array.isArray(w.curated_collections) ? w.curated_collections : [],
           viewCount,
           impressionCount,

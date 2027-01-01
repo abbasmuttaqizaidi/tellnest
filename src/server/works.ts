@@ -3162,8 +3162,40 @@ const CLOUDINARY_ASSETS_CACHE: Record<string, CloudinaryCacheEntry> = {}
 const CACHE_TTL_MS = 60 * 60 * 1000 // 1 hour
 
 /**
+ * Strictly ensures only platform-curated root assets are exposed in the library picker.
+ * Excludes all private user uploads (covers, chapter banners, avatars under `stories-by-relay/`).
+ */
+export function isCuratedPlatformAsset(
+  resource: { public_id?: string | null; publicId?: string | null; asset_folder?: string | null; assetFolder?: string | null },
+  requestedFolder: 'book_cover' | 'banner' | 'all' = 'all'
+): boolean {
+  const publicId = String(resource?.public_id ?? resource?.publicId ?? '').trim().toLowerCase()
+  if (!publicId) return false
+
+  // User uploads via uploadToCloudinary are always stored under stories-by-relay/{covers,banners,avatars}
+  if (
+    publicId.startsWith('stories-by-relay/') ||
+    publicId.startsWith('covers/') ||
+    publicId.startsWith('banners/') ||
+    publicId.startsWith('avatars/') ||
+    publicId.includes('/covers/') ||
+    publicId.includes('/banners/') ||
+    publicId.includes('/avatars/')
+  ) {
+    return false
+  }
+
+  const assetFolder = String(resource?.asset_folder ?? resource?.assetFolder ?? '').trim().toLowerCase()
+  if (requestedFolder === 'all') {
+    return assetFolder === 'book_cover' || assetFolder === 'banner'
+  }
+  return assetFolder === requestedFolder
+}
+
+/**
  * Server Function: Fetch platform-defined curated images from Cloudinary folders
  * (e.g. 'book_cover' and 'banner' asset folders) using the Cloudinary Admin Search API.
+ * Strictly excludes user-uploaded images (`stories-by-relay/*`) to prevent cross-user privacy leaks.
  * Uses 1-hour in-memory cache to save Cloudinary API limits, with forceRefresh capability.
  */
 export const getCloudinaryPlatformAssetsServerFn = createServerFn({ method: 'GET' })
@@ -3178,13 +3210,16 @@ export const getCloudinaryPlatformAssetsServerFn = createServerFn({ method: 'GET
   })
   .handler(async ({ data }) => {
     const { folder, forceRefresh } = data
-    const cacheKey = folder
+    const cacheKey = `v2:${folder}`
 
     // 1. Check server-side memory cache
     if (!forceRefresh) {
       const cached = CLOUDINARY_ASSETS_CACHE[cacheKey]
       if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
-        return { assets: cached.assets, fromCache: true }
+        return {
+          assets: cached.assets.filter((a) => isCuratedPlatformAsset(a, folder)),
+          fromCache: true,
+        }
       }
     }
 
@@ -3199,11 +3234,11 @@ export const getCloudinaryPlatformAssetsServerFn = createServerFn({ method: 'GET
 
     try {
       const auth = Buffer.from(`${apiKey}:${apiSecret}`).toString('base64')
-      let expression = 'asset_folder:book_cover'
+      let expression = 'asset_folder:book_cover AND -public_id:stories-by-relay/*'
       if (folder === 'banner') {
-        expression = 'asset_folder:banner'
+        expression = 'asset_folder:banner AND -public_id:stories-by-relay/*'
       } else if (folder === 'all') {
-        expression = 'asset_folder:book_cover OR asset_folder:banner'
+        expression = '(asset_folder:book_cover OR asset_folder:banner) AND -public_id:stories-by-relay/*'
       }
 
       const res = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/resources/search`, {
@@ -3222,24 +3257,31 @@ export const getCloudinaryPlatformAssetsServerFn = createServerFn({ method: 'GET
       if (!res.ok) {
         const errText = await res.text()
         console.error('[getCloudinaryPlatformAssetsServerFn] Search API Error:', errText)
-        // If API fails, fall back to existing cache if available
+        // If API fails, fall back to existing cache if available (strictly filtered)
         if (CLOUDINARY_ASSETS_CACHE[cacheKey]) {
-          return { assets: CLOUDINARY_ASSETS_CACHE[cacheKey].assets, fromCache: true }
+          return {
+            assets: CLOUDINARY_ASSETS_CACHE[cacheKey].assets.filter((a) =>
+              isCuratedPlatformAsset(a, folder)
+            ),
+            fromCache: true,
+          }
         }
         return { assets: [] }
       }
 
       const resData = await res.json()
-      const assets = (resData.resources || []).map((r: any) => ({
-        publicId: r.public_id,
-        secureUrl: r.secure_url,
-        assetFolder: r.asset_folder || (folder === 'banner' ? 'banner' : 'book_cover'),
-        format: r.format,
-        width: r.width,
-        height: r.height,
-        aspectRatio: r.aspect_ratio,
-        createdAt: r.created_at,
-      }))
+      const assets = (resData.resources || [])
+        .filter((r: any) => isCuratedPlatformAsset(r, folder))
+        .map((r: any) => ({
+          publicId: r.public_id,
+          secureUrl: r.secure_url,
+          assetFolder: r.asset_folder || (folder === 'banner' ? 'banner' : 'book_cover'),
+          format: r.format,
+          width: r.width,
+          height: r.height,
+          aspectRatio: r.aspect_ratio,
+          createdAt: r.created_at,
+        }))
 
       // Store in memory cache
       CLOUDINARY_ASSETS_CACHE[cacheKey] = {
@@ -3251,7 +3293,12 @@ export const getCloudinaryPlatformAssetsServerFn = createServerFn({ method: 'GET
     } catch (err: any) {
       console.error('[getCloudinaryPlatformAssetsServerFn] Error:', err.message)
       if (CLOUDINARY_ASSETS_CACHE[cacheKey]) {
-        return { assets: CLOUDINARY_ASSETS_CACHE[cacheKey].assets, fromCache: true }
+        return {
+          assets: CLOUDINARY_ASSETS_CACHE[cacheKey].assets.filter((a) =>
+            isCuratedPlatformAsset(a, folder)
+          ),
+          fromCache: true,
+        }
       }
       return { assets: [] }
     }

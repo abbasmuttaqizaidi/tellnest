@@ -1,6 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { parseTelegramCommand, handleTelegramBotCommand } from '../src/server/telegramBot.ts'
+import {
+  parseTelegramCommand,
+  handleTelegramBotCommand,
+  TELEGRAM_BOT_MENU_COMMANDS,
+} from '../src/server/telegramBot.ts'
 
 function createContestAdminMock({ contest, entries = [], onUpdate = null }) {
   const createChainable = (resolvedValue) => {
@@ -181,4 +185,137 @@ test('Telegram Bot: contest-add increases participant_boost_count and rejects in
   assert.ok(okRes.replyHtml?.includes('Added:</b> +5'))
   assert.ok(okRes.replyHtml?.includes('10 → <b>15</b>'))
   assert.ok(okRes.replyHtml?.includes('Displayed Total:</b> 12 → <b>17</b>'))
+})
+
+test('Telegram Bot: menu commands list includes all 8 valid Telegram commands', () => {
+  const names = TELEGRAM_BOT_MENU_COMMANDS.map((c) => c.command)
+  assert.deepEqual(names, [
+    'hatchpen_comm',
+    'story_metrics',
+    'update_metrics',
+    'total_users',
+    'users_details',
+    'user_lookup',
+    'contestants',
+    'contest_add',
+  ])
+  for (const cmd of TELEGRAM_BOT_MENU_COMMANDS) {
+    assert.match(cmd.command, /^[a-z0-9_]{1,32}$/)
+    assert.ok(cmd.description.length > 0 && cmd.description.length <= 256)
+  }
+})
+
+test('Telegram Bot: parses slash menu commands and update_metrics single/multi adjustments', () => {
+  assert.deepEqual(parseTelegramCommand('/story_metrics@hatchpen_bots apartment-407'), {
+    type: 'story_metrics',
+    query: 'apartment-407',
+  })
+  assert.deepEqual(parseTelegramCommand('/story_metrics'), {
+    type: 'story_metrics',
+    query: '',
+  })
+  assert.deepEqual(parseTelegramCommand('/user_lookup shreya'), {
+    type: 'user_lookup',
+    query: 'shreya',
+  })
+  assert.deepEqual(parseTelegramCommand('/update_metrics'), {
+    type: 'update_metrics',
+    query: '',
+    adjustments: [],
+  })
+  assert.deepEqual(parseTelegramCommand('/update_metrics apartment-407 views +50'), {
+    type: 'update_metrics',
+    query: 'apartment-407',
+    adjustments: [{ metric: 'views', field: 'view_count', mode: 'delta', value: 50 }],
+  })
+  assert.deepEqual(
+    parseTelegramCommand('/update_metrics mahira unbecoming views +20 likes -5 saves +3 impressions =200'),
+    {
+      type: 'update_metrics',
+      query: 'mahira unbecoming',
+      adjustments: [
+        { metric: 'views', field: 'view_count', mode: 'delta', value: 20 },
+        { metric: 'likes', field: 'like_count', mode: 'delta', value: -5 },
+        { metric: 'saves', field: 'save_count', mode: 'delta', value: 3 },
+        { metric: 'impressions', field: 'impression_count', mode: 'set', value: 200 },
+      ],
+    }
+  )
+})
+
+test('Telegram Bot: update_metrics adjusts DB counts, clamps at 0, avoids last_edited_at, and handles bare usage', async () => {
+  const usageRes = await handleTelegramBotCommand('/update_metrics')
+  assert.equal(usageRes.handled, true)
+  assert.equal(usageRes.commandType, 'update_metrics')
+  assert.ok(usageRes.replyHtml?.includes('Update Story Metrics Usage'))
+
+  const storyUsage = await handleTelegramBotCommand('/story_metrics')
+  assert.equal(storyUsage.handled, true)
+  assert.ok(storyUsage.replyHtml?.includes('/story_metrics'))
+
+  const userUsage = await handleTelegramBotCommand('/user_lookup')
+  assert.equal(userUsage.handled, true)
+  assert.ok(userUsage.replyHtml?.includes('/user_lookup'))
+
+  const workRow = {
+    id: 'work_407',
+    title: 'Apartment 407',
+    slug: 'apartment-407',
+    view_count: 100,
+    impression_count: 500,
+    save_count: 2,
+    like_count: 10,
+    profiles: { display_name: 'Aria Sen', username: 'aria' },
+  }
+  let capturedUpdate = null
+  let capturedAudit = null
+
+  const mockAdmin = {
+    from: (table) => {
+      if (table === 'works') {
+        const chain = {
+          select: () => chain,
+          or: () => chain,
+          order: () => chain,
+          limit: async () => ({ data: [workRow], error: null }),
+          update: (patch) => {
+            capturedUpdate = patch
+            return {
+              eq: async () => ({ error: null }),
+            }
+          },
+        }
+        return chain
+      }
+      if (table === 'audit_logs') {
+        return {
+          insert: async (row) => {
+            capturedAudit = row
+            return { error: null }
+          },
+        }
+      }
+      throw new Error(`Unexpected table: ${table}`)
+    },
+  }
+
+  const res = await handleTelegramBotCommand(
+    '/update_metrics apartment-407 views +50 impressions -100 saves -99 likes =25',
+    { adminClient: mockAdmin }
+  )
+  assert.equal(res.handled, true)
+  assert.equal(res.commandType, 'update_metrics')
+  assert.deepEqual(capturedUpdate, {
+    view_count: 150,
+    impression_count: 400,
+    save_count: 0,
+    like_count: 25,
+  })
+  assert.equal('last_edited_at' in capturedUpdate, false)
+  assert.equal('updated_at' in capturedUpdate, false)
+  assert.equal(capturedAudit?.action, 'telegram_admin_adjust_metrics')
+  assert.ok(res.replyHtml?.includes('Views:</b> 100 → <b>150</b> (+50)'))
+  assert.ok(res.replyHtml?.includes('Impressions:</b> 500 → <b>400</b> (-100)'))
+  assert.ok(res.replyHtml?.includes('Saves:</b> 2 → <b>0</b> (-2)'))
+  assert.ok(res.replyHtml?.includes('Likes:</b> 10 → <b>25</b> (+15)'))
 })

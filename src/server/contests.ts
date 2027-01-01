@@ -2,7 +2,57 @@ import { createServerFn } from '@tanstack/react-start'
 import { auth } from '@clerk/tanstack-react-start/server'
 import { createAdminClient } from '../lib/supabase/server.ts'
 import { isValidAdminToken } from './admin.ts'
+import { evaluateStoryHealth, type StoryHealthResult } from '../lib/storyHealth.ts'
 import type { SupabaseClient } from '@supabase/supabase-js'
+
+function extractPrimaryGenreName(workObj: any): string | null {
+  if (!workObj) return null
+  if (typeof workObj.genre === 'string' && workObj.genre.trim()) return workObj.genre.trim()
+  if (Array.isArray(workObj.work_genres)) {
+    for (const wg of workObj.work_genres) {
+      const gObj = Array.isArray(wg?.genres) ? wg.genres[0] : wg?.genres
+      const name = typeof gObj?.name === 'string' ? gObj.name.trim() : ''
+      if (name) return name
+    }
+  }
+  return null
+}
+
+function extractTagNames(workObj: any): string[] {
+  if (!workObj) return []
+  if (Array.isArray(workObj.tags)) {
+    return workObj.tags
+      .map((t: any) => (typeof t === 'string' ? t : t?.name))
+      .filter((t: any): t is string => Boolean(typeof t === 'string' && t.trim()))
+  }
+  if (Array.isArray(workObj.work_tags)) {
+    return workObj.work_tags
+      .map((wt: any) => {
+        const tagObj = Array.isArray(wt?.tags) ? wt.tags[0] : wt?.tags
+        return typeof tagObj?.name === 'string' ? tagObj.name.trim() : ''
+      })
+      .filter(Boolean)
+  }
+  return []
+}
+
+function buildWorkStoryHealth(workObj: any, categoryOverride?: string | null): StoryHealthResult {
+  const catObj = workObj?.category
+    ? Array.isArray(workObj.category)
+      ? workObj.category[0]
+      : workObj.category
+    : null
+  const categoryName =
+    categoryOverride ??
+    (typeof workObj?.category === 'string' ? workObj.category : catObj?.name || null)
+  return evaluateStoryHealth({
+    cover: workObj?.cover_image_path ?? workObj?.cover_image ?? workObj?.cover ?? null,
+    synopsis: workObj?.description ?? workObj?.synopsis ?? null,
+    category: categoryName,
+    genre: extractPrimaryGenreName(workObj),
+    tags: extractTagNames(workObj),
+  })
+}
 
 export interface ContestInfo {
   id: string
@@ -63,6 +113,7 @@ export interface ContestWinnerWork {
   contestMonthLabel?: string | null
   winnerMonth?: string | null
   visibleUntil?: string | null
+  storyHealth?: StoryHealthResult
   author: {
     id: string
     username: string
@@ -216,6 +267,7 @@ async function resolveContestWinnerWork(
       visibility: w.visibility || null,
       isRegisteredEntry: true,
       upi_id: matchedEntry.upi_id || null,
+      storyHealth: w.storyHealth || buildWorkStoryHealth(w),
       author: {
         id: author.id || '',
         username: author.username || 'author',
@@ -229,7 +281,7 @@ async function resolveContestWinnerWork(
     const { data: workRow, error } = await client
       .from('works')
       .select(
-        'id, title, slug, cover_image_path, like_count, publication_status, visibility, category:categories(id, name), author:author_id(id, username, display_name, avatar_path)'
+        'id, title, slug, cover_image_path, description, like_count, publication_status, visibility, category:categories(id, name), work_genres(genres(id, name)), work_tags(tags(id, name)), author:author_id(id, username, display_name, avatar_path)'
       )
       .eq('id', cleanId)
       .maybeSingle()
@@ -241,19 +293,21 @@ async function resolveContestWinnerWork(
     const authorObj = Array.isArray((workRow as any).author)
       ? (workRow as any).author[0]
       : (workRow as any).author
+    const genreName = extractPrimaryGenreName(workRow)
 
     return {
       id: (workRow as any).id,
       title: (workRow as any).title || 'Untitled Work',
       slug: (workRow as any).slug || (workRow as any).id,
       cover_image: (workRow as any).cover_image_path || null,
-      genre: null,
+      genre: genreName,
       category: catObj?.name || null,
       like_count: Number((workRow as any).like_count || 0),
       publication_status: (workRow as any).publication_status || null,
       visibility: (workRow as any).visibility || null,
       isRegisteredEntry: false,
       upi_id: null,
+      storyHealth: buildWorkStoryHealth(workRow, catObj?.name || null),
       author: {
         id: authorObj?.id || '',
         username: authorObj?.username || 'author',
@@ -982,7 +1036,7 @@ export async function executeGetAdminContestOverview(
   const { data: rawEntries } = await client
     .from('contest_entries')
     .select(
-      'id, work_id, author_id, upi_id, submitted_at, status, author:author_id(id, username, display_name), work:work_id(id, title, slug, like_count, published_at, visibility, publication_status, status, category:categories(id, name))'
+      'id, work_id, author_id, upi_id, submitted_at, status, author:author_id(id, username, display_name), work:work_id(id, title, slug, cover_image_path, description, like_count, published_at, visibility, publication_status, status, category:categories(id, name), work_genres(genres(id, name)), work_tags(tags(id, name)))'
     )
     .eq('contest_id', contest.id)
     .order('submitted_at', { ascending: false })
@@ -992,8 +1046,20 @@ export async function executeGetAdminContestOverview(
     const workObj = Array.isArray(entry.work) ? entry.work[0] : entry.work
     const catObj = workObj?.category ? (Array.isArray(workObj.category) ? workObj.category[0] : workObj.category) : null
     const categoryName = catObj?.name || (typeof workObj?.category === 'string' ? workObj.category : 'Fiction')
+    const genreName = extractPrimaryGenreName(workObj)
+    const tagNames = extractTagNames(workObj)
+    const storyHealth = workObj
+      ? evaluateStoryHealth({
+          cover: workObj.cover_image_path ?? workObj.cover_image ?? null,
+          synopsis: workObj.description ?? workObj.synopsis ?? null,
+          category: catObj?.name || (typeof workObj?.category === 'string' ? workObj.category : null),
+          genre: genreName,
+          tags: tagNames,
+        })
+      : undefined
     const normalizedEntry = {
       ...entry,
+      storyHealth,
       author: authorObj
         ? {
             ...authorObj,
@@ -1004,6 +1070,9 @@ export async function executeGetAdminContestOverview(
         ? {
             ...workObj,
             category: categoryName,
+            genre: genreName,
+            tags: tagNames,
+            storyHealth,
           }
         : null,
     }
@@ -1071,7 +1140,7 @@ export async function executeSearchAdminContestWorks(
   let worksQuery = client
     .from('works')
     .select(
-      'id, title, slug, like_count, view_count, publication_status, visibility, status, created_at, category:categories(id, name), author:author_id(id, username, display_name)'
+      'id, title, slug, cover_image_path, description, like_count, view_count, publication_status, visibility, status, created_at, category:categories(id, name), work_genres(genres(id, name)), work_tags(tags(id, name)), author:author_id(id, username, display_name)'
     )
     .order('like_count', { ascending: false })
     .order('created_at', { ascending: false })
@@ -1105,6 +1174,7 @@ export async function executeSearchAdminContestWorks(
   return (rows || []).map((w: any) => {
     const catObj = Array.isArray(w.category) ? w.category[0] : w.category
     const authorObj = Array.isArray(w.author) ? w.author[0] : w.author
+    const storyHealth = buildWorkStoryHealth(w, catObj?.name || null)
     return {
       id: w.id,
       title: w.title || 'Untitled Work',
@@ -1115,6 +1185,7 @@ export async function executeSearchAdminContestWorks(
       visibility: w.visibility || 'public',
       status: w.status || 'ongoing',
       category: catObj?.name || 'Fiction',
+      storyHealth,
       author: {
         id: authorObj?.id || '',
         username: authorObj?.username || 'author',
