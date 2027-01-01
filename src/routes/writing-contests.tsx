@@ -290,17 +290,17 @@ function WritingContestsPage() {
         <span className="text-[var(--ink-primary)] font-semibold">Writing Contests</span>
       </nav>
 
-      {/* Top Official Winner Spotlight Banner (Mobile-Optimized with Celebratory Effects) */}
+      {/* Top Official Winner Spotlight Banner (Ultra-Compact on Mobile, Rich on Desktop) */}
       {winnerWork && (
         <motion.section
-          initial={{ opacity: 0, y: -12, scale: 0.99 }}
+          initial={{ opacity: 0, y: -10, scale: 0.99 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
-          transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-          className="relative overflow-hidden rounded-2xl sm:rounded-3xl border border-amber-500/50 bg-gradient-to-br from-amber-500/15 via-[var(--bg-surface)] to-amber-600/10 p-4 sm:p-6 md:p-7 shadow-md"
+          transition={{ duration: 0.38, ease: [0.16, 1, 0.3, 1] }}
+          className="relative overflow-hidden rounded-xl sm:rounded-2xl border border-amber-500/50 bg-gradient-to-br from-amber-500/15 via-[var(--bg-surface)] to-amber-600/10 p-3 sm:p-5 md:p-6 shadow-sm sm:shadow-md"
         >
           {/* Ambient radial glow orbs */}
-          <div className="pointer-events-none absolute -top-12 -right-12 h-40 w-40 rounded-full bg-amber-400/20 blur-3xl" />
-          <div className="pointer-events-none absolute -bottom-12 -left-12 h-36 w-36 rounded-full bg-amber-500/15 blur-3xl" />
+          <div className="pointer-events-none absolute -top-10 -right-10 h-28 w-28 sm:h-40 sm:w-40 rounded-full bg-amber-400/20 blur-2xl sm:blur-3xl" />
+          <div className="hidden sm:block pointer-events-none absolute -bottom-12 -left-12 h-36 w-36 rounded-full bg-amber-500/15 blur-3xl" />
 
           {/* Subtle celebratory sheen sweep */}
           <motion.div
@@ -311,13 +311,13 @@ function WritingContestsPage() {
             className="pointer-events-none absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-amber-300/15 to-transparent -skew-x-12"
           />
 
-          <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4 sm:gap-5">
-            <div className="flex items-start sm:items-center gap-3.5 sm:gap-4 min-w-0 flex-1">
+          <div className="relative z-10 flex items-center justify-between gap-2.5 sm:gap-5">
+            <div className="flex items-center gap-2.5 sm:gap-4 min-w-0 flex-1">
               {/* Story Cover Thumbnail */}
               <Link
                 to="/works/$workId"
                 params={{ workId: winnerWork.slug || winnerWork.id }}
-                className="shrink-0 block w-14 sm:w-16 md:w-[72px] aspect-[2/3] rounded-lg sm:rounded-xl overflow-hidden border border-amber-500/40 shadow-sm bg-[var(--bg-subtle)] group"
+                className="shrink-0 block w-11 sm:w-16 md:w-[70px] aspect-[2/3] rounded-lg sm:rounded-xl overflow-hidden border border-amber-500/40 shadow-xs bg-[var(--bg-subtle)] group"
               >
                 <OptimizedImage
                   src={winnerWork.cover_image || '/default-book-cover.webp'}
@@ -330,22 +330,24 @@ function WritingContestsPage() {
                 />
               </Link>
 
-              <div className="min-w-0 flex-1 space-y-1.5">
-                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 sm:py-1 rounded-full bg-gradient-to-r from-amber-500 to-amber-600 text-white font-mono text-[10px] sm:text-[11px] font-bold shadow-[0_0_16px_rgba(245,158,11,0.35)]">
+              <div className="min-w-0 flex-1 space-y-0.5 sm:space-y-1.5">
+                <div className="flex flex-wrap items-center gap-1 sm:gap-2">
+                  <span className="inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-500 to-amber-600 text-white font-mono text-[9.5px] sm:text-[11px] font-bold shadow-[0_0_12px_rgba(245,158,11,0.3)] leading-tight">
                     <motion.span
-                      animate={{ rotate: [0, -10, 10, -5, 0], scale: [1, 1.12, 1] }}
+                      animate={{ rotate: [0, -10, 10, -5, 0], scale: [1, 1.1, 1] }}
                       transition={{ duration: 2.2, repeat: Infinity, repeatDelay: 3 }}
-                      className="inline-flex"
+                      className="inline-flex shrink-0"
                     >
-                      <Trophy className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                      <Trophy className="w-2.5 h-2.5 sm:w-3.5 sm:h-3.5" />
                     </motion.span>
-                    <span>Official Winner</span>
+                    <span>Previous Month Winner</span>
                   </span>
 
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-full border border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200 font-mono text-[10px] sm:text-[11px] font-semibold">
-                    {winnerWork.contestMonthLabel || formattedMonth}
-                  </span>
+                  {winnerWork.contestMonthLabel && (
+                    <span className="inline-flex items-center px-1.5 sm:px-2.5 py-0.5 rounded-full border border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200 font-mono text-[9.5px] sm:text-[11px] font-semibold leading-tight">
+                      {winnerWork.contestMonthLabel}
+                    </span>
+                  )}
                 </div>
 
                 <Link
@@ -353,22 +355,23 @@ function WritingContestsPage() {
                   params={{ workId: winnerWork.slug || winnerWork.id }}
                   className="block no-underline"
                 >
-                  <h2 className="font-serif text-lg sm:text-2xl font-bold text-[var(--ink-primary)] hover:underline leading-snug line-clamp-2">
+                  <h2 className="font-serif text-[15px] sm:text-xl md:text-2xl font-bold text-[var(--ink-primary)] hover:underline leading-tight truncate sm:whitespace-normal sm:line-clamp-2">
                     {winnerWork.title}
                   </h2>
                 </Link>
 
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs sm:text-sm text-[var(--ink-secondary)]">
-                  <span className="truncate max-w-full">
+                <div className="flex items-center gap-1.5 sm:gap-2.5 text-[11px] sm:text-sm text-[var(--ink-secondary)] min-w-0">
+                  <span className="truncate">
                     by{' '}
                     <span className="font-semibold text-[var(--ink-primary)]">
                       {winnerWork.author?.name || winnerWork.author?.username || 'HatchPen Author'}
                     </span>
                   </span>
-                  <span className="text-[var(--ink-faint)]">•</span>
-                  <span className="inline-flex items-center gap-1 font-mono text-[11px] sm:text-xs font-semibold text-rose-600 dark:text-rose-400">
-                    <Heart className="w-3.5 h-3.5 fill-current" />
-                    <span>{formatHeartCount(winnerWork.like_count || 0)} Likes</span>
+                  <span className="text-[var(--ink-faint)] shrink-0">•</span>
+                  <span className="inline-flex items-center gap-1 font-mono text-[10.5px] sm:text-xs font-semibold text-rose-600 dark:text-rose-400 shrink-0">
+                    <Heart className="w-3 h-3 sm:w-3.5 sm:h-3.5 fill-current" />
+                    <span>{formatHeartCount(winnerWork.like_count || 0)}</span>
+                    <span className="hidden sm:inline">Likes</span>
                   </span>
                 </div>
               </div>
@@ -377,93 +380,139 @@ function WritingContestsPage() {
             <Link
               to="/works/$workId"
               params={{ workId: winnerWork.slug || winnerWork.id }}
-              className="w-full sm:w-auto shrink-0 inline-flex items-center justify-center gap-2 px-4 sm:px-5 py-2.5 sm:py-3 rounded-xl bg-[var(--ink-primary)] text-[var(--accent-contrast)] text-xs sm:text-sm font-semibold hover:opacity-90 active:scale-[0.98] transition-all shadow-sm no-underline"
+              className="shrink-0 inline-flex items-center justify-center gap-1 sm:gap-2 px-2.5 py-1.5 sm:px-5 sm:py-2.5 rounded-lg sm:rounded-xl bg-[var(--ink-primary)] text-[var(--accent-contrast)] text-[11px] sm:text-sm font-semibold hover:opacity-90 active:scale-[0.98] transition-all shadow-xs no-underline"
             >
-              <span>Read Winning Story</span>
-              <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              <span className="sm:hidden">Read</span>
+              <span className="hidden sm:inline">Read Winning Story</span>
+              <ArrowRight className="w-3 h-3 sm:w-4 sm:h-4" />
             </Link>
           </div>
         </motion.section>
       )}
 
-      {/* Hero Section */}
-      <section className="relative overflow-hidden rounded-2xl sm:rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 sm:p-10 md:p-12 shadow-xs text-center">
-        <div className="max-w-3xl mx-auto space-y-3.5 sm:space-y-4">
-          <p className="text-xs sm:text-sm font-mono tracking-wide text-[var(--ink-muted)]">
-            Pan-India & Asia Writers | <span className="bg-[var(--ink-primary)] text-[var(--accent-contrast)]">Free Entry</span>
-          </p>
-
-          <h1 className="font-serif text-2xl sm:text-4xl md:text-5xl font-bold text-[var(--ink-primary)] tracking-tight leading-tight">
-            {contest?.title || `The HatchPen Indie Writer Contest — ${prizeLabel} Cash Prize`}
-          </h1>
-
-          <p className="text-xs sm:text-base text-[var(--ink-secondary)] leading-relaxed font-sans max-w-2xl mx-auto">
-            A genuine, transparent monthly writing competition for emerging authors in India and Asia. No vanity algorithms or paid boosts. The story that garners the most verified reader likes wins the {prizeLabel} cash prize transferred directly via UPI.
-          </p>
-
-          <div className="flex flex-wrap items-center justify-center gap-2 pt-1 text-xs font-mono">
-            {contest?.genre && (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/10 px-3 py-1 text-amber-800 dark:text-amber-200 font-semibold">
-                Genre: {contest.genre}
-              </span>
-            )}
-            {contest?.theme && (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1 text-[var(--ink-primary)]">
-                Theme: {contest.theme}
-              </span>
-            )}
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1 text-[var(--ink-secondary)]">
-              Category: {!contest?.category_restriction || contest.category_restriction === 'all' ? 'All Categories' : contest.category_restriction}
+      {/* Hero Section with Emphasized Contest Details UI/UX */}
+      <section className="relative overflow-hidden rounded-2xl sm:rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 sm:p-9 md:p-11 shadow-xs text-center">
+        <div className="max-w-3xl mx-auto space-y-5">
+          {/* Status & Window Header Strip */}
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-subtle)] px-3 py-1 text-[11px] sm:text-xs font-mono text-[var(--ink-primary)] font-semibold">
+              <Calendar className="w-3.5 h-3.5 text-[var(--ink-muted)]" />
+              <span>{formattedMonth} Edition</span>
             </span>
-            {contest?.status && contest.status !== 'active' && (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/40 bg-indigo-500/10 px-3 py-1 uppercase text-indigo-700 dark:text-indigo-300 font-semibold">
-                {contest.status}
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] sm:text-xs font-mono font-semibold uppercase ${
+                contest?.status === 'upcoming'
+                  ? 'border border-indigo-500/40 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300'
+                  : 'border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  contest?.status === 'upcoming' ? 'bg-indigo-500' : 'bg-emerald-500 animate-pulse'
+                }`}
+              />
+              <span>
+                {contest?.status === 'active'
+                  ? 'Submissions Open • Free Entry'
+                  : contest?.status === 'upcoming'
+                    ? 'Upcoming • Free Entry'
+                    : '100% Free Entry'}
               </span>
-            )}
+            </span>
           </div>
-          {contest?.rules_notes && (
-            <p className="text-xs text-[var(--ink-muted)] font-sans max-w-2xl mx-auto">
-              Note: {contest.rules_notes}
+
+          <div className="space-y-2.5 sm:space-y-3">
+            <h1 className="font-serif text-2xl sm:text-4xl md:text-5xl font-bold text-[var(--ink-primary)] tracking-tight leading-tight">
+              {contest?.title || `The HatchPen Indie Writer Contest — ${prizeLabel} Cash Prize`}
+            </h1>
+
+            <p className="text-xs sm:text-base text-[var(--ink-secondary)] leading-relaxed font-sans max-w-2xl mx-auto">
+              A genuine, transparent monthly writing competition for emerging authors in India and Asia. No vanity algorithms or paid boosts. The story that garners the most verified reader likes wins the {prizeLabel} cash prize transferred directly via UPI.
             </p>
-          )}
+          </div>
 
-          {/* Quick Metrics Cards (Neutral Monochromatic & Fully Responsive) */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 pt-2 sm:pt-3 text-center">
-            <div className="p-2.5 sm:p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]">
-              <span className="text-[9px] sm:text-[10px] uppercase font-mono tracking-wider text-[var(--ink-tertiary)] block truncate">
-                Cash Prize
-              </span>
-              <span className="text-sm sm:text-lg font-bold font-mono text-[var(--ink-primary)] block truncate">
-                ₹{contest?.prize_inr.toLocaleString()}
-              </span>
+          {/* Highlighted Primary Genre Focus + Window Banner */}
+          <div className="text-left space-y-2.5 sm:space-y-3 pt-1">
+            <div className="rounded-xl sm:rounded-2xl border-2 border-[var(--ink-primary)] bg-[var(--bg-subtle)] p-3.5 sm:p-4 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-[var(--ink-muted)]">
+                    Target Genre
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-[var(--ink-primary)] text-[var(--accent-contrast)] text-[9.5px] font-mono font-bold uppercase tracking-wider">
+                    Key Focus
+                  </span>
+                </div>
+                <p className="mt-1 font-serif text-lg sm:text-2xl font-bold text-[var(--ink-primary)] leading-snug break-words">
+                  {contest?.genre || 'All Genres'}
+                </p>
+              </div>
+              {contest?.start_date && contest?.end_date && (
+                <div className="sm:text-right shrink-0 border-t sm:border-t-0 pt-2 sm:pt-0 border-[var(--border-subtle)]">
+                  <span className="block text-[9.5px] font-mono uppercase tracking-wider text-[var(--ink-muted)]">
+                    Contest Window
+                  </span>
+                  <span className="font-mono text-xs sm:text-sm font-semibold text-[var(--ink-primary)]">
+                    {new Date(contest.start_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })}
+                    {' – '}
+                    {new Date(contest.end_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}
+                  </span>
+                </div>
+              )}
             </div>
 
-            <div className="p-2.5 sm:p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]">
-              <span className="text-[9px] sm:text-[10px] uppercase font-mono tracking-wider text-[var(--ink-tertiary)] block truncate">
-                Entry Fee
-              </span>
-              <span className="text-sm sm:text-lg font-bold font-mono text-[var(--ink-primary)] block truncate">
-                100% Free
-              </span>
+            {/* Unified 2x2 / 4-Column Contest Specs & Key Metrics Grid */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
+              <div className="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70">
+                <span className="text-[9.5px] uppercase font-mono tracking-wider text-[var(--ink-muted)] block truncate">
+                  Theme
+                </span>
+                <span className="mt-0.5 text-sm sm:text-base font-serif font-bold text-[var(--ink-primary)] block truncate" title={contest?.theme || 'Open Theme'}>
+                  {contest?.theme || 'Open Theme'}
+                </span>
+              </div>
+
+              <div className="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70">
+                <span className="text-[9.5px] uppercase font-mono tracking-wider text-[var(--ink-muted)] block truncate">
+                  Category
+                </span>
+                <span className="mt-0.5 text-sm sm:text-base font-serif font-bold text-[var(--ink-primary)] block truncate">
+                  {!contest?.category_restriction || contest.category_restriction === 'all'
+                    ? 'All Categories'
+                    : contest.category_restriction}
+                </span>
+              </div>
+
+              <div className="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70">
+                <span className="text-[9.5px] uppercase font-mono tracking-wider text-[var(--ink-muted)] block truncate">
+                  Cash Prize
+                </span>
+                <span className="mt-0.5 text-sm sm:text-base font-mono font-bold text-[var(--ink-primary)] block truncate">
+                  ₹{contest?.prize_inr.toLocaleString()}
+                </span>
+              </div>
+
+              <div className="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70">
+                <span className="text-[9.5px] uppercase font-mono tracking-wider text-[var(--ink-muted)] block truncate">
+                  Time Left ({formattedMonth})
+                </span>
+                <span className="mt-0.5 text-sm sm:text-base font-mono font-bold text-[var(--ink-primary)] block truncate">
+                  {daysLeft} Days
+                </span>
+              </div>
             </div>
 
-            <div className="p-2.5 sm:p-3 rounded-xl border border-[var(--ink-primary)] bg-[var(--bg-subtle)] shadow-md">
-              <span className="text-[9px] sm:text-[10px] uppercase font-mono tracking-wider text-[var(--ink-tertiary)] block truncate">
-                Winning Rule
-              </span>
-              <span className="text-sm sm:text-lg font-bold font-mono text-[var(--ink-primary)] flex items-center justify-center gap-1 sm:gap-1.5 truncate">
-                <Heart className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[var(--ink-primary)] fill-[var(--ink-primary)] shrink-0" />
-                <span>Max Likes</span>
-              </span>
-            </div>
-
-            <div className="p-2.5 sm:p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]">
-              <span className="text-[9px] sm:text-[10px] uppercase font-mono tracking-wider text-[var(--ink-tertiary)] block truncate">
-                Days Left ({formattedMonth})
-              </span>
-              <span className="text-sm sm:text-lg font-bold font-mono text-[var(--ink-primary)] block truncate">
-                {daysLeft} Days
-              </span>
+            {/* Winning Rule & Official Notes Bar */}
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/50 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-[var(--ink-primary)] shrink-0">
+                <Heart className="w-3.5 h-3.5 fill-rose-500 text-rose-500 shrink-0" />
+                <span>Winning Rule: Max Verified Reader Likes</span>
+              </div>
+              {contest?.rules_notes && (
+                <p className="text-xs text-[var(--ink-secondary)] font-sans leading-relaxed sm:text-right">
+                  {contest.rules_notes}
+                </p>
+              )}
             </div>
           </div>
 

@@ -766,6 +766,19 @@ export default function Header({ serverAuthenticated, serverUser }: HeaderProps 
             </div>
           )}
 
+          {/* Prominent + New Story CTA (Mobile & Desktop when signed in) */}
+          {isSignedIn && (
+            <Link
+              to="/write/new"
+              preload="intent"
+              title="Create New Story"
+              className={`${isNavSearchOpen ? 'hidden sm:inline-flex' : 'inline-flex'} items-center gap-1 rounded-full border border-[var(--ink-primary)] bg-[var(--ink-primary)] px-2.5 sm:px-3 py-1 sm:py-1.5 text-xs font-semibold text-[var(--accent-contrast)] hover:opacity-90 active:scale-95 transition-all flex-shrink-0 no-underline ${isOnboardingRoute ? 'pointer-events-none opacity-40 select-none' : ''}`}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span className="font-sans tracking-wide">New</span>
+            </Link>
+          )}
+
           {/* Prominent Studio CTA (Only when signed in) */}
           {isSignedIn && (
             <Link

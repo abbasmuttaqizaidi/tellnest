@@ -47,6 +47,7 @@ export interface SettingsReadingExperience {
   inlineMarginalia: boolean
   continuousScroll: boolean
   floatingToc: boolean
+  mobileNavMode?: 'floating' | 'bottom'
 }
 
 export interface SettingsNotificationPreferences {
@@ -304,6 +305,10 @@ export async function executeGetSettingsData(deps: {
       inlineMarginalia: uxJson.inlineMarginalia ?? true,
       continuousScroll: uxJson.continuousScroll ?? false,
       floatingToc: uxJson.floatingToc ?? true,
+      mobileNavMode:
+        pJson.mobileNavMode === 'bottom' || uxJson.mobileNavMode === 'bottom'
+          ? 'bottom'
+          : 'floating',
     },
     notifications: {
       inAppNotifications: userPrefRow?.push_notifications_enabled ?? nJson.inApp ?? true,
@@ -924,7 +929,7 @@ export async function executeUpdateRecommendations(deps: {
       : 'balanced',
   }
 
-  await admin
+  const { error: recErr } = await admin
     .from('profiles')
     .update({
       preferences: {
@@ -938,9 +943,13 @@ export async function executeUpdateRecommendations(deps: {
     })
     .eq('id', profile.id)
 
+  if (recErr) {
+    throw new Error(recErr.message || 'Failed to update recommendation settings.')
+  }
+
   invalidateProfileCache(clerkUserId)
 
-  return updatedRecommendations
+  return { success: true, ...updatedRecommendations }
 }
 
 export async function executeResetRecommendationTaste(deps: {
@@ -997,8 +1006,14 @@ export async function executeUpdateReadingExperience(deps: {
   const fontSizeInt = deps.data.fontSize === 'sm' ? 14 : deps.data.fontSize === 'lg' ? 18 : deps.data.fontSize === 'xl' ? 20 : 16
   const lineHeightNum = deps.data.lineHeight === 'compact' ? 1.5 : deps.data.lineHeight === 'relaxed' ? 1.9 : 1.7
 
+  const resolvedMobileNavMode: 'floating' | 'bottom' | undefined =
+    deps.data.mobileNavMode === 'bottom' || deps.data.mobileNavMode === 'floating'
+      ? deps.data.mobileNavMode
+      : undefined
+
   const updatedPrefs = {
     ...currentPrefs,
+    ...(resolvedMobileNavMode ? { mobileNavMode: resolvedMobileNavMode } : {}),
     reading: {
       theme: deps.data.theme,
       fontFamily: deps.data.fontFamily,
@@ -1010,11 +1025,12 @@ export async function executeUpdateReadingExperience(deps: {
       inlineMarginalia: deps.data.inlineMarginalia,
       continuousScroll: deps.data.continuousScroll,
       floatingToc: deps.data.floatingToc,
+      ...(resolvedMobileNavMode ? { mobileNavMode: resolvedMobileNavMode } : {}),
     },
   }
 
   // 1. Update profiles table
-  await admin
+  const { error: profileUpdateErr } = await admin
     .from('profiles')
     .update({
       preferences: updatedPrefs,
@@ -1022,8 +1038,12 @@ export async function executeUpdateReadingExperience(deps: {
     })
     .eq('id', profile.id)
 
+  if (profileUpdateErr) {
+    throw new Error(profileUpdateErr.message || 'Failed to save reading experience.')
+  }
+
   // 2. Synchronize user_preferences table
-  await admin
+  const { error: prefsUpsertErr } = await admin
     .from('user_preferences')
     .upsert({
       user_id: profile.id,
@@ -1034,7 +1054,13 @@ export async function executeUpdateReadingExperience(deps: {
       updated_at: new Date().toISOString(),
     }, { onConflict: 'user_id' })
 
-  return deps.data
+  if (prefsUpsertErr) {
+    console.warn('[executeUpdateReadingExperience] user_preferences sync warning:', prefsUpsertErr.message)
+  }
+
+  invalidateProfileCache(clerkUserId)
+
+  return { success: true, ...deps.data }
 }
 
 export async function executeUpdateNotificationPreferences(deps: {
@@ -1071,7 +1097,7 @@ export async function executeUpdateNotificationPreferences(deps: {
   }
 
   // 1. Update profiles JSON
-  await admin
+  const { error: profileUpdateErr } = await admin
     .from('profiles')
     .update({
       preferences: updatedPrefs,
@@ -1079,8 +1105,12 @@ export async function executeUpdateNotificationPreferences(deps: {
     })
     .eq('id', profile.id)
 
+  if (profileUpdateErr) {
+    throw new Error(profileUpdateErr.message || 'Failed to save notification settings.')
+  }
+
   // 2. Synchronize user_preferences columns
-  await admin
+  const { error: prefsUpsertErr } = await admin
     .from('user_preferences')
     .upsert({
       user_id: profile.id,
@@ -1092,7 +1122,13 @@ export async function executeUpdateNotificationPreferences(deps: {
       updated_at: new Date().toISOString(),
     }, { onConflict: 'user_id' })
 
-  return deps.data
+  if (prefsUpsertErr) {
+    console.warn('[executeUpdateNotificationPreferences] user_preferences sync warning:', prefsUpsertErr.message)
+  }
+
+  invalidateProfileCache(clerkUserId)
+
+  return { success: true, ...deps.data }
 }
 
 export async function executeUpdatePrivacySettings(deps: {
@@ -1418,6 +1454,65 @@ export const clearReadingHistoryServerFn = createServerFn({ method: 'POST' })
   .handler(async () => {
     return executeClearReadingHistory({
       getAuthState: async () => await auth(),
+    })
+  })
+
+export async function executeUpdateMobileNavMode(deps: {
+  getAuthState: () => Promise<{ userId: string | null } | null>
+  adminClient?: any
+  mobileNavMode: 'floating' | 'bottom'
+}) {
+  const authState = await deps.getAuthState()
+  if (!authState?.userId) {
+    throw new Error('UNAUTHORIZED: Authentication required.')
+  }
+  const clerkUserId = authState.userId
+  const admin = deps.adminClient || createAdminClient()
+  const mode: 'floating' | 'bottom' = deps.mobileNavMode === 'bottom' ? 'bottom' : 'floating'
+
+  const { data: profile } = await admin
+    .from('profiles')
+    .select('id, preferences')
+    .eq('clerk_user_id', clerkUserId)
+    .single()
+
+  if (!profile) throw new Error('Profile not found.')
+
+  const currentPrefs = (profile.preferences && typeof profile.preferences === 'object') ? profile.preferences : {}
+  const currentUx = (currentPrefs.readerUx && typeof currentPrefs.readerUx === 'object') ? currentPrefs.readerUx : {}
+
+  const { error } = await admin
+    .from('profiles')
+    .update({
+      preferences: {
+        ...currentPrefs,
+        mobileNavMode: mode,
+        readerUx: {
+          ...currentUx,
+          mobileNavMode: mode,
+        },
+      },
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', profile.id)
+
+  if (error) {
+    throw new Error(error.message || 'Failed to save mobile navigation style.')
+  }
+
+  invalidateProfileCache(clerkUserId)
+
+  return { success: true, mobileNavMode: mode }
+}
+
+export const updateMobileNavModeServerFn = createServerFn({ method: 'POST' })
+  .validator((params: { mobileNavMode: 'floating' | 'bottom' }) => ({
+    mobileNavMode: (params?.mobileNavMode === 'bottom' ? 'bottom' : 'floating') as 'floating' | 'bottom',
+  }))
+  .handler(async ({ data }) => {
+    return executeUpdateMobileNavMode({
+      getAuthState: async () => await auth(),
+      mobileNavMode: data.mobileNavMode,
     })
   })
 

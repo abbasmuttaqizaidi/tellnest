@@ -444,16 +444,26 @@ export function AdminContestsSection() {
           {declaredWinner && (
             <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 sm:p-5 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500 text-white font-mono text-[10px] font-bold">
                     <Trophy className="h-3 w-3" />
-                    <span>Official Winner</span>
+                    <span>
+                      Previous Month Winner
+                      {declaredWinner.contestMonthLabel ? ` (${declaredWinner.contestMonthLabel})` : ''}
+                    </span>
                   </span>
                   <span className="px-2 py-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] font-mono text-[10px] text-[var(--ink-secondary)]">
                     {declaredWinner.isRegisteredEntry
                       ? 'Registered Contestant'
                       : 'Direct Admin Pick (Not Registered)'}
                   </span>
+                  {declaredWinner.visibleUntil && (
+                    <span className="font-mono text-[10px] text-[var(--ink-muted)]">
+                      {new Date(declaredWinner.visibleUntil).getTime() >= Date.now()
+                        ? `Visible until ${new Date(declaredWinner.visibleUntil).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}`
+                        : 'Banner window ended (after 10th)'}
+                    </span>
+                  )}
                 </div>
                 {typeof handleClearWinner === 'function' && (
                   <button

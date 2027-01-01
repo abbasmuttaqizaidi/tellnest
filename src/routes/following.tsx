@@ -179,10 +179,10 @@ function FollowingPage() {
 
       {/* Main Focused Container */}
       <div className="max-w-2xl sm:max-w-3xl mx-auto px-3 sm:px-6 pt-3 sm:pt-6 space-y-3 sm:space-y-4">
-        {/* Desktop Header */}
-        <div className="hidden md:flex items-center justify-between pb-3 border-b border-[var(--border-subtle)]">
+        {/* Page Header */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
           <div className="flex items-center gap-2.5">
-            <h1 className="font-serif text-xl font-bold tracking-tight text-[var(--ink-primary)]">
+            <h1 className="font-serif text-lg sm:text-xl font-bold tracking-tight text-[var(--ink-primary)]">
               Following Dispatches
             </h1>
             {followedAuthors.length > 0 && (

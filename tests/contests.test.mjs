@@ -524,7 +524,6 @@ test('Contest Details Quick Modal & Header Discovery Invariants', () => {
   assert.ok(modalCode.includes('totalContestants'), 'Modal must display totalContestants count')
   assert.ok(modalCode.includes('to="/writing-contests"'), 'Modal must have button linking to /writing-contests')
   assert.ok(!modalCode.includes('Monthly Writing Contest •'), 'Static header pill "Monthly Writing Contest •" must be removed')
-  assert.ok(modalCode.includes('setShowDetails'), 'Modal must have details toggle button')
   assert.ok(modalCode.includes('Target Genre (Key Highlight)') || modalCode.includes('Featured Genre'), 'Genre must be highlighted')
   assert.ok(modalCode.includes('Theme (Optional)'), 'Theme must be displayed')
   assert.ok(modalCode.includes('All Categories'), 'Category with All Categories placeholder must be present')
@@ -1610,17 +1609,35 @@ test('Admin Unregistered Winner Declaration: Admin can declare and clear ANY pla
 
   const rolloverWithWinner = await executeGetActiveContest('monthly-indie-contest', {
     createAdminClient: createPrevMonthClient,
+    now: new Date('2027-01-10T23:59:59.000Z'),
   })
   assert.equal(rolloverWithWinner.contest?.id, 'default-monthly-contest')
   assert.equal(rolloverWithWinner.winnerWork?.id, unregisteredWork.id)
   assert.equal(rolloverWithWinner.winnerWork?.contestMonthLabel, 'December 2026')
 
-  // 6. UI invariants: AdminContestsSection includes any-story winner picker
+  // 5b. Starting 11th of the next month, previous month winner banner automatically hides
+  const afterTenthWithWinner = await executeGetActiveContest('monthly-indie-contest', {
+    createAdminClient: createPrevMonthClient,
+    now: new Date('2027-01-11T00:00:00.000Z'),
+  })
+  assert.equal(afterTenthWithWinner.contest?.id, 'default-monthly-contest')
+  assert.equal(afterTenthWithWinner.winnerWork, undefined, 'Winner banner must NOT appear after the 10th of the next month')
+
+  // 6. UI invariants: AdminContestsSection includes any-story winner picker and /writing-contests emphasizes details with zero Sparkles
   const sectionSrc = fs.readFileSync(
     path.join(rootDir, 'src/components/admin/AdminContestsSection.tsx'),
+    'utf8'
+  )
+  const publicPageSrc = fs.readFileSync(
+    path.join(rootDir, 'src/routes/writing-contests.tsx'),
     'utf8'
   )
   assert.ok(sectionSrc.includes('Declare Any Story as Winner'))
   assert.ok(sectionSrc.includes('searchContestCandidateWorks'))
   assert.ok(sectionSrc.includes('handleClearWinner'))
+  assert.ok(publicPageSrc.includes('Previous Month Winner'))
+  assert.ok(publicPageSrc.includes('Target Genre'))
+  assert.ok(publicPageSrc.includes('Winning Rule: Max Verified Reader Likes'))
+  assert.equal(publicPageSrc.includes('Sparkles'), false)
+  assert.equal(sectionSrc.includes('Sparkles'), false)
 })

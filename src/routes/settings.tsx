@@ -297,7 +297,7 @@ const SECTIONS: SectionMeta[] = [
   {
     id: 'reading-experience',
     title: 'Reading Experience',
-    description: 'Reader typography, themes, font size, and layout settings',
+    description: 'Reader typography, themes, mobile navigation, and layout settings',
     icon: Sliders,
   },
   {
@@ -360,6 +360,8 @@ function SettingsView({ isPreview = false }: { isPreview?: boolean }) {
     updateReaderSettings,
     siteTheme,
     setSiteTheme,
+    mobileNavMode,
+    setMobileNavMode,
     showToast,
     userDisplayName,
     setUserDisplayName,
@@ -1119,7 +1121,7 @@ function SettingsView({ isPreview = false }: { isPreview?: boolean }) {
     setSaveErrorMsg(null)
     try {
       const res = await updateReadingExperienceServerFn({
-        data: readingExpForm,
+        data: { ...readingExpForm, mobileNavMode },
       })
       if (!res.success) {
         throw new Error(res.error || 'Failed to update reading experience.')
@@ -2841,6 +2843,60 @@ function SettingsView({ isPreview = false }: { isPreview?: boolean }) {
                         />
                       </button>
                     </div>
+                  </div>
+                </div>
+
+                {/* Mobile Navigation Mode */}
+                <div className="p-4 sm:p-5 rounded-2xl border border-neutral-200/80 dark:border-neutral-800/80 bg-white dark:bg-[#0B0C0E] space-y-3">
+                  <div>
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                      Mobile Navigation Style
+                    </h3>
+                    <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-0.5">
+                      Choose between the draggable Floating Assist button or a simple Bottom Navigation Bar on mobile screens.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {[
+                      {
+                        id: 'floating' as const,
+                        label: 'Floating Assist Button',
+                        sub: 'Draggable orb you can move anywhere on screen',
+                      },
+                      {
+                        id: 'bottom' as const,
+                        label: 'Bottom Navigation Bar',
+                        sub: 'Simple fixed bottom bar for Home, Discover, Search & Library',
+                      },
+                    ].map((opt) => {
+                      const isSelected = mobileNavMode === opt.id
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setMobileNavMode(opt.id)
+                            showToast(
+                              opt.id === 'bottom'
+                                ? 'Mobile navigation saved to Bottom Bar.'
+                                : 'Mobile navigation saved to Floating Assist button.'
+                            )
+                          }}
+                          className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                            isSelected
+                              ? 'border-neutral-900 dark:border-neutral-100 bg-neutral-50 dark:bg-neutral-900 ring-2 ring-neutral-900/10 dark:ring-neutral-100/10'
+                              : 'border-neutral-200 dark:border-neutral-800 hover:border-neutral-300'
+                          }`}
+                        >
+                          <p className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
+                            {opt.label}
+                          </p>
+                          <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-0.5 leading-snug">
+                            {opt.sub}
+                          </p>
+                        </button>
+                      )
+                    })}
                   </div>
                 </div>
 

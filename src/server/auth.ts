@@ -12,6 +12,7 @@ export interface ServerAuthState {
   isUsernameVerified?: boolean
   hasSelectedGenres?: boolean
   readerGateConverted?: boolean
+  mobileNavMode?: 'floating' | 'bottom'
   subUserStudio?: {
     companyName: string
     companySlug: string
@@ -36,6 +37,7 @@ export const getAuthUserServerFn = createServerFn({ method: 'GET' }).handler(
       let isUsernameVerified = false
       let hasSelectedGenres = false
       let readerGateConverted = false
+      let mobileNavMode: 'floating' | 'bottom' = 'floating'
       let subUserStudio: ServerAuthState['subUserStudio'] = null
 
       if (userId) {
@@ -54,6 +56,10 @@ export const getAuthUserServerFn = createServerFn({ method: 'GET' }).handler(
           isUsernameVerified = Boolean(profile?.is_username_verified ?? pPrefs.username_verified)
           hasSelectedGenres = Array.isArray(pPrefs.genres) && pPrefs.genres.length > 0
           readerGateConverted = Boolean(pPrefs.reader_gate_converted)
+          mobileNavMode =
+            pPrefs.mobileNavMode === 'bottom' || pPrefs.readerUx?.mobileNavMode === 'bottom'
+              ? 'bottom'
+              : 'floating'
           subUserStudio = await executeGetMySubUserArticleStudio({
             clerkUserId: userId,
             adminClient: admin,
@@ -84,6 +90,7 @@ export const getAuthUserServerFn = createServerFn({ method: 'GET' }).handler(
         isUsernameVerified,
         hasSelectedGenres,
         readerGateConverted,
+        mobileNavMode,
         subUserStudio,
       }
     } catch (e: any) {
@@ -95,6 +102,7 @@ export const getAuthUserServerFn = createServerFn({ method: 'GET' }).handler(
         avatarUrl: null,
         displayName: null,
         username: null,
+        mobileNavMode: 'floating',
         subUserStudio: null,
       }
     }

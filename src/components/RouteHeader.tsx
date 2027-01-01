@@ -30,7 +30,14 @@ export interface RouteHeaderProps {
   className?: string
 }
 
+const ROUTE_SUBHEADER_ENABLED: boolean = false
+
 export function RouteHeader({ title, subtitle, rightExtra, className = '' }: RouteHeaderProps) {
+  // Sticky mobile subheader disabled across all routes (navigation handled by Header & MobileFloatingNav)
+  if (!ROUTE_SUBHEADER_ENABLED) {
+    return null
+  }
+
   const router = useRouter()
   const navigate = useNavigate()
   const routerState = useRouterState()

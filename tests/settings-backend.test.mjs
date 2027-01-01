@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 import {
   executeGetSettingsData,
   executeUpdateAccountProfile,
@@ -7,6 +9,7 @@ import {
   executeUpdateRecommendations,
   executeResetRecommendationTaste,
   executeUpdateReadingExperience,
+  executeUpdateMobileNavMode,
   executeUpdateNotificationPreferences,
   executeUpdatePrivacySettings,
   executeUnblockUser,
@@ -1068,6 +1071,184 @@ test('Settings Backend: executeUpdateAccountProfile allows username change after
   assert.equal(updatedPayload.preferences.username_verified, true)
   assert.equal(updatedPayload.preferences.verified_username, 'fresh_new_handle')
   assert.ok(updatedPayload.preferences.username_verified_at)
+})
+
+test('Settings Backend: executeUpdateReadingExperience, notifications, and recommendations return success: true', async () => {
+  const mockAuthState = { userId: 'clerk_settings_success' }
+  const mockAdminClient = {
+    from: (table) => {
+      if (table === 'profiles') {
+        return {
+          select: () => ({
+            eq: () => ({
+              single: async () => ({ data: { id: 'prof_1', preferences: {} }, error: null }),
+            }),
+          }),
+          update: () => ({
+            eq: async () => ({ error: null }),
+          }),
+        }
+      }
+      if (table === 'user_preferences') {
+        return {
+          upsert: async () => ({ error: null }),
+        }
+      }
+      throw new Error(`Unexpected table: ${table}`)
+    },
+  }
+
+  const expRes = await executeUpdateReadingExperience({
+    getAuthState: async () => mockAuthState,
+    adminClient: mockAdminClient,
+    data: {
+      theme: 'light',
+      fontFamily: 'serif',
+      fontSize: 'base',
+      lineHeight: 'normal',
+      readingMode: 'paginated',
+      inlineMarginalia: true,
+      continuousScroll: false,
+      floatingToc: true,
+    },
+  })
+  assert.equal(expRes.success, true)
+  assert.equal(expRes.fontFamily, 'serif')
+
+  const notifRes = await executeUpdateNotificationPreferences({
+    getAuthState: async () => mockAuthState,
+    adminClient: mockAdminClient,
+    data: {
+      inAppNotifications: true,
+      newChapterAlerts: true,
+      followedAuthorStories: true,
+      commentReplies: true,
+      emailDigest: false,
+    },
+  })
+  assert.equal(notifRes.success, true)
+
+  const recRes = await executeUpdateRecommendations({
+    getAuthState: async () => mockAuthState,
+    adminClient: mockAdminClient,
+    data: {
+      personalized: true,
+      discoveryPreference: 'balanced',
+    },
+  })
+  assert.equal(recRes.success, true)
+  assert.equal(recRes.discoveryPreference, 'balanced')
+})
+
+test('Settings Backend: mobileNavMode defaults to floating, persists to DB, and avoids browser storage', async () => {
+  await assert.rejects(
+    async () => {
+      await executeUpdateMobileNavMode({
+        getAuthState: async () => ({ userId: null }),
+        mobileNavMode: 'bottom',
+      })
+    },
+    { message: /UNAUTHORIZED/ }
+  )
+
+  const storedProfile = {
+    id: 'prof_nav_1',
+    clerk_user_id: 'clerk_nav_1',
+    username: 'nav_user',
+    display_name: 'Nav User',
+    bio: '',
+    avatar_path: null,
+    website_url: '',
+    location: '',
+    pronouns: '',
+    gender: null,
+    is_public: true,
+    account_status: 'active',
+    created_at: '2026-01-01T00:00:00Z',
+    preferences: {},
+  }
+
+  const createChainable = (resolvedValue) => {
+    const chain = () => chain
+    chain.select = () => chain
+    chain.eq = () => chain
+    chain.neq = () => chain
+    chain.order = () => chain
+    chain.single = async () => resolvedValue
+    chain.maybeSingle = async () => resolvedValue
+    chain.then = (onfulfilled) => Promise.resolve(resolvedValue).then(onfulfilled)
+    return chain
+  }
+
+  const mockAdminClient = {
+    from: (table) => {
+      if (table === 'profiles') {
+        return {
+          ...createChainable({ data: storedProfile, error: null }),
+          update: (patch) => {
+            if (patch && 'preferences' in patch) {
+              storedProfile.preferences = patch.preferences
+            }
+            return {
+              eq: async () => ({ error: null }),
+            }
+          },
+        }
+      }
+      if (table === 'user_preferences') {
+        return createChainable({ data: null, error: null })
+      }
+      if (table === 'user_blocks' || table === 'categories' || table === 'genres' || table === 'profile_preferred_genres') {
+        return createChainable({ data: [], error: null })
+      }
+      if (table === 'reading_history') {
+        const countChain = createChainable({ count: 0, error: null })
+        countChain.eq = async () => ({ count: 0, error: null })
+        return countChain
+      }
+      return createChainable({ data: [], error: null })
+    },
+  }
+
+  const initialSettings = await executeGetSettingsData({
+    getAuthState: async () => ({ userId: 'clerk_nav_1' }),
+    adminClient: mockAdminClient,
+  })
+  assert.equal(initialSettings.readingExperience.mobileNavMode, 'floating')
+
+  const saveBottomRes = await executeUpdateMobileNavMode({
+    getAuthState: async () => ({ userId: 'clerk_nav_1' }),
+    adminClient: mockAdminClient,
+    mobileNavMode: 'bottom',
+  })
+  assert.equal(saveBottomRes.success, true)
+  assert.equal(saveBottomRes.mobileNavMode, 'bottom')
+  assert.equal(storedProfile.preferences.mobileNavMode, 'bottom')
+  assert.equal(storedProfile.preferences.readerUx.mobileNavMode, 'bottom')
+
+  const reloadedSettings = await executeGetSettingsData({
+    getAuthState: async () => ({ userId: 'clerk_nav_1' }),
+    adminClient: mockAdminClient,
+  })
+  assert.equal(reloadedSettings.readingExperience.mobileNavMode, 'bottom')
+
+  const saveFloatingRes = await executeUpdateMobileNavMode({
+    getAuthState: async () => ({ userId: 'clerk_nav_1' }),
+    adminClient: mockAdminClient,
+    mobileNavMode: 'floating',
+  })
+  assert.equal(saveFloatingRes.success, true)
+  assert.equal(saveFloatingRes.mobileNavMode, 'floating')
+  assert.equal(storedProfile.preferences.mobileNavMode, 'floating')
+
+  const appCtxSrc = fs.readFileSync(path.join(process.cwd(), 'src/context/AppContext.tsx'), 'utf8')
+  assert.equal(appCtxSrc.includes('hatchpen_mobile_nav_mode'), false)
+  assert.equal(/localStorage[^;\n]*mobileNavMode/i.test(appCtxSrc), false)
+  assert.equal(/sessionStorage[^;\n]*mobileNavMode/i.test(appCtxSrc), false)
+
+  const bottomNavSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/MobileBottomNav.tsx'), 'utf8')
+  assert.ok(bottomNavSrc.includes('/writing-contests'))
+  assert.ok(bottomNavSrc.includes('Contest'))
 })
 
 

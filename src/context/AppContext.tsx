@@ -18,6 +18,7 @@ import type {
 } from '../data/mockData'
 import { getTaxonomyServerFn } from '../server/taxonomy'
 import { getPlatformWorksServerFn, getUserBookmarksServerFn, toggleBookmarkServerFn } from '../server/works'
+import { updateMobileNavModeServerFn } from '../server/settings'
 import {
   getWriterWorksServerFn,
   createWriterWorkServerFn,
@@ -75,12 +76,16 @@ export interface AuthModalOptions {
   reason?: string
 }
 
+export type MobileNavMode = 'floating' | 'bottom'
+
 interface AppContextType {
   // Theme & Reading Settings
   readerSettings: ReaderSettings
   updateReaderSettings: (partial: Partial<ReaderSettings>) => void
   siteTheme: 'light' | 'dark' | 'auto' | 'linen' | 'sage' | 'paper' | 'sepia'
   setSiteTheme: (theme: 'light' | 'dark' | 'auto' | 'linen' | 'sage' | 'paper' | 'sepia') => void
+  mobileNavMode: MobileNavMode
+  setMobileNavMode: (mode: MobileNavMode) => void
 
   // Library & Reading
   savedWorkIds: string[]
@@ -235,6 +240,35 @@ export function AppProvider({ children, initialAuthUser }: AppProviderProps) {
   })
 
   const { user, isSignedIn, isLoaded: isUserLoaded } = useUser()
+
+  const [mobileNavMode, setMobileNavModeState] = useState<MobileNavMode>(() => {
+    return initialAuthUser?.mobileNavMode === 'bottom' ? 'bottom' : 'floating'
+  })
+
+  useEffect(() => {
+    if (initialAuthUser?.mobileNavMode === 'bottom' || initialAuthUser?.mobileNavMode === 'floating') {
+      setMobileNavModeState(initialAuthUser.mobileNavMode)
+    }
+  }, [initialAuthUser?.mobileNavMode])
+
+  useEffect(() => {
+    if (isUserLoaded && !isSignedIn) {
+      setMobileNavModeState('floating')
+    }
+  }, [isUserLoaded, isSignedIn])
+
+  const setMobileNavMode = React.useCallback((mode: MobileNavMode) => {
+    const resolved: MobileNavMode = mode === 'bottom' ? 'bottom' : 'floating'
+    setMobileNavModeState(resolved)
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('hatchpen:mobile-nav-updated', { detail: resolved }))
+    }
+    if (isSignedIn) {
+      void updateMobileNavModeServerFn({ data: { mobileNavMode: resolved } }).catch((err) => {
+        console.warn('[AppContext] Failed to persist mobileNavMode to DB:', err?.message || err)
+      })
+    }
+  }, [isSignedIn])
 
   // Bookmarks are connected to DB with instant localStorage caching for zero-latency shelf render
   const [savedWorkIds, setSavedWorkIds] = useState<string[]>(() => {
@@ -2058,6 +2092,8 @@ export function AppProvider({ children, initialAuthUser }: AppProviderProps) {
         updateReaderSettings,
         siteTheme,
         setSiteTheme,
+        mobileNavMode,
+        setMobileNavMode,
         savedWorkIds,
         toggleSaveWork,
         isWorkSaved,

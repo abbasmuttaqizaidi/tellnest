@@ -16,6 +16,8 @@ export interface ContestInfo {
   end_date: string
   status: 'upcoming' | 'active' | 'evaluating' | 'completed'
   winner_work_id?: string | null
+  winner_month?: string | null
+  winner_visible_until?: string | null
   participant_boost_count?: number
   genre?: string | null
   rules_notes?: string | null
@@ -59,6 +61,8 @@ export interface ContestWinnerWork {
   upi_id?: string | null
   contestTitle?: string | null
   contestMonthLabel?: string | null
+  winnerMonth?: string | null
+  visibleUntil?: string | null
   author: {
     id: string
     username: string
@@ -86,6 +90,78 @@ export interface ContestDependencies {
   getAuthState?: () => Promise<{ userId: string | null } | null>
   verifyAdminToken?: (token: string) => boolean
   useCache?: boolean
+  now?: Date
+}
+
+/**
+ * Computes whether a contest's previous-month winner banner is still within
+ * the visibility window (strictly through the 10th of the following month UTC).
+ */
+export function computeWinnerVisibility(
+  contest: {
+    winner_month?: string | null
+    winner_visible_until?: string | null
+    start_date?: string | null
+    end_date?: string | null
+  } | null | undefined,
+  now: Date = new Date()
+) {
+  let year: number | null = null
+  let monthIdx: number | null = null
+
+  const rawWinnerMonth = typeof contest?.winner_month === 'string' ? contest.winner_month.trim() : ''
+  if (/^\d{4}-\d{2}$/.test(rawWinnerMonth)) {
+    const [yStr, mStr] = rawWinnerMonth.split('-')
+    const y = Number(yStr)
+    const m = Number(mStr) - 1
+    if (!Number.isNaN(y) && m >= 0 && m <= 11) {
+      year = y
+      monthIdx = m
+    }
+  }
+
+  if (year === null || monthIdx === null) {
+    const fallbackDate = contest?.end_date || contest?.start_date
+    if (fallbackDate) {
+      const parsed = new Date(fallbackDate)
+      if (!Number.isNaN(parsed.getTime())) {
+        year = parsed.getUTCFullYear()
+        monthIdx = parsed.getUTCMonth()
+      }
+    }
+  }
+
+  const parsedExplicitUntil =
+    contest?.winner_visible_until ? new Date(contest.winner_visible_until) : null
+  const visibleUntilDate =
+    parsedExplicitUntil && !Number.isNaN(parsedExplicitUntil.getTime())
+      ? parsedExplicitUntil
+      : year !== null && monthIdx !== null
+        ? new Date(Date.UTC(year, monthIdx + 1, 10, 23, 59, 59, 999))
+        : null
+
+  const winnerMonth =
+    year !== null && monthIdx !== null
+      ? `${year}-${String(monthIdx + 1).padStart(2, '0')}`
+      : null
+
+  const winnerMonthLabel =
+    year !== null && monthIdx !== null
+      ? new Date(Date.UTC(year, monthIdx, 1)).toLocaleDateString('en-US', {
+          month: 'long',
+          year: 'numeric',
+          timeZone: 'UTC',
+        })
+      : null
+
+  const isVisible = visibleUntilDate ? now.getTime() <= visibleUntilDate.getTime() : false
+
+  return {
+    isVisible,
+    winnerMonth,
+    winnerMonthLabel,
+    visibleUntilIso: visibleUntilDate ? visibleUntilDate.toISOString() : null,
+  }
 }
 
 // Fast in-memory cache for author's eligible contest works, writer contest status banner & public leaderboard
@@ -222,7 +298,7 @@ export async function executeGetActiveContest(
   deps: ContestDependencies = {}
 ): Promise<ContestPublicPageData> {
   // Check short server cache only when using live DB (not mocked test dependencies)
-  const useCache = !deps.createAdminClient
+  const useCache = !deps.createAdminClient && !deps.now
   if (useCache) {
     const cached = activeContestCache.get(slug)
     if (cached && Date.now() - cached.timestamp < ACTIVE_CONTEST_CACHE_TTL_MS) {
@@ -234,7 +310,7 @@ export async function executeGetActiveContest(
   const client = getClient()
 
   // Default fallback dates for the current calendar month
-  const now = new Date()
+  const now = deps.now || new Date()
   const currentMonthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 0, 0, 0)).toISOString()
   const currentMonthEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0, 23, 59, 59)).toISOString()
 
@@ -278,7 +354,7 @@ export async function executeGetActiveContest(
       }
     }
 
-    // Determine winner source: prefer activeContest's winner_work_id, else most recent completed contest's declared winner_work_id
+    // Determine previous-month winner source and enforce 10th-of-next-month visibility rule
     const winnerSourceContest =
       activeContest.winner_work_id
         ? activeContest
@@ -286,11 +362,22 @@ export async function executeGetActiveContest(
           ? contestData
           : null
 
-    const formatContestMonthUtc = (isoDate?: string | null) => {
-      if (!isoDate) return null
-      const d = new Date(isoDate)
-      if (Number.isNaN(d.getTime())) return null
-      return d.toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+    const resolveVisibleWinner = async (candidateEntries: any[]) => {
+      if (!winnerSourceContest?.winner_work_id) return null
+      const visibility = computeWinnerVisibility(winnerSourceContest, now)
+      if (!visibility.isVisible) return null
+      const resolved = await resolveContestWinnerWork(
+        client,
+        winnerSourceContest.winner_work_id,
+        candidateEntries
+      )
+      if (resolved) {
+        resolved.contestTitle = winnerSourceContest.title || null
+        resolved.contestMonthLabel = visibility.winnerMonthLabel
+        resolved.winnerMonth = visibility.winnerMonth
+        resolved.visibleUntil = visibility.visibleUntilIso
+      }
+      return resolved
     }
 
     // Fetch accepted entries with work and author details (skip UUID query for fallback default-monthly-contest ID)
@@ -311,15 +398,7 @@ export async function executeGetActiveContest(
     const boostCount = Math.max(0, Number(activeContest.participant_boost_count) || 0)
 
     if (entriesErr || !Array.isArray(entries)) {
-      const resolvedFallbackWinner = winnerSourceContest?.winner_work_id
-        ? await resolveContestWinnerWork(client, winnerSourceContest.winner_work_id, [])
-        : null
-      if (resolvedFallbackWinner && winnerSourceContest) {
-        resolvedFallbackWinner.contestTitle = winnerSourceContest.title || null
-        resolvedFallbackWinner.contestMonthLabel = formatContestMonthUtc(
-          winnerSourceContest.start_date || winnerSourceContest.end_date
-        )
-      }
+      const resolvedFallbackWinner = await resolveVisibleWinner([])
       const fallbackPayload: ContestPublicPageData = {
         contest: activeContest,
         leaderboard: [],
@@ -367,15 +446,7 @@ export async function executeGetActiveContest(
       .map((item, idx) => ({ ...item, rank: idx + 1 }))
 
     const realEntries = items.length
-    const winnerWork = winnerSourceContest?.winner_work_id
-      ? await resolveContestWinnerWork(client, winnerSourceContest.winner_work_id, items)
-      : null
-    if (winnerWork && winnerSourceContest) {
-      winnerWork.contestTitle = winnerSourceContest.title || null
-      winnerWork.contestMonthLabel = formatContestMonthUtc(
-        winnerSourceContest.start_date || winnerSourceContest.end_date
-      )
-    }
+    const winnerWork = await resolveVisibleWinner(items)
 
     const responsePayload: ContestPublicPageData = {
       contest: activeContest,
@@ -948,6 +1019,13 @@ export async function executeGetAdminContestOverview(
   const winnerWork = contest.winner_work_id
     ? await resolveContestWinnerWork(client, contest.winner_work_id, entries)
     : null
+  if (winnerWork) {
+    const vis = computeWinnerVisibility(contest)
+    winnerWork.contestTitle = contest.title || null
+    winnerWork.contestMonthLabel = vis.winnerMonthLabel
+    winnerWork.winnerMonth = vis.winnerMonth
+    winnerWork.visibleUntil = vis.visibleUntilIso
+  }
 
   return {
     contest,
@@ -1131,6 +1209,43 @@ export async function executeSaveAdminContestConfig(
       }
     }
 
+    let winnerVisibilityUpdate: Record<string, any> = {}
+    if (typeof normalizedWinnerWorkId === 'string') {
+      // Determine the won contest month: if window already expired use its month; if within first 10 days of a new month use previous month; else contest window month
+      let wYear = now.getUTCFullYear()
+      let wMonthIdx = now.getUTCMonth()
+      if (!Number.isNaN(existingEndMs) && existingEndMs < now.getTime()) {
+        const d = new Date(existingEndMs)
+        wYear = d.getUTCFullYear()
+        wMonthIdx = d.getUTCMonth()
+      } else if (now.getUTCDate() <= 10) {
+        const prev = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1))
+        wYear = prev.getUTCFullYear()
+        wMonthIdx = prev.getUTCMonth()
+      } else if (existingWindow?.end_date || existingWindow?.start_date) {
+        const d = new Date(existingWindow.end_date || existingWindow.start_date)
+        if (!Number.isNaN(d.getTime())) {
+          wYear = d.getUTCFullYear()
+          wMonthIdx = d.getUTCMonth()
+        }
+      }
+      const winnerMonth = `${wYear}-${String(wMonthIdx + 1).padStart(2, '0')}`
+      const winnerVisibleUntil = new Date(
+        Date.UTC(wYear, wMonthIdx + 1, 10, 23, 59, 59, 999)
+      ).toISOString()
+      winnerVisibilityUpdate = {
+        winner_work_id: normalizedWinnerWorkId,
+        winner_month: winnerMonth,
+        winner_visible_until: winnerVisibleUntil,
+      }
+    } else if (normalizedWinnerWorkId === null) {
+      winnerVisibilityUpdate = {
+        winner_work_id: null,
+        winner_month: null,
+        winner_visible_until: null,
+      }
+    }
+
     const updatePayload: any = {
       ...(config.title ? { title: config.title } : {}),
       ...(config.theme ? { theme: config.theme } : {}),
@@ -1144,7 +1259,7 @@ export async function executeSaveAdminContestConfig(
       ...(config.participant_boost_count !== undefined
         ? { participant_boost_count: Math.max(0, Number(config.participant_boost_count) || 0) }
         : {}),
-      ...(normalizedWinnerWorkId !== undefined ? { winner_work_id: normalizedWinnerWorkId } : {}),
+      ...winnerVisibilityUpdate,
       updated_at: now.toISOString(),
     }
     const { error } = await client.from('contests').update(updatePayload).eq('id', targetId)

@@ -4,6 +4,8 @@ import { ClerkProvider } from '@clerk/tanstack-react-start'
 import Header from '../components/Header'
 import Footer from '../components/Footer'
 import Toast from '../components/Toast'
+import { MobileFloatingNav } from '../components/MobileFloatingNav'
+import { MobileBottomNav } from '../components/MobileBottomNav'
 import { ClerkSync } from '../components/ClerkSync'
 import { ReaderGateWarningBanner } from '../components/ReaderGateWarningBanner'
 import { InspectletTracker } from '../components/InspectletTracker'
@@ -194,6 +196,17 @@ if (typeof window !== 'undefined') {
   })
   window.addEventListener('hatchpen:onboarding-completed', () => {
     clientAuthUserCache = null
+  })
+  window.addEventListener('hatchpen:mobile-nav-updated', (e: any) => {
+    if (clientAuthUserCache?.user) {
+      clientAuthUserCache = {
+        ...clientAuthUserCache,
+        user: {
+          ...clientAuthUserCache.user,
+          mobileNavMode: e?.detail === 'bottom' ? 'bottom' : 'floating',
+        },
+      }
+    }
   })
 }
 
@@ -539,6 +552,8 @@ function RootDocument({ children }: { children: React.ReactNode }) {
         {children}
       </main>
       <Footer />
+      <MobileFloatingNav />
+      <MobileBottomNav />
       <Toast />
     </AppProvider>
   )
