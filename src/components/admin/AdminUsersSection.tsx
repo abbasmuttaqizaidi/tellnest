@@ -22,6 +22,7 @@ import {
 import { Badge, Button } from '../../design-system'
 import { UnisexAvatar } from '../UnisexAvatar'
 import { formatHeartCount, formatRelativeTimestamp } from '../../lib/utils'
+import { formatAdminDateShort } from '../../lib/adminWorkHelpers'
 import type { AdminWorkRow } from '../../server/admin'
 import { useAdminPanel } from './AdminPanelContext'
 
@@ -510,7 +511,18 @@ export function AdminUsersSection() {
                     <div>
                       {user.works.length > 0 ? (
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                          {user.works.map((work: any) => (
+                          {[...user.works]
+                            .sort((a: any, b: any) => {
+                              const rawA = a.createdAt || a.created_at
+                              const rawB = b.createdAt || b.created_at
+                              const tA = rawA ? new Date(rawA).getTime() : Number.MAX_SAFE_INTEGER
+                              const tB = rawB ? new Date(rawB).getTime() : Number.MAX_SAFE_INTEGER
+                              const safeA = Number.isNaN(tA) ? Number.MAX_SAFE_INTEGER : tA
+                              const safeB = Number.isNaN(tB) ? Number.MAX_SAFE_INTEGER : tB
+                              if (safeA !== safeB) return safeA - safeB
+                              return String(a.id || '').localeCompare(String(b.id || ''))
+                            })
+                            .map((work: any) => (
                             <div
                               key={work.id}
                               className="min-w-0 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-subtle)]/70 p-4 flex flex-col justify-between gap-3"
@@ -556,6 +568,14 @@ export function AdminUsersSection() {
                                     <Heart className="h-3 w-3 fill-current text-[var(--ink-primary)]" />
                                     <span>{formatHeartCount(work.likeCount, true)}</span>
                                   </span>
+                                  {(work.createdAt || work.created_at) && (
+                                    <>
+                                      <span>•</span>
+                                      <span title="Created date">
+                                        {formatAdminDateShort(work.createdAt || work.created_at)}
+                                      </span>
+                                    </>
+                                  )}
                                 </div>
                               </div>
 

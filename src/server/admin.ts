@@ -452,6 +452,14 @@ export const getAdminUsersServerFn = createServerFn({ method: 'POST' })
               lastPublishedAt: w.last_published_at || null,
               categoryName: w.category?.name || 'General Literature',
             }))
+            .sort((a, b) => {
+              const tA = a.createdAt ? new Date(a.createdAt).getTime() : Number.MAX_SAFE_INTEGER
+              const tB = b.createdAt ? new Date(b.createdAt).getTime() : Number.MAX_SAFE_INTEGER
+              const safeA = Number.isNaN(tA) ? Number.MAX_SAFE_INTEGER : tA
+              const safeB = Number.isNaN(tB) ? Number.MAX_SAFE_INTEGER : tB
+              if (safeA !== safeB) return safeA - safeB
+              return String(a.id || '').localeCompare(String(b.id || ''))
+            })
         : []
 
       const userReading: AdminUserReading[] = profileId
@@ -637,6 +645,14 @@ export const getAdminUsersServerFn = createServerFn({ method: 'POST' })
             lastPublishedAt: w.last_published_at || null,
             categoryName: w.category?.name || 'General Literature',
           }))
+          .sort((a, b) => {
+            const tA = a.createdAt ? new Date(a.createdAt).getTime() : Number.MAX_SAFE_INTEGER
+            const tB = b.createdAt ? new Date(b.createdAt).getTime() : Number.MAX_SAFE_INTEGER
+            const safeA = Number.isNaN(tA) ? Number.MAX_SAFE_INTEGER : tA
+            const safeB = Number.isNaN(tB) ? Number.MAX_SAFE_INTEGER : tB
+            if (safeA !== safeB) return safeA - safeB
+            return String(a.id || '').localeCompare(String(b.id || ''))
+          })
 
         const userReading = readingProgress
           .filter((rp) => rp.user_id === p.id)
