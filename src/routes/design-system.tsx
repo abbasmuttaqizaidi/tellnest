@@ -75,6 +75,7 @@ import {
   RefreshCw,
   Compass,
   ChevronDown,
+  LayoutGrid,
 } from 'lucide-react'
 
 import { generateMeta } from '../lib/seo'

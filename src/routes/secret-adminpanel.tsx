@@ -110,7 +110,7 @@ const ADMIN_TOKEN_KEY = 'hatchpen_admin_session_token'
 const LEGACY_ADMIN_TOKEN_KEY = 'tellnest_admin_session_token'
 
 import { CATEGORIES, GENRES, AUTHORS } from '../data/mockData'
-import type { Work, Author } from '../data/mockData'
+import type { Work, Author, Chapter } from '../data/mockData'
 
 const PRESET_MOCK_AVATARS = [
   { label: 'Elena (Noir)', url: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80' },

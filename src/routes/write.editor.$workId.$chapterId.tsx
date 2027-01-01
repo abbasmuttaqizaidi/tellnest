@@ -854,12 +854,12 @@ function ChapterEditorPage() {
     let activeChapterId = persistedChapterIdRef.current || currentChapter.id
     const isChapterUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(activeChapterId)
 
-    try {
-      const curTitle = latestStateRef.current.title
-      const curContent = latestStateRef.current.content
-      const curSubtitle = latestStateRef.current.subtitle
-      const curActId = chosenActId !== undefined ? chosenActId : (actId || targetActIdFromSearch || null)
+    const curTitle = latestStateRef.current.title
+    const curContent = latestStateRef.current.content
+    const curSubtitle = latestStateRef.current.subtitle
+    const curActId = chosenActId !== undefined ? chosenActId : (actId || targetActIdFromSearch || null)
 
+    try {
       // Step 1: Ensure chapter is persisted to DB
       if (!isChapterUuid || activeChapterId === 'new') {
         const createRes = await createWriterChapterServerFn({

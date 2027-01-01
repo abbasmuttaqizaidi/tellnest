@@ -354,6 +354,11 @@ export function PromoteStoryModal({
             if (verifyRes?.success && verifyRes.promotion) {
               setActivePromo(verifyRes.promotion)
               setErrorMessage(null)
+              clearClientStoryCache(work.id)
+              if (work.slug) clearClientStoryCache(work.slug)
+              if (typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('hatchpen:story-updated', { detail: { workId: work.id } }))
+              }
             } else {
               setErrorMessage(
                 verifyRes?.message ||

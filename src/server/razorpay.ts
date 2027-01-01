@@ -211,10 +211,11 @@ async function createDefaultRazorpayClient(config: RazorpayConfig): Promise<Razo
   })
 }
 
-function triggerCacheInvalidation(workId?: string | null) {
-  void import('./works.ts')
-    .then((m) => m.invalidateAllWorkCaches?.(workId || undefined))
-    .catch(() => {})
+async function triggerCacheInvalidation(workId?: string | null) {
+  try {
+    const m = await import('./works.ts')
+    m.invalidateAllWorkCaches?.(workId || undefined)
+  } catch {}
 }
 
 export interface CreatePromotionOrderPayload {
@@ -584,7 +585,7 @@ export async function executeVerifyPromotionPayment(
     return { success: false, message: 'Unable to activate promotion order state.' }
   }
 
-  triggerCacheInvalidation(updated.work_id)
+  await triggerCacheInvalidation(updated.work_id)
 
   return {
     success: true,
@@ -681,7 +682,7 @@ export async function executeHandleRazorpayWebhook(
       .maybeSingle()
 
     if (activated?.work_id) {
-      triggerCacheInvalidation(activated.work_id)
+      await triggerCacheInvalidation(activated.work_id)
     }
 
     return { status: 200, body: { ok: true, activated: Boolean(activated) } }
@@ -855,7 +856,7 @@ export async function executeUndoLocalhostWorkPromotion(
 
   const rows = Array.isArray(cancelledRows) ? cancelledRows : []
   const targetWorkId = workId || rows[0]?.work_id || ''
-  triggerCacheInvalidation(targetWorkId || null)
+  await triggerCacheInvalidation(targetWorkId || null)
 
   return {
     success: true,

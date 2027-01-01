@@ -356,7 +356,7 @@ export async function executeGetPublicWork(
   const genreList = ((data as any).work_genres || []).map((wg: any) => wg.genres).filter(Boolean)
   const primaryGenre = genreList[0]
 
-  return {
+  const mappedWork = {
     id: data.id,
     title: data.title,
     slug: data.slug || '',
@@ -1154,7 +1154,7 @@ export async function executeGetPlatformWorks(
         }
       }
 
-      return rawRows.map((row: any) => {
+      const mappedResult = rawRows.map((row: any) => {
         let mappedStatus: 'Ongoing' | 'Completed' | 'On Hiatus' | 'Cancelled' = 'Ongoing'
         if (row.status === 'completed') mappedStatus = 'Completed'
         else if (row.status === 'on_hiatus') mappedStatus = 'On Hiatus'
@@ -2292,7 +2292,7 @@ export const getTopShelfServerFn = createServerFn({ method: 'GET' })
   })
 
 const trendingWorksCache = new Map<string, { data: any[]; timestamp: number }>()
-const TRENDING_WORKS_CACHE_TTL_MS = 10 * 60 * 1000 // 10 minutes server-side cache
+const TRENDING_WORKS_CACHE_TTL_MS = 60 * 1000 // 60s TTL so paid boosts appear quickly across serverless instances
 
 async function fetchActivePromotedWorkRows(
   admin: any,
@@ -2467,7 +2467,7 @@ export const getTrendingWorksServerFn = createServerFn({ method: 'GET' })
   })
 
 const bingeableWorksCache = new Map<string, { data: any[]; timestamp: number }>()
-const BINGEABLE_WORKS_CACHE_TTL_MS = 10 * 60 * 1000 // 10 minutes server-side cache
+const BINGEABLE_WORKS_CACHE_TTL_MS = 60 * 1000 // 60s TTL so paid boosts appear quickly across serverless instances
 
 export async function executeGetBingeableWorks(
   options: { limit?: number; currentUserId?: string | null } = {},
@@ -2984,7 +2984,9 @@ export async function executeToggleBookmark(
   }
 
   const clerkUserId = serverUserId
-  const admin = deps.createAdminClient ? deps.createAdminClient() : createAdminClient()
+  const admin = deps.createAdminClient
+    ? deps.createAdminClient()
+    : (await import('../lib/supabase/server.ts')).createAdminClient()
 
   // 1. Resolve user profile ID
   let { data: profile, error: profErr } = await admin

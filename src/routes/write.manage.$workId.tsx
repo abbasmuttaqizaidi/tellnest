@@ -281,6 +281,76 @@ function WorkManagementPage() {
       </div>
     )
   }
+  return (
+    <WorkManagementContent
+      key={work.id}
+      workId={workId}
+      work={work}
+      loaderData={loaderData}
+      categories={categories}
+      genres={genres}
+      allWorks={allWorks}
+      addNewChapter={addNewChapter}
+      showToast={showToast}
+      reloadWriterWorksFromDb={reloadWriterWorksFromDb}
+      reloadWorksFromDb={reloadWorksFromDb}
+      updateWork={updateWork}
+      updateChapterContent={updateChapterContent}
+      user={user}
+      navigate={navigate}
+      router={router}
+      isOpeningEditor={isOpeningEditor}
+      setIsOpeningEditor={setIsOpeningEditor}
+      isPromoteModalOpen={isPromoteModalOpen}
+      setIsPromoteModalOpen={setIsPromoteModalOpen}
+      storedWorkSnapshot={storedWorkSnapshot}
+    />
+  )
+}
+
+function WorkManagementContent({
+  workId,
+  work,
+  loaderData,
+  categories,
+  genres,
+  allWorks,
+  addNewChapter,
+  showToast,
+  reloadWriterWorksFromDb,
+  reloadWorksFromDb,
+  updateWork,
+  updateChapterContent,
+  user,
+  navigate,
+  router,
+  isOpeningEditor,
+  setIsOpeningEditor,
+  isPromoteModalOpen,
+  setIsPromoteModalOpen,
+  storedWorkSnapshot,
+}: {
+  workId: string
+  work: any
+  loaderData: any
+  categories: any[]
+  genres: any[]
+  allWorks: any[]
+  addNewChapter: any
+  showToast: any
+  reloadWriterWorksFromDb: any
+  reloadWorksFromDb: any
+  updateWork: any
+  updateChapterContent: any
+  user: any
+  navigate: any
+  router: any
+  isOpeningEditor: boolean
+  setIsOpeningEditor: (v: boolean) => void
+  isPromoteModalOpen: boolean
+  setIsPromoteModalOpen: (v: boolean) => void
+  storedWorkSnapshot: any
+}) {
   const isContestLocked = Boolean((work as any)?.isContestLocked)
   const contestTitle = ((work as any)?.contestTitle as string) || 'Writing Contest'
 

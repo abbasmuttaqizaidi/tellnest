@@ -1181,7 +1181,7 @@ function ReaderPage() {
           customTitle="Chapter Not Found"
           customDescription="This chapter has either not been published yet or the link is invalid."
           actionLabel="Return to Work Overview"
-          actionHref={work ? `/works/${canonicalSlug || work.id}` : "/discover"}
+          actionHref={work ? `/works/${getWorkSlug(work) || work.id}` : "/discover"}
         />
       </div>
     )

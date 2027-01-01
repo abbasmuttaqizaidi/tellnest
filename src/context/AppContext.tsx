@@ -1398,8 +1398,7 @@ export function AppProvider({ children, initialAuthUser }: AppProviderProps) {
     const cleanId = authorId.trim().toLowerCase()
     const currentlyFollowed = isAuthorFollowed(authorId)
     const authorObj =
-      allWorks.find((w) => w.author.id.toLowerCase() === cleanId || w.author.handle?.toLowerCase() === cleanId)?.author ||
-      AUTHORS.find((a) => a.id.toLowerCase() === cleanId || a.handle.toLowerCase() === cleanId)
+      allWorks.find((w) => w.author.id.toLowerCase() === cleanId || w.author.handle?.toLowerCase() === cleanId)?.author
     const name = authorObj ? authorObj.name : 'Author'
 
     // 2. Optimistic UI update

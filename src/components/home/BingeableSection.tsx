@@ -38,9 +38,11 @@ export function BingeableSection({
 
   const bingeableWorksList = useMemo(() => {
     if (initialBingeableWorks && Array.isArray(initialBingeableWorks) && initialBingeableWorks.length > 0) {
-      return initialBingeableWorks.filter((w) => !isOwnWork(w.id) && !isReligiousWork(w)).slice(0, 10)
+      return initialBingeableWorks
+        .filter((w) => ((w as any).isPromoted || !isOwnWork(w.id)) && !isReligiousWork(w))
+        .slice(0, 10)
     }
-    const candidates = candidatePool.filter((w) => !isOwnWork(w.id))
+    const candidates = candidatePool.filter((w) => (w as any).isPromoted || !isOwnWork(w.id))
     return calculateBingeableReads({
       candidateWorks: candidates,
       readingHistory: [],

@@ -722,7 +722,7 @@ export default function LoggedInHome({ forcedView, loaderData }: LoggedInHomePro
 
   // Dedicated Bingeable Reads: Single-sitting complete reads (<= 2 published chapters)
   const bingeableWorks = useMemo(() => {
-    const candidateWorks = works.filter((w) => !isOwnWork(w.id))
+    const candidateWorks = works.filter((w) => (w as any).isPromoted || !isOwnWork(w.id))
     return calculateBingeableReads({
       candidateWorks,
       readingHistory: recommendationSignals?.readingHistory || [],
